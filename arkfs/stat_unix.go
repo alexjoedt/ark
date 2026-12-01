@@ -57,6 +57,43 @@ func fileID(fi os.FileInfo) (inodeKey, uint64, bool) {
 	return inodeKey{dev: dev, ino: ino}, nlink, true
 }
 
+// openWalked opens the regular file that the walk saw at path as walked.
+// Whatever else sits under the name by now, or nothing, is an error wrapping
+// ark.ErrEntryChanged, and none of its content is read: O_NOFOLLOW refuses a
+// symlink as the last component, O_NONBLOCK returns at once from a fifo
+// without a writer, and the inode compare catches a file of the same type,
+// also one reached through a parent directory that was swapped. A read of a
+// regular file ignores O_NONBLOCK.
+func openWalked(path string, walked os.FileInfo) (*os.File, error) {
+	changed := func(what string) error {
+		return fmt.Errorf("arkfs: open %s: %s: %w", path, what, ark.ErrEntryChanged)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, unix.ELOOP):
+		return nil, changed("a symlink took its place")
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return nil, changed("it is gone")
+	case errors.Is(err, unix.ENXIO):
+		return nil, changed("a special file took its place")
+	case err != nil:
+		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
+	}
+	now, err := f.Stat()
+	if err == nil && now.Mode().IsRegular() && os.SameFile(walked, now) {
+		return f, nil
+	}
+	_ = f.Close()
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("arkfs: stat %s: %w", path, err)
+	case !now.Mode().IsRegular():
+		return nil, changed("a special file took its place")
+	default:
+		return nil, changed("another file took its place")
+	}
+}
+
 // deviceNumbers returns the major and minor number of the device node fi.
 func deviceNumbers(fi os.FileInfo) (major, minor uint32) {
 	stat, ok := fi.Sys().(*syscall.Stat_t)

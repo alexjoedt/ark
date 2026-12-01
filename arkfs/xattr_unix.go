@@ -11,14 +11,16 @@ import (
 )
 
 // readXattrs returns every extended attribute of path that the process can
-// read. A filesystem without xattr support, or an attribute in a privileged
-// namespace (security.*, trusted.*), yields nothing instead of failing the
-// backup — a missing attribute is not worth losing the file over.
+// read, never following a symlink: the walk calls it after its lstat, and a
+// link swapped in since must not lend the attributes of its target. A
+// filesystem without xattr support, or an attribute in a privileged namespace
+// (security.*, trusted.*), yields nothing instead of failing the backup — a
+// missing attribute is not worth losing the file over.
 //
 // The calls come from x/sys/unix rather than stdlib syscall: darwin has no
 // xattr wrappers in stdlib.
 func readXattrs(path string) (map[string][]byte, error) {
-	size, err := unix.Listxattr(path, nil)
+	size, err := unix.Llistxattr(path, nil)
 	if err != nil {
 		if isXattrSoftError(err) {
 			return nil, nil //nolint:nilnil // a nil map is "no attributes"
@@ -30,7 +32,7 @@ func readXattrs(path string) (map[string][]byte, error) {
 	}
 
 	buf := make([]byte, size)
-	size, err = unix.Listxattr(path, buf)
+	size, err = unix.Llistxattr(path, buf)
 	if err != nil {
 		if isXattrSoftError(err) {
 			return nil, nil //nolint:nilnil // a nil map is "no attributes"
@@ -58,7 +60,7 @@ func readXattrs(path string) (map[string][]byte, error) {
 // getXattr reads one attribute. ok is false when it cannot be read, which is
 // routine for security.* and trusted.* without privileges.
 func getXattr(path, name string) ([]byte, bool) {
-	size, err := unix.Getxattr(path, name, nil)
+	size, err := unix.Lgetxattr(path, name, nil)
 	if err != nil {
 		return nil, false
 	}
@@ -66,7 +68,7 @@ func getXattr(path, name string) ([]byte, bool) {
 		return []byte{}, true
 	}
 	buf := make([]byte, size)
-	size, err = unix.Getxattr(path, name, buf)
+	size, err = unix.Lgetxattr(path, name, buf)
 	if err != nil {
 		return nil, false
 	}

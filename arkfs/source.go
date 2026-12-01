@@ -203,6 +203,13 @@ var (
 // the walk sees first and as ark.FileTypeHardlink under every later one. A
 // fifo or device node with more than one name is yielded as its own node
 // under each name: a restore recreates them unlinked.
+//
+// A regular file is opened after the walk saw it, without following a symlink
+// and without waiting on a fifo. When the name then holds a symlink, a special
+// file, another file or nothing, open returns an error wrapping
+// ark.ErrEntryChanged and reads none of it, so the backup leaves the entry out
+// with a warning. Extended attributes are read from the name itself, never
+// through a symlink.
 func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 	return s.walk(ctx, func(path string, fi os.FileInfo, entry ark.FileInfo) error {
 		var err error
@@ -234,9 +241,9 @@ func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 		// for a file the parent snapshot holds unchanged, and possibly after
 		// fn returned (ConcurrentOpen), so the caller owns the close.
 		return fn(entry, func() (io.ReadCloser, error) {
-			f, err := os.Open(path)
+			f, err := openWalked(path, fi)
 			if err != nil {
-				return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
+				return nil, err
 			}
 			return struct {
 				io.Reader
