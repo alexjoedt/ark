@@ -1,7 +1,6 @@
 package arkfs
 
 import (
-	"errors"
 	"os"
 	"strconv"
 	"syscall"
@@ -21,12 +20,20 @@ func mknodAt(dirfd int, name, _ string, mode uint32, dev int) error {
 	return unix.Mknodat(dirfd, name, mode, dev)
 }
 
+// searchOnly opens a directory that the user may search and not read.
+const searchOnly = unix.O_PATH
+
 // chmodAt sets the mode of name in the directory dirfd, never of what a
 // symlink there points at.
+//
+// Linux before 6.6 has no fchmodat2, and a seccomp filter answers it with an
+// errno of its choice, so any failure goes on to /proc. Where that is missing
+// too the mode stays: the chmod that is left follows a symlink, and one that
+// takes the name after a check leads it out of the root.
 func chmodAt(dirfd int, name string, mode uint32) error {
 	err := unix.Fchmodat(dirfd, name, mode, unix.AT_SYMLINK_NOFOLLOW)
-	if errors.Is(err, unix.EOPNOTSUPP) {
-		err = chmodPinned(dirfd, name, mode) // Linux before 6.6 has no fchmodat2
+	if err != nil {
+		err = chmodPinned(dirfd, name, mode)
 	}
 	return err
 }

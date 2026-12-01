@@ -18,11 +18,15 @@ func dataless(fi os.FileInfo) bool {
 	return ok && st.Flags&sfDataless != 0
 }
 
+// searchOnly opens a directory that the user may search and not read.
+const searchOnly = unix.O_SEARCH
+
 // mknodAt makes the fifo or device node name in the directory dirfd, which
 // is the parent of path. darwin offers no mknodat through x/sys/unix, so the
 // node is made by path, right after the caller opened dirfd component by
 // component, and then looked up in dirfd: a node that is not there went
-// through a symlink someone put on the path meanwhile.
+// through a symlink someone put on the path meanwhile. It stays there: a
+// removal by path would follow the same symlink, or another one.
 func mknodAt(dirfd int, name, path string, mode uint32, dev int) error {
 	var err error
 	if mode&unix.S_IFMT == unix.S_IFIFO {

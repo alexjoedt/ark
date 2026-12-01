@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -168,36 +169,155 @@ func TestSinkRefusesAPathOutOfRoot(t *testing.T) {
 	}
 }
 
-// TestSinkWritesNoFileThroughASymlinkItCannotRemove: in a directory that
-// refuses the unlink, the stale symlink stays, and the create fails on it
-// instead of writing what it points at.
-func TestSinkWritesNoFileThroughASymlinkItCannotRemove(t *testing.T) {
+// TestSinkWritesNoFileThroughWhatItCannotRemove: in a directory that refuses
+// the unlink, the stale entry stays, and the create fails on it instead of
+// writing what a symlink points at, a file that has a link outside the root,
+// or a fifo, which no reader would ever open.
+func TestSinkWritesNoFileThroughWhatItCannotRemove(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root removes an entry of a read-only directory")
 	}
-	root, outside := t.TempDir(), t.TempDir()
-	victim := filepath.Join(outside, "victim")
-	if err := os.WriteFile(victim, []byte("kept"), 0o600); err != nil {
+	for _, tc := range []struct {
+		name  string
+		stale func(victim, name string) error
+	}{
+		{"symlink", os.Symlink},
+		{"hardlink", os.Link},
+		{"fifo", func(_, name string) error { return syscall.Mkfifo(name, 0o600) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			victim := filepath.Join(outside, "victim")
+			if err := os.WriteFile(victim, []byte("kept"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ro := filepath.Join(root, "ro")
+			if err := os.Mkdir(ro, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.stale(victim, filepath.Join(ro, "f")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(ro, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+			sink := openSink(t, root)
+			file := ark.FileInfo{Path: "ro/f", Type: ark.FileTypeRegular, Mode: 0o644}
+			if err := sink.Receive(context.Background(), file, strings.NewReader("restored")); err == nil {
+				t.Errorf("Receive passed with a %s under the name of the file", tc.name)
+			}
+			if got, err := os.ReadFile(victim); err != nil || string(got) != "kept" {
+				t.Errorf("the file outside the root holds %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// TestSinkRestoresAgainIntoADirectoryWithoutOwnerAccess: a directory of an
+// earlier restore that its owner cannot read, or cannot write, takes the next
+// one, and ends with the mode of the snapshot.
+func TestSinkRestoresAgainIntoADirectoryWithoutOwnerAccess(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root needs no permission")
+	}
+	for _, mode := range []os.FileMode{0o311, 0o555} {
+		t.Run(mode.String(), func(t *testing.T) {
+			root := t.TempDir()
+			t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "d"), 0o755) })
+			var paths map[string]string
+			for range 2 {
+				paths = receiveAll(t, root,
+					ark.FileInfo{Path: "d", Type: ark.FileTypeDirectory, Mode: os.ModeDir | mode},
+					ark.FileInfo{Path: "d/f", Type: ark.FileTypeRegular, Mode: 0o444},
+					ark.FileInfo{Path: "d/l", Type: ark.FileTypeSymlink, LinkDest: "f"})
+			}
+			if got := mustStat(t, paths["d"]).Mode().Perm(); got != mode {
+				t.Errorf("d has mode %v after the second restore, want %v", got, mode)
+			}
+			mustStat(t, paths["d/f"])
+		})
+	}
+}
+
+// TestSinkWalksDirectoriesItCannotRead: a root and a directory of the target
+// that the user may search and not read lead to an entry, as they do on a
+// path, and keep their mode.
+func TestSinkWalksDirectoriesItCannotRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root needs no permission")
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "u")
+	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ro := filepath.Join(root, "ro")
-	if err := os.Mkdir(ro, 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{sub, root} {
+		if err := os.Chmod(dir, 0o311); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Symlink(victim, filepath.Join(ro, "f")); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() {
+		_ = os.Chmod(root, 0o755)
+		_ = os.Chmod(sub, 0o755)
+	})
+	paths := receiveAll(t, root,
+		ark.FileInfo{Path: "u/f", Type: ark.FileTypeRegular, Mode: 0o644},
+		ark.FileInfo{Path: "u/new/p", Type: ark.FileTypeFifo, Mode: 0o644, UID: os.Getuid(), GID: os.Getgid()})
+	mustStat(t, paths["u/f"])
+	mustStat(t, paths["u/new/p"])
+	for _, dir := range []string{sub, root} {
+		if got := mustStat(t, dir).Mode().Perm(); got != 0o311 {
+			t.Errorf("%s has mode %v after the restore, want 0311", dir, got)
+		}
 	}
-	if err := os.Chmod(ro, 0o555); err != nil {
-		t.Fatal(err)
+}
+
+// TestSinkCloseReportsADirectoryItCannotReach: a directory that keeps the
+// mode of its creation because the walk to it failed fails the Close.
+func TestSinkCloseReportsADirectoryItCannotReach(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root needs no permission")
 	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+	root := t.TempDir()
 	sink := openSink(t, root)
-	file := ark.FileInfo{Path: "ro/f", Type: ark.FileTypeRegular, Mode: 0o644}
-	if err := sink.Receive(context.Background(), file, strings.NewReader("restored")); err == nil {
-		t.Error("Receive passed with a symlink under the name of the file")
+	dir := ark.FileInfo{Path: "a/d", Type: ark.FileTypeDirectory, Mode: 0o700}
+	if err := sink.Receive(context.Background(), dir, nil); err != nil {
+		t.Fatalf("Receive: %v", err)
 	}
-	if got, err := os.ReadFile(victim); err != nil || string(got) != "kept" {
-		t.Errorf("the file outside the root holds %q, %v", got, err)
+	if err := os.Chmod(filepath.Join(root, "a"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "a"), 0o755) })
+	if err := sink.Close(); err == nil || !strings.Contains(err.Error(), `"a/d"`) {
+		t.Errorf("Close = %v, want an error naming a/d", err)
+	}
+}
+
+// TestSinkForgetsTheDirectoriesOfARestoreItClosed: a sink that is opened
+// again sets no mode of the restore before.
+func TestSinkForgetsTheDirectoriesOfARestoreItClosed(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	sink := openSink(t, root)
+	dir := ark.FileInfo{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o700}
+	if err := sink.Receive(ctx, dir, nil); err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := os.Chmod(filepath.Join(root, "d"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Open(ctx, ark.SourceMeta{Type: ark.SourceTypeFile}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := mustStat(t, filepath.Join(root, "d")).Mode().Perm(); got != 0o750 {
+		t.Errorf("the second Close set the mode of d to %v, want 0750 as it was left", got)
 	}
 }
 

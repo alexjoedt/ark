@@ -26,6 +26,11 @@ import (
 // way, whether the snapshot brought it or the target held it, fails the entry
 // instead of leading it out of the root, also where the filesystem folds the
 // name of a directory onto the name of that symlink.
+//
+// The exception is a fifo or device node on darwin, which has no mknodat in
+// x/sys/unix: mknodAt makes it by its path. A symlink that takes the place of
+// a directory on that path between the walk and the call leads the node out
+// of the root; the entry then fails, and the node stays where it went.
 type fileSink struct {
 	root string
 	dir  *os.File  // the root, open from Open to Close
@@ -41,10 +46,17 @@ type dirMeta struct {
 // NewSink creates an ark.Sink that writes restored entries under root.
 // The directory is created (along with parents) when Open is called. root may
 // be or run through a symlink, which is followed; below root the sink follows
-// none: an entry whose path runs through a symlink fails.
+// none: an entry whose path runs through a symlink fails. A file is created,
+// never written through what holds its name: a name the sink cannot remove
+// fails the entry.
+//
+// A directory of the snapshot that the target already holds gets read, write
+// and search permission for its owner until Close sets its mode.
 //
 // Owners are restored best effort, which takes root. An entry whose owner
-// could not be set is restored without its setuid and setgid bits.
+// could not be set is restored without its setuid and setgid bits. On Linux
+// before 6.6 without /proc a fifo or device node keeps the mode that the umask
+// left it.
 func NewSink(root string) (ark.Sink, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -67,8 +79,17 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 		return err
 	}
 	dir, err := os.Open(s.root)
+	if errors.Is(err, unix.EACCES) {
+		// A root to search and not to read, which is all the walk takes of it.
+		if fd, searchErr := openat(unix.AT_FDCWD, s.root, searchOnly|unix.O_DIRECTORY, 0); searchErr == nil {
+			dir, err = os.NewFile(uintptr(fd), s.root), nil
+		}
+	}
 	if err != nil {
 		return err
+	}
+	if s.dir != nil {
+		_ = s.dir.Close()
 	}
 	s.dir = dir
 	return nil
@@ -89,6 +110,7 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 	switch entry.Type {
 	case ark.FileTypeDirectory:
 		perm := uint32(entry.Mode.Perm()) | 0o700
+		ownerAccess(parent, name)
 		fd, err := openDir(parent, name, true, perm)
 		// Anything but a directory at target is replaced: a symlink left
 		// there would lead the restore out of root.
@@ -160,9 +182,9 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 // content of r and the metadata of entry. path names it in errors.
 func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) error {
 	removeAt(dirfd, name) // replace, never write through, a stale entry
-	// O_NOFOLLOW: a symlink that took the name since is not written through.
-	fd, err := openat(dirfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC|unix.O_NOFOLLOW,
-		uint32(entry.Mode.Perm())|0o600)
+	// O_EXCL: what could not be removed or took the name since fails the entry.
+	// A symlink, a fifo or a file with links outside the root is not written.
+	fd, err := openat(dirfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, uint32(entry.Mode.Perm())|0o600)
 	if err != nil {
 		return fmt.Errorf("arkfs: create %s: %w", path, err)
 	}
@@ -200,21 +222,32 @@ func copyFile(srcDir int, srcName string, dirfd int, name, path string, entry ar
 
 // Close applies deferred directory modes and mtimes in reverse order (deepest
 // first) so that parent directories are not affected by child writes.
+//
+// It returns the first error that kept a directory from being reached.
 func (s *fileSink) Close() error {
+	var failed error
 	for _, d := range slices.Backward(s.dirs) {
 		fd, err := s.walk(d.path, false)
 		if err != nil {
-			continue // no longer a directory: a later entry took its name
+			// No longer a directory: a later entry took its name. walk names a
+			// symlink there without an errno. Anything else is a failure.
+			var errno unix.Errno
+			gone := !errors.As(err, &errno) || errno == unix.ENOENT || errno == unix.ENOTDIR || errno == unix.ELOOP
+			if !gone && failed == nil {
+				failed = fmt.Errorf("arkfs: set mode and mtime of the directory %q: path %w", d.path, err)
+			}
+			continue
 		}
 		_ = unix.Fchmod(fd, ark.UnixMode(d.mode))
 		setTimes(fd, ".", d.modTime, 0)
 		_ = unix.Close(fd)
 	}
+	s.dirs = nil
 	if s.dir != nil {
 		_ = s.dir.Close()
 		s.dir = nil
 	}
-	return nil
+	return failed
 }
 
 // parent opens the directory that holds the entry at the slash path p of the
@@ -238,7 +271,8 @@ func (s *fileSink) parent(p string, create bool) (int, string, error) {
 // walk opens the directory at the slash path dir below the root, one
 // component at a time and none of them through a symlink, so that the
 // descriptor it returns is a directory inside the root whatever the target
-// holds. With create a missing component is made.
+// holds. With create a missing component is made. A directory on the way
+// needs search permission and no more, as it did on a path.
 //
 // ponytail: every entry walks from the root again, which cost 4% on a restore
 // of 36,000 small files six directories deep; keep the descriptor of the last
@@ -247,14 +281,14 @@ func (s *fileSink) walk(dir string, create bool) (int, error) {
 	if s.dir == nil {
 		return -1, errors.New("is restored by a sink that is not open")
 	}
-	fd, err := openat(int(s.dir.Fd()), ".", dirFlags, 0)
+	fd, err := searchDir(int(s.dir.Fd()), ".", false, 0)
 	if err != nil {
 		return -1, fmt.Errorf("has no root: %w", err)
 	}
 	walked := ""
 	for name := range strings.FieldsFuncSeq(dir, func(r rune) bool { return r == '/' }) {
 		walked = path.Join(walked, name)
-		next, err := openDir(fd, name, create, 0o755)
+		next, err := searchDir(fd, name, create, 0o755)
 		if err != nil {
 			var st unix.Stat_t
 			link := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK
@@ -282,6 +316,33 @@ func openDir(dirfd int, name string, create bool, perm uint32) (int, error) {
 		}
 	}
 	return fd, err
+}
+
+// searchDir is openDir for a directory that only leads to an entry: one the
+// user may search and not read is opened for search alone. Such a descriptor
+// serves the *at calls and nothing else.
+func searchDir(dirfd int, name string, create bool, perm uint32) (int, error) {
+	fd, err := openDir(dirfd, name, create, perm)
+	if errors.Is(err, unix.EACCES) {
+		if sfd, searchErr := openat(dirfd, name, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0); searchErr == nil {
+			return sfd, nil
+		}
+	}
+	return fd, err
+}
+
+// ownerAccess gives the owner of the directory name in the directory dirfd
+// read, write and search permission where one is missing, best effort, as a
+// directory the sink makes has them: the restore opens it and creates and
+// replaces entries in it. Close sets the mode of the snapshot.
+func ownerAccess(dirfd int, name string) {
+	var st unix.Stat_t
+	if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Mode&0o700 != 0o700 {
+		_ = chmodAt(dirfd, name, uint32(st.Mode)&0o7777|0o700) //nolint:unconvert // uint16 on darwin
+	}
 }
 
 // openat is unix.Openat with O_CLOEXEC that starts over when a signal

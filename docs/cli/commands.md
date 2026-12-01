@@ -153,8 +153,9 @@ ark restore [options] <id> <dest>
 
 Restores a snapshot into `<dest>`. The directory is created if missing. Existing files are
 overwritten: an entry already at a restored path is removed and created anew, never written
-through, so a symlink there doesn't lead the restore out of `<dest>`. A directory stays where the
-snapshot holds a directory.
+through, so a symlink there doesn't lead the restore out of `<dest>`. An entry that can't be
+removed, for example in a read-only directory the snapshot doesn't hold, fails the restore of that
+path. A directory stays where the snapshot holds a directory.
 
 `<dest>` itself may be a symlink or lie behind one. Below it the restore follows none: a symlink
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
