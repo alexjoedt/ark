@@ -128,8 +128,9 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 // before hashing it.
 //
 // Implementations must:
-//   - yield a hardlink target, a regular file, before the FileTypeHardlink
-//     entries naming it
+//   - yield a hardlink target, a regular file or a hardlink to one, before
+//     the FileTypeHardlink entries naming it; a link to a hardlink is stored
+//     with the regular file as its target
 //   - spell every path and every hardlink target relative and clean: after
 //     one trailing "/" is trimmed it equals [path.Clean] of itself and holds
 //     no ".." component, so "/a", "a//b", "./a", "a/./b" and "a/../b" are

@@ -141,13 +141,15 @@ func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string)
 // device node. add refuses, before any data of the entry is read and stored,
 // what a restore could not rebuild: a path that is absolute or not clean, a
 // path a second time, a link without a target, and a hardlink whose target
-// the source has not yielded before it as a regular file. An entry no node
-// gets, the root and a type that is skipped, is not looked at.
+// the source has not yielded before it as a regular file or as a hardlink to
+// one. An entry no node gets, the root and a type that is skipped, is not
+// looked at.
 type sourcePaths map[string]sourceEntry
 
 type sourceEntry struct {
 	typ     FileType
 	special *FileInfo // the entry, for a symlink, fifo or device node
+	link    string    // the regular file a hardlink names
 }
 
 // checkEntryPath refuses a path that is not relative and clean: after one
@@ -166,7 +168,8 @@ func checkEntryPath(p string) error {
 }
 
 // add records fi and returns the entry to store for it. A hardlink comes back
-// with its target as a path from the root, without a trailing "/"; one to a
+// with its target as a path from the root, without a trailing "/", and one
+// that names another hardlink with the regular file that one names; one to a
 // symlink, a fifo or a device node comes back as a copy of that entry under
 // its own path: a hardlink in the tree names a regular file.
 func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
@@ -197,6 +200,8 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 			path := fi.Path
 			fi = *target.special
 			fi.Path = path
+		case target.typ == FileTypeHardlink:
+			fi.LinkDest = target.link
 		case target.typ != FileTypeRegular:
 			return fi, fmt.Errorf("the source yielded the hardlink %q to %q, which is a %s, not a regular file",
 				norm, fi.LinkDest, target.typ)
@@ -206,7 +211,9 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 	switch fi.Type {
 	case FileTypeSymlink, FileTypeFifo, FileTypeCharDevice, FileTypeBlockDevice:
 		entry.special = &fi
-	case FileTypeRegular, FileTypeDirectory, FileTypeHardlink, FileTypeUnsupported:
+	case FileTypeHardlink:
+		entry.link = fi.LinkDest
+	case FileTypeRegular, FileTypeDirectory, FileTypeUnsupported:
 	}
 	s[norm] = entry
 	return fi, nil

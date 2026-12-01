@@ -417,15 +417,6 @@ var refusedEntries = withUncleanPaths(map[string]refusedCase{
 		},
 		text: `hardlink "l" to "dir", which is a directory, not a regular file`,
 	},
-	"a hardlink to a hardlink": {
-		entries: []ark.FileInfo{
-			{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
-			{Path: "h1", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "dir/a"},
-			{Path: "h2", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "h1"},
-			{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
-		},
-		text: `hardlink "h2" to "h1", which is a hardlink, not a regular file`,
-	},
 })
 
 // unclean are paths the format has no spelling for: absolute, not equal to
