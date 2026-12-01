@@ -47,6 +47,16 @@ var (
 	// RestoreResult.Skipped.
 	ErrEntrySkipped = errors.New("ark: entry skipped")
 
+	// ErrEntryChanged is wrapped by a Source whose file changed between the
+	// walk and its read. An open func returning it means the walk's entry is
+	// gone (swapped for another inode or type, or removed): the backup drops
+	// the entry and every hardlink naming it. A reader whose Close returns
+	// it read a file that changed while it was read: the backup keeps the
+	// bytes read. Both go on, list the entry in Snapshot.Warnings and count
+	// it in SnapshotStats.Warnings; any other open or Close error fails the
+	// backup.
+	ErrEntryChanged = errors.New("ark: entry changed during backup")
+
 	// ErrCorruptManifest is returned when a snapshot manifest does not
 	// authenticate: it was changed, truncated or moved from another snapshot.
 	// Snapshots, Prune and a Forget policy fail while one exists; remove it

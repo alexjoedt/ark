@@ -150,6 +150,11 @@ The complete program is
   function yields at most `Size` bytes and does no work until it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the
   file unchanged. The core closes the reader.
+- **A file that changed.** When open finds another file under the name, or none, return an error
+  that wraps `ark.ErrEntryChanged`: the backup leaves the entry out, with every hardlink that names
+  it. When the reader's `Close` finds that the file changed while it was read, return one too: the
+  backup keeps the bytes it read. Each such entry is an error in `Snapshot.Warnings` and counts in
+  `SnapshotStats.Warnings`. Any other open or `Close` error fails the backup.
 - **Cancellation.** `Walk` stops with the context's error when the context is cancelled.
 - **Modification time.** A zero `ModTime` means unknown. Such a file never counts as unchanged and
   is read on every backup. Set `ModTime`, and `ChangeTime` and `Inode` where the medium has them,

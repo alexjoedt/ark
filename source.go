@@ -114,6 +114,11 @@ type FileInfo struct {
 // file unchanged. A [ConcurrentSource] lets the caller open and read the
 // file after returning instead. The next call to fn advances the source past the entry,
 // read or not ([archive/tar.Reader.Next] skips unread bytes).
+//
+// open returns an error wrapping [ErrEntryChanged] when the file is no longer
+// the one the walk saw; the caller drops the entry. The reader's Close returns
+// one when the file changed while it was read; the caller keeps what it read.
+// Either way the caller records a warning and goes on.
 type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 
 // Source drives the backup pipeline entry by entry.
@@ -127,6 +132,9 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 //   - for regular files, pass an open that yields at most entry.Size bytes
 //     and does no work until it is called; a walk that never calls open
 //     must succeed
+//   - wrap [ErrEntryChanged] from open for a file that is no longer the
+//     walk's entry, and from the reader's Close for one that changed while
+//     it was read, and use it for nothing else
 //   - be safe for a single concurrent Walk call
 type Source interface {
 	Meta() SourceMeta

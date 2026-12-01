@@ -50,6 +50,7 @@ type manifestStats struct {
 	DirCount         int    `json:"total_dirs"`
 	Skipped          int    `json:"skipped"`
 	FilesUnchanged   int    `json:"files_unchanged,omitempty"`
+	Warnings         int    `json:"warnings,omitempty"`
 	TotalSize        int64  `json:"total_size"`
 	StoredSize       int64  `json:"stored_size"`
 	NewChunksRawSize int64  `json:"new_chunks_raw_size"`
@@ -66,6 +67,7 @@ func storedStats(s SnapshotStats) manifestStats {
 		DirCount:         s.DirCount,
 		Skipped:          s.Skipped,
 		FilesUnchanged:   s.FilesUnchanged,
+		Warnings:         s.Warnings,
 		TotalSize:        s.TotalSize,
 		StoredSize:       s.StoredSize,
 		NewChunksRawSize: s.NewChunksRawSize,
@@ -88,6 +90,7 @@ func (s manifestStats) snapshotStats() SnapshotStats {
 		DirCount:         s.DirCount,
 		Skipped:          s.Skipped,
 		FilesUnchanged:   s.FilesUnchanged,
+		Warnings:         s.Warnings,
 		TotalSize:        s.TotalSize,
 		StoredSize:       s.StoredSize,
 		NewChunksRawSize: s.NewChunksRawSize,
@@ -108,6 +111,7 @@ type statsJSON struct {
 	DirCount           int     `json:"total_dirs"`
 	Skipped            int     `json:"skipped"`
 	FilesUnchanged     int     `json:"files_unchanged,omitempty"`
+	Warnings           int     `json:"warnings,omitempty"`
 	TotalSize          int64   `json:"total_size"`
 	StoredSize         int64   `json:"stored_size"`
 	NewChunksRawSize   int64   `json:"new_chunks_raw_size"`
@@ -127,6 +131,7 @@ func (s SnapshotStats) MarshalJSON() ([]byte, error) {
 		DirCount:           s.DirCount,
 		Skipped:            s.Skipped,
 		FilesUnchanged:     s.FilesUnchanged,
+		Warnings:           s.Warnings,
 		TotalSize:          s.TotalSize,
 		StoredSize:         s.StoredSize,
 		NewChunksRawSize:   s.NewChunksRawSize,
@@ -162,6 +167,7 @@ func (s *SnapshotStats) UnmarshalJSON(data []byte) error {
 		DirCount:           raw.DirCount,
 		Skipped:            raw.Skipped,
 		FilesUnchanged:     raw.FilesUnchanged,
+		Warnings:           raw.Warnings,
 		TotalSize:          raw.TotalSize,
 		StoredSize:         raw.StoredSize,
 		NewChunksRawSize:   raw.NewChunksRawSize,

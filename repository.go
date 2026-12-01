@@ -266,11 +266,13 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		}
 		o.parent = parent
 	}
-	m, err := r.runBackup(ctx, src, meta, *o, r.writeSession())
+	m, warnings, err := r.runBackup(ctx, src, meta, *o, r.writeSession())
 	if err != nil {
 		return nil, err
 	}
-	return manifestToSnapshot(m), nil
+	snap := manifestToSnapshot(m)
+	snap.Warnings = warnings
+	return snap, nil
 }
 
 // Restore streams the snapshot into sink. snapshotID is a full snapshot ID

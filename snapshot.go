@@ -25,6 +25,13 @@ type Snapshot struct {
 	CreatedAt  time.Time
 	ParentID   SnapshotID
 	Stats      SnapshotStats
+
+	// Warnings lists the entries the backup dropped or stored as read because
+	// they changed while it ran, one error per entry naming its path and
+	// wrapping ErrEntryChanged. Only the snapshot Backup returns carries it;
+	// the repository stores the count in Stats.Warnings, so Snapshots returns
+	// it nil.
+	Warnings []error
 }
 
 // seriesKey identifies a series: the snapshots of one source type and source
@@ -42,7 +49,9 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // SnapshotStats holds deduplication and compression statistics for a snapshot.
 // Skipped counts entries the source yielded that the v1 format does not model:
 // device nodes, fifos and sockets. FilesUnchanged counts the regular files a
-// backup took from the parent snapshot without reading them.
+// backup took from the parent snapshot without reading them. Warnings counts
+// the entries the backup dropped or stored as read because they changed while
+// it ran (ErrEntryChanged); a dropped one counts nowhere else.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
 // bytes of the regular files, so the content of a hardlinked file counts once.
@@ -55,6 +64,7 @@ type SnapshotStats struct {
 	DirCount           int           `json:"total_dirs"`
 	Skipped            int           `json:"skipped"`
 	FilesUnchanged     int           `json:"files_unchanged,omitempty"`
+	Warnings           int           `json:"warnings,omitempty"`
 	TotalSize          int64         `json:"total_size"`
 	StoredSize         int64         `json:"stored_size"`
 	NewChunksRawSize   int64         `json:"new_chunks_raw_size"`

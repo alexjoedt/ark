@@ -13,10 +13,11 @@ import (
 )
 
 // runBackup executes the CDC backup pipeline by walking src and chunking
-// every regular file into the CAS. Returns the completed manifest.
+// every regular file into the CAS. Returns the completed manifest and the
+// warnings of the entries that changed while the backup ran.
 func (r *Repository) runBackup(
 	ctx context.Context, src Source, meta SourceMeta, opts backupOptions, session *packSession,
-) (*manifest, error) {
+) (*manifest, []error, error) {
 	start := time.Now()
 
 	logger := r.logger.With("component", "backup", "source", meta.Name, "host", opts.host)
@@ -65,6 +66,16 @@ func (r *Repository) runBackup(
 	// that one of them is lost. checkReused looks them up before the commit.
 	var reused []int
 	var stats SnapshotStats
+	// warnings names every entry that changed while it was read, in walk
+	// order; dropped holds the paths of those left out of the snapshot.
+	var warnings []error
+	dropped := map[string]bool{}
+	changed := func(path string, read fileRead) {
+		warnings = append(warnings, fmt.Errorf("%s: %w", path, read.changed))
+		if read.dropped {
+			dropped[normEntryPath(path)] = true
+		}
+	}
 
 	// Progress calls never overlap, but the readers finish files concurrently.
 	// An empty path counts a hardlink, which reads nothing and reports nothing.
@@ -122,8 +133,8 @@ func (r *Repository) runBackup(
 
 		case FileTypeHardlink:
 			// A second name for content already stored under fe.LinkDest.
-			// It restores as a file, so it counts, but it reads no bytes.
-			stats.FileCount++
+			// It restores as a file, so it counts once the walk is done, but
+			// it reads no bytes.
 			fileDone("", nil)
 
 		case FileTypeRegular:
@@ -154,8 +165,8 @@ func (r *Repository) runBackup(
 			case readers != nil:
 				// The entry keeps its place in the walk order; its chunks
 				// are filled in once the readers are done.
-				p := pendingFile{index: len(scannedEntries), refs: new([]chunkRef)}
-				if err := readers.submit(fileJob{path: entry.Path, open: open, refs: p.refs}); err != nil {
+				p := pendingFile{index: len(scannedEntries), read: new(fileRead)}
+				if err := readers.submit(fileJob{path: entry.Path, open: open, read: p.read}); err != nil {
 					return err
 				}
 				pending = append(pending, p)
@@ -163,13 +174,19 @@ func (r *Repository) runBackup(
 				if cr == nil {
 					cr = chunker.New(nil, r.chunker)
 				}
-				chunks, err := chunkFile(w, cr, open)
+				read, err := chunkFile(w, cr, open)
 				if err != nil {
 					chunkErr = fmt.Errorf("failed to chunk file %s: %w", entry.Path, err)
 					return chunkErr
 				}
-				fe.Chunks = chunks
+				fe.Chunks = read.chunks
 				fileDone(entry.Path, fe.Chunks)
+				if read.changed != nil {
+					changed(entry.Path, read)
+				}
+				if read.dropped {
+					return nil
+				}
 			}
 
 		case FileTypeUnsupported:
@@ -198,25 +215,35 @@ func (r *Repository) runBackup(
 	werr := w.wait()
 	scan.stop()
 	if err != nil && !fileFailed {
-		return nil, fmt.Errorf("backup: walk failed: %w", err)
+		return nil, nil, fmt.Errorf("backup: walk failed: %w", err)
 	}
 	if indexErr != nil {
-		return nil, fmt.Errorf("backup: %w", indexErr)
+		return nil, nil, fmt.Errorf("backup: %w", indexErr)
 	}
 	if chunkErr != nil {
-		return nil, fmt.Errorf("backup: %w", chunkErr)
+		return nil, nil, fmt.Errorf("backup: %w", chunkErr)
 	}
 	if werr != nil {
-		return nil, fmt.Errorf("backup: failed to store chunks: %w", werr)
+		return nil, nil, fmt.Errorf("backup: failed to store chunks: %w", werr)
 	}
 	for _, p := range pending {
-		scannedEntries[p.index].Chunks = *p.refs
+		fe := &scannedEntries[p.index]
+		fe.Chunks = p.read.chunks
+		if p.read.changed != nil {
+			changed(fe.Path, *p.read)
+		}
 	}
 	if err := r.checkReused(ctx, session, scannedEntries, reused); err != nil {
-		return nil, fmt.Errorf("backup: %w", err)
+		return nil, nil, fmt.Errorf("backup: %w", err)
 	}
+	// After checkReused, which numbers the entries as the walk appended them.
+	scannedEntries, warnings = dropChanged(scannedEntries, dropped, warnings)
+	stats.Warnings = len(warnings)
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]
+		if fe.Type == FileTypeHardlink {
+			stats.FileCount++
+		}
 		if fe.Type != FileTypeRegular {
 			continue
 		}
@@ -230,11 +257,11 @@ func (r *Repository) runBackup(
 
 	rootHash, err := buildTree(ctx, session.trees, scannedEntries, r.concurrency)
 	if err != nil {
-		return nil, fmt.Errorf("backup: failed to build snapshot tree: %w", err)
+		return nil, nil, fmt.Errorf("backup: failed to build snapshot tree: %w", err)
 	}
 	m.RootTree = rootHash
 	if err := session.finish(ctx); err != nil {
-		return nil, fmt.Errorf("backup: failed to store packs: %w", err)
+		return nil, nil, fmt.Errorf("backup: failed to store packs: %w", err)
 	}
 
 	stats.Duration = time.Since(start)
@@ -244,7 +271,7 @@ func (r *Repository) runBackup(
 	m.Stats = storedStats(stats)
 
 	if err := r.saveManifest(ctx, m); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	opts.progress(ProgressEvent{Phase: PhaseFinalize, FilesDone: stats.FileCount, BytesDone: stats.TotalSize})
 
@@ -256,12 +283,37 @@ func (r *Repository) runBackup(
 		"chunks_new", stats.ChunksNew,
 		"chunks_reused", stats.ChunksReused,
 		"skipped", stats.Skipped,
+		"warnings", stats.Warnings,
 		"total_size", stats.TotalSize,
 		"stored_size", stats.StoredSize,
 		"duration", stats.Duration,
 	)
 
-	return m, nil
+	return m, warnings, nil
+}
+
+// dropChanged removes the entries whose paths are in dropped and every
+// hardlink naming one of them, in walk order so a hardlink naming a dropped
+// hardlink goes too, and appends a warning per dropped hardlink.
+func dropChanged(entries []fileEntry, dropped map[string]bool, warnings []error) ([]fileEntry, []error) {
+	if len(dropped) == 0 {
+		return entries, warnings
+	}
+	kept := entries[:0]
+	for _, fe := range entries {
+		norm := normEntryPath(fe.Path)
+		if fe.Type == FileTypeHardlink && dropped[fe.LinkDest] {
+			dropped[norm] = true
+			warnings = append(warnings, fmt.Errorf("%s: hardlink to %s, which was dropped: %w",
+				fe.Path, fe.LinkDest, ErrEntryChanged))
+			continue
+		}
+		if dropped[norm] {
+			continue
+		}
+		kept = append(kept, fe)
+	}
+	return kept, warnings
 }
 
 // checkReused fails the backup when a file it took unread and unchecked from
@@ -394,20 +446,41 @@ func unchanged(cur, prev FileInfo) bool {
 	return cur.ChangeTime.Equal(prev.ChangeTime) && cur.Inode == prev.Inode
 }
 
-// chunkFile opens a regular file the source yielded and chunks it.
-func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, error)) ([]chunkRef, error) {
+// fileRead is what chunkFile made of one regular file.
+type fileRead struct {
+	chunks []chunkRef
+	// changed is the source's error wrapping ErrEntryChanged, from open or
+	// from the reader's Close.
+	changed error
+	// dropped reports that changed came from open: nothing was read and the
+	// entry leaves the snapshot.
+	dropped bool
+}
+
+// chunkFile opens a regular file the source yielded and chunks it. An open or
+// Close error wrapping ErrEntryChanged is no failure but read.changed.
+func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, error)) (fileRead, error) {
 	if open == nil {
-		return nil, errors.New("source yielded no reader for a regular file")
+		return fileRead{}, errors.New("source yielded no reader for a regular file")
 	}
 	rc, err := open()
+	if errors.Is(err, ErrEntryChanged) {
+		return fileRead{changed: err, dropped: true}, nil
+	}
 	if err != nil {
-		return nil, err
+		return fileRead{}, err
 	}
 	chunks, err := chunkFileData(w, cr, rc)
-	if cerr := rc.Close(); err == nil && cerr != nil {
-		err = cerr
+	cerr := rc.Close()
+	switch {
+	case err != nil:
+		return fileRead{}, err
+	case errors.Is(cerr, ErrEntryChanged):
+		return fileRead{chunks: chunks, changed: cerr}, nil
+	case cerr != nil:
+		return fileRead{}, cerr
 	}
-	return chunks, err
+	return fileRead{chunks: chunks}, nil
 }
 
 // chunkFileData reads r through cr, hands every chunk to w, and returns the
@@ -446,18 +519,18 @@ func refsSize(refs []chunkRef) int64 {
 	return n
 }
 
-// pendingFile is a scanned entry whose chunks a reader fills into refs.
+// pendingFile is a scanned entry whose read a reader fills in.
 type pendingFile struct {
 	index int
-	refs  *[]chunkRef
+	read  *fileRead
 }
 
-// fileJob is one file a reader opens, chunks and stores, its refs written to
-// refs.
+// fileJob is one file a reader opens, chunks and stores, what it read written
+// to read.
 type fileJob struct {
 	path string
 	open func() (io.ReadCloser, error)
-	refs *[]chunkRef
+	read *fileRead
 }
 
 // fileReaders reads, chunks and hashes the files of a ConcurrentSource on a
@@ -483,13 +556,13 @@ func newFileReaders(
 					_ = fr.fail(fr.ctx.Err())
 					continue
 				}
-				refs, err := chunkFile(w, cr, job.open)
+				read, err := chunkFile(w, cr, job.open)
 				if err != nil {
 					_ = fr.fail(fmt.Errorf("failed to chunk file %s: %w", job.path, err))
 					continue
 				}
-				*job.refs = refs
-				done(job.path, refs)
+				*job.read = read
+				done(job.path, read.chunks)
 			}
 		})
 	}
