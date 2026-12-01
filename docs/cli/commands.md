@@ -158,9 +158,14 @@ removed, for example in a read-only directory the snapshot doesn't hold, fails t
 path. A directory stays where the snapshot holds a directory.
 
 A regular file is written under the name `.ark-tmp-<name>-<random>` in its directory and renamed to
-its name once it is whole, so an interrupted restore never leaves a partial file under a name of the
-snapshot. A restore that is killed can leave such a temp file behind; delete it by hand, the
-restore doesn't clean up the target.
+its name once it is whole, so a restore that fails or is killed never leaves a partial file under a
+name of the snapshot. A restore that is killed can leave such a temp file behind; delete it by hand,
+the restore doesn't clean up the target.
+
+- A file that `<dest>` already holds stays until the new one is whole, so a restore over an existing
+  tree needs free space for the largest file it replaces on top of what the snapshot adds.
+- The restore doesn't sync files to disk. After a power loss or a system crash a restored file can
+  be empty or cut short: run the restore again.
 
 `<dest>` itself may be a symlink or lie behind one. Below it the restore follows none: a symlink
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path

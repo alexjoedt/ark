@@ -49,8 +49,12 @@ type dirMeta struct {
 // be or run through a symlink, which is followed; below root the sink follows
 // none: an entry whose path runs through a symlink fails. A regular file is
 // written to a temp file `.ark-tmp-<name>-<random>` next to it and renamed onto
-// its name when whole, never written through what holds the name; a restore
-// that dies can leave the temp file behind, and the sink never cleans it up.
+// its name when whole, never written through what holds the name; a hardlink
+// is made under such a name and renamed likewise. A restore that dies can
+// leave the temp file behind, and the sink never cleans it up. Until the
+// rename a file the target already holds stays, so the filesystem needs room
+// for both. Nothing is synced: after a power loss a name can hold an empty or
+// short file.
 //
 // A directory of the snapshot that the target already holds gets read, write
 // and search permission for its owner until Close sets its mode.
@@ -156,8 +160,17 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 		if st.Mode&unix.S_IFMT != unix.S_IFREG {
 			return fmt.Errorf("arkfs: hardlink %s: target %q is not a regular file", target, entry.LinkDest)
 		}
-		removeAt(parent, name) // remove stale entry if present
-		if linkErr := unix.Linkat(from, fromName, parent, name, 0); linkErr != nil {
+		// Linked under a temp name and renamed, as writeFile does: what holds
+		// name stays until its replacement exists.
+		tmp := tmpName(name)
+		linkErr := unix.Linkat(from, fromName, parent, tmp, 0)
+		if linkErr == nil {
+			linkErr = renameOnto(parent, tmp, name)
+			// A failed rename leaves tmp, and so does one onto a name that
+			// is a link to the target already, which rename leaves alone.
+			_ = unix.Unlinkat(parent, tmp, 0)
+		}
+		if linkErr != nil {
 			// A target filesystem without hardlinks, or a restore split
 			// across devices: a copy keeps the content, not the sharing.
 			if copyErr := copyFile(from, fromName, parent, name, target, entry); copyErr != nil {
@@ -225,15 +238,21 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 		return fmt.Errorf("arkfs: close %s: %w", path, err)
 	}
 	setTimes(dirfd, tmp, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
-	renameErr := unix.Renameat(dirfd, tmp, dirfd, name)
-	if renameErr != nil && unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR) == nil {
-		// An empty directory of an earlier restore stood in the way.
-		renameErr = unix.Renameat(dirfd, tmp, dirfd, name)
-	}
-	if renameErr != nil {
-		return fmt.Errorf("arkfs: rename %s: %w", path, renameErr)
+	if err := renameOnto(dirfd, tmp, name); err != nil {
+		return fmt.Errorf("arkfs: rename %s: %w", path, err)
 	}
 	return nil
+}
+
+// renameOnto gives the file tmp of the directory dirfd the name name and
+// replaces what holds it, an empty directory included.
+func renameOnto(dirfd int, tmp, name string) error {
+	err := unix.Renameat(dirfd, tmp, dirfd, name)
+	if err != nil && unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR) == nil {
+		// An empty directory of an earlier restore stood in the way.
+		err = unix.Renameat(dirfd, tmp, dirfd, name)
+	}
+	return err
 }
 
 // copyFile duplicates the file srcName of the directory srcDir as name in

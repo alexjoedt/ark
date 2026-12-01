@@ -98,3 +98,32 @@ func TestTmpNameFitsAFileName(t *testing.T) {
 		t.Error("two temp names are equal")
 	}
 }
+
+// TestSinkLinksOverWhatHoldsTheName: a hardlink replaces a file under its
+// name through a temp name, and one whose name is a link to the target
+// already, which rename leaves alone, leaves no temp name behind.
+func TestSinkLinksOverWhatHoldsTheName(t *testing.T) {
+	root := t.TempDir()
+	target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+	if err := os.WriteFile(target, []byte("content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sink := openSink(t, root)
+	e := ark.FileInfo{Path: "link", Type: ark.FileTypeHardlink, Mode: 0o644, LinkDest: "target"}
+	for _, state := range []string{"an earlier file", "a link to the target"} {
+		if err := sink.Receive(context.Background(), e, nil); err != nil {
+			t.Fatalf("Receive over %s: %v", state, err)
+		}
+		a, errA := os.Stat(target)
+		b, errB := os.Stat(link)
+		if errA != nil || errB != nil || !os.SameFile(a, b) {
+			t.Errorf("over %s: link is not the target: %v, %v", state, errA, errB)
+		}
+		if got := names(t, root); len(got) != 2 {
+			t.Errorf("over %s: the directory holds %q, want target and link", state, got)
+		}
+	}
+}
