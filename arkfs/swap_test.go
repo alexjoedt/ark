@@ -84,6 +84,9 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 	tests := []struct {
 		name string
 		swap func(t *testing.T, victim string) error
+		// want is the reason the warning gives: each check of the open has
+		// its own, so a case that passes on another check's refusal fails.
+		want string
 	}{
 		{"symlink to an outside file", func(t *testing.T, victim string) error {
 			outside := filepath.Join(t.TempDir(), "shadow")
@@ -94,13 +97,13 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 				return err
 			}
 			return os.Symlink(outside, victim)
-		}},
+		}, "holds a symlink now"},
 		{"fifo", func(_ *testing.T, victim string) error {
 			if err := os.Remove(victim); err != nil {
 				return err
 			}
 			return unix.Mkfifo(victim, 0o600)
-		}},
+		}, "no longer a regular file"},
 		{"another file", func(t *testing.T, victim string) error {
 			other := filepath.Join(t.TempDir(), "other")
 			if err := os.WriteFile(other, []byte(secret), 0o600); err != nil {
@@ -108,10 +111,10 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 			}
 			// Both exist at once, so the new one has another inode.
 			return os.Rename(other, victim)
-		}},
+		}, "another file took its place"},
 		{"removed", func(_ *testing.T, victim string) error {
 			return os.Remove(victim)
-		}},
+		}, "it is gone"},
 		{"parent is a symlink to an outside directory", func(t *testing.T, victim string) error {
 			outside := t.TempDir()
 			if err := os.WriteFile(filepath.Join(outside, "victim"), []byte(secret), 0o600); err != nil {
@@ -131,7 +134,7 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 				}
 			}
 			return nil
-		}},
+		}, "another file took its place"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,6 +157,9 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 			}
 			if w := snap.Warnings[0]; !errors.Is(w, ark.ErrEntryChanged) || !strings.HasPrefix(w.Error(), "victim: ") {
 				t.Errorf("warning %q, want one naming victim and wrapping ErrEntryChanged", w)
+			}
+			if w := snap.Warnings[0].Error(); !strings.Contains(w, tt.want) {
+				t.Errorf("warning %q, want the reason %q", w, tt.want)
 			}
 
 			stored := map[string]string{}

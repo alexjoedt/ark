@@ -12,10 +12,17 @@ import (
 )
 
 // partialReader yields some content, then the error of a cancelled restore.
-type partialReader struct{ sent bool }
+// during runs between the two, when the sink has written the content.
+type partialReader struct {
+	sent   bool
+	during func()
+}
 
 func (p *partialReader) Read(b []byte) (int, error) {
 	if p.sent {
+		if p.during != nil {
+			p.during()
+		}
 		return 0, context.Canceled
 	}
 	p.sent = true
@@ -24,13 +31,20 @@ func (p *partialReader) Read(b []byte) (int, error) {
 
 // TestSinkLeavesNoPartFileUnderTheFinalName: a read that dies mid-file leaves
 // neither the final name nor a temp file, and an earlier file of that name
-// keeps its content.
+// keeps its content. Mid-write only a temp name holds the part, which is what
+// a killed restore leaves: a sink that removes the final name on an error
+// passes the rest.
 func TestSinkLeavesNoPartFileUnderTheFinalName(t *testing.T) {
 	root := t.TempDir()
 	sink := openSink(t, root)
 	file := ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644}
 
-	err := sink.Receive(context.Background(), file, &partialReader{})
+	midWrite := func() {
+		if got := names(t, root); len(got) != 1 || !strings.HasPrefix(got[0], tmpPrefix) {
+			t.Errorf("mid-write the directory holds %q, want one temp file", got)
+		}
+	}
+	err := sink.Receive(context.Background(), file, &partialReader{during: midWrite})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Receive = %v, want context.Canceled", err)
 	}
