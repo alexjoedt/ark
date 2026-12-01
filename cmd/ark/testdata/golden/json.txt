@@ -86,6 +86,7 @@ no matches
   "chunks_checked": 2,
   "missing_chunks": [],
   "corrupt_chunks": [],
+  "broken_entries": [],
   "ok": true
 }
 --- stderr

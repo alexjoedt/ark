@@ -308,6 +308,7 @@ func manifestToSnapshot(m *manifest) *Snapshot {
 // A hardlink whose target a restore cannot resolve ends the walk with an
 // error naming it. With a non-nil badLink the walk reports that error there
 // instead, leaves the link out and goes on, so one pass finds every such link.
+// A target that fails to load is no such link and ends the walk either way.
 func walkSnapshot(
 	ctx context.Context,
 	trees *objectStore,
@@ -353,7 +354,7 @@ func walkSnapshot(
 		}
 		if err != nil {
 			err = fmt.Errorf("manifest: hardlink %s: %w", e.Path, err)
-			if badLink == nil {
+			if badLink == nil || !errors.Is(err, ErrCorruptTree) {
 				return err
 			}
 			badLink(err)

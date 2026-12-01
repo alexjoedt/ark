@@ -39,8 +39,12 @@ func TestCheckReportsEveryHardlinkARestoreCannotResolve(t *testing.T) {
 	ctx := context.Background()
 	repo := openRepo(t, arkmem.New())
 	links := map[string]string{
-		"missing": "gone", "dir": "d", "dot": "./ok.txt", "dotdot": "d/../ok.txt", "abs": "/ok.txt", "fine": "ok.txt",
+		"missing": "gone", "dir": "d", "dotdot": "d/../ok.txt", "abs": "/ok.txt", "fine": "ok.txt",
+		// A snapshot written before link targets were normalised can hold
+		// these two, and restores.
+		"dot": "./ok.txt", "slash": "ok.txt/",
 	}
+	sound := func(n string) bool { return n == "fine" || n == "dot" || n == "slash" }
 	var names []string
 	for n := range links {
 		names = append(names, n)
@@ -54,18 +58,19 @@ func TestCheckReportsEveryHardlinkARestoreCannotResolve(t *testing.T) {
 
 	res := mustCheck(t, repo)
 	for n := range links {
-		want := n != "fine"
+		want := !sound(n)
 		if got := naming(res.Errors, "snapshot "+string(snap.ID), "hardlink "+n+":"); got != want {
 			t.Errorf("Check names %s = %v, want %v; errors: %q", n, got, want, res.Errors)
 		}
 	}
-	if len(res.Errors) != len(links)-1 {
-		t.Errorf("Check found %d errors, want %d: %q", len(res.Errors), len(links)-1, res.Errors)
+	if len(res.Errors) != len(links)-3 {
+		t.Errorf("Check found %d errors, want %d: %q", len(res.Errors), len(links)-3, res.Errors)
 	}
 
+	// Like a missing chunk, a broken link is a finding, not an error.
 	vr, err := repo.Verify(ctx, snap.ID)
-	if !errors.Is(err, ark.ErrCorruptTree) || vr == nil || vr.OK {
-		t.Errorf("Verify = %+v, %v, want ErrCorruptTree and not OK", vr, err)
+	if err != nil || vr.OK || len(vr.BrokenEntries) != len(links)-3 {
+		t.Errorf("Verify = %+v, %v, want %d broken entries, not OK and no error", vr, err, len(links)-3)
 	}
 	_, err = repo.Restore(ctx, snap.ID, discardSink{})
 	if !errors.Is(err, ark.ErrCorruptTree) || !strings.Contains(err.Error(), "hardlink ") {
@@ -74,9 +79,24 @@ func TestCheckReportsEveryHardlinkARestoreCannotResolve(t *testing.T) {
 }
 
 func TestCheckOfSoundLinksIsClean(t *testing.T) {
+	ctx := context.Background()
 	repo := openRepo(t, arkmem.New())
-	mustBackup(t, repo, linksSource{links: []string{"l"}})
+	snap := mustBackup(t, repo, linksSource{links: []string{"l"}})
 	if res := mustCheck(t, repo); len(res.Errors) != 0 {
 		t.Errorf("Check errors = %q, want none", res.Errors)
+	}
+
+	// The spelling a source could store before targets were normalised.
+	if err := ark.PointLinkAt(ctx, repo, snap.ID, "l", "./ok.txt"); err != nil {
+		t.Fatalf("PointLinkAt: %v", err)
+	}
+	if res := mustCheck(t, repo); len(res.Errors) != 0 {
+		t.Errorf("Check errors with ./ok.txt = %q, want none", res.Errors)
+	}
+	if vr, err := repo.Verify(ctx, snap.ID); err != nil || !vr.OK {
+		t.Errorf("Verify with ./ok.txt = %+v, %v, want OK", vr, err)
+	}
+	if _, err := repo.Restore(ctx, snap.ID, discardSink{}); err != nil {
+		t.Errorf("Restore with ./ok.txt: %v", err)
 	}
 }

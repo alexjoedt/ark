@@ -323,3 +323,79 @@ func TestLinkTargetRefusesWhatIsNotAFile(t *testing.T) {
 		t.Errorf("a node that does not load = %v, want its own error", err)
 	}
 }
+
+// downBackend fails every read once down is set.
+type downBackend struct {
+	*stubBackend
+	down atomic.Bool
+}
+
+var errBackendDown = errors.New("backend down")
+
+func (b *downBackend) Get(ctx context.Context, h Handle) (io.ReadCloser, error) {
+	if b.down.Load() {
+		return nil, errBackendDown
+	}
+	return b.stubBackend.Get(ctx, h)
+}
+
+func (b *downBackend) GetRange(ctx context.Context, h Handle, offset, length int64) ([]byte, error) {
+	if b.down.Load() {
+		return nil, errBackendDown
+	}
+	return b.stubBackend.GetRange(ctx, h, offset, length)
+}
+
+// TestWalkSnapshotReturnsALinkTargetThatFailsToLoad: a hardlink whose target
+// does not load is not a broken link. The walk ends with the read error
+// instead of handing it to badLink, which gets the link without a target.
+func TestWalkSnapshotReturnsALinkTargetThatFailsToLoad(t *testing.T) {
+	ctx := context.Background()
+	codec := newObjectCodec()
+	defer codec.Close()
+	b := &downBackend{stubBackend: newStubBackend()}
+	session := testSession(b, codec, newMasterKey("repo"))
+	entry := func(p string, typ FileType, dest string) fileEntry {
+		e := fileEntry{}
+		e.Path, e.Type, e.Mode, e.LinkDest = p, typ, 0o644, dest
+		return e
+	}
+	root, err := buildTree(ctx, session.trees, []fileEntry{
+		entry("d", FileTypeDirectory, ""),
+		entry("d/a", FileTypeRegular, ""),
+		entry("k", FileTypeRegular, ""),
+		entry("l", FileTypeHardlink, "d/a"),
+		entry("m", FileTypeHardlink, "gone"),
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The filter keeps d out of the first pass, so the node of d is first
+	// read for the target of l, after k took the backend down. Without the
+	// cache of whole packs that read reaches the backend.
+	trees := *session.trees
+	trees.packs = nil
+	var bad []error
+	err = walkSnapshot(ctx, &trees, &manifest{RootTree: root}, newPathFilter([]string{"k", "l", "m"}),
+		func(err error) { bad = append(bad, err) },
+		func(fe fileEntry) error {
+			b.down.Store(true)
+			return nil
+		})
+	if !errors.Is(err, errBackendDown) || len(bad) != 0 {
+		t.Errorf("walk with the backend down = %v, bad links %v, want the read error and none", err, bad)
+	}
+
+	b.down.Store(false)
+	bad = nil
+	err = walkSnapshot(ctx, &trees, &manifest{RootTree: root}, newPathFilter([]string{"k", "l", "m"}),
+		func(err error) { bad = append(bad, err) }, func(fileEntry) error { return nil })
+	if err != nil || len(bad) != 1 || !errors.Is(bad[0], ErrCorruptTree) ||
+		!strings.Contains(bad[0].Error(), "hardlink m:") {
+		t.Errorf("walk = %v, bad links %v, want m alone", err, bad)
+	}
+}

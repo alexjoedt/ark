@@ -685,9 +685,6 @@ func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*Verify
 	if err != nil {
 		return result, err
 	}
-	if len(result.BrokenEntries) > 0 {
-		return result, fmt.Errorf("verify: %w: %s", ErrCorruptTree, strings.Join(result.BrokenEntries, "; "))
-	}
 	progress(ProgressEvent{Phase: PhaseFinalize, CurrentPath: string(id)})
 	return result, nil
 }

@@ -16,6 +16,7 @@ type verifyJSON struct {
 	ChunksChecked int            `json:"chunks_checked"`
 	MissingChunks []string       `json:"missing_chunks"`
 	CorruptChunks []string       `json:"corrupt_chunks"`
+	BrokenEntries []string       `json:"broken_entries"`
 	OK            bool           `json:"ok"`
 }
 
@@ -26,7 +27,8 @@ func verifyCommand() *cli.Command {
 		ArgsUsage: "<id>",
 		UsageText: `ark verify <id>
 
-   Reads every chunk of the snapshot and checks hashes. Exit 5 when problems are found.`,
+   Reads every chunk of the snapshot and checks hashes, and resolves the target
+   of every hardlink. Exit 5 when problems are found.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() != 1 {
 				return exitcode.Usagef("usage: ark verify <id>")
@@ -47,7 +49,8 @@ func verifyCommand() *cli.Command {
 			pr.Done(out.R("snapshot", "%s", out.ShortID(res.SnapshotID)),
 				out.R("chunks", "%d", res.ChunksChecked),
 				out.R("missing", "%d", len(res.MissingChunks)),
-				out.R("corrupt", "%d", len(res.CorruptChunks)))
+				out.R("corrupt", "%d", len(res.CorruptChunks)),
+				out.R("broken", "%d", len(res.BrokenEntries)))
 
 			if p.Mode().JSON {
 				if err := p.JSON(verifyJSON{
@@ -55,6 +58,7 @@ func verifyCommand() *cli.Command {
 					ChunksChecked: res.ChunksChecked,
 					MissingChunks: nonNil(res.MissingChunks),
 					CorruptChunks: nonNil(res.CorruptChunks),
+					BrokenEntries: nonNil(res.BrokenEntries),
 					OK:            res.OK,
 				}); err != nil {
 					return err
@@ -64,9 +68,12 @@ func verifyCommand() *cli.Command {
 				}
 				return nil
 			}
+			for _, b := range res.BrokenEntries {
+				p.Linef("%s", b)
+			}
 			if !res.OK {
-				return exitcode.Verify(fmt.Errorf("snapshot %s: %d missing, %d corrupt chunks",
-					res.SnapshotID, len(res.MissingChunks), len(res.CorruptChunks)))
+				return exitcode.Verify(fmt.Errorf("snapshot %s: %d missing, %d corrupt chunks, %d broken hardlinks",
+					res.SnapshotID, len(res.MissingChunks), len(res.CorruptChunks), len(res.BrokenEntries)))
 			}
 			p.Linef("snapshot %s ok, %d chunks", res.SnapshotID, res.ChunksChecked)
 			return nil

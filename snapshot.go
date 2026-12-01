@@ -309,8 +309,8 @@ type VerifyResult struct {
 	CorruptChunks []string
 	// BrokenEntries names every hardlink of the tree that a restore cannot
 	// resolve, with the reason: a snapshot written before a source was
-	// refused such a link can hold one. Verify returns them as an error
-	// wrapping [ErrCorruptTree].
+	// refused such a link can hold one. Like a missing chunk it leaves OK
+	// false and is no error of Verify.
 	BrokenEntries []string
 	OK            bool
 }

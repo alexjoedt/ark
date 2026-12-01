@@ -244,13 +244,12 @@ func loadTreeNode(ctx context.Context, trees *objectStore, hash string) (*treeNo
 }
 
 // linkTarget is the regular file a hardlink at link names. A tree that holds
-// no entry there, one that is not a regular file and a link that is not a
-// clean relative path (checkEntryPath) are corrupt; a node on the
-// way that does not load keeps its own error.
+// no entry there, or one that is not a regular file, is corrupt; a node on the
+// way that does not load keeps its own error. No extra check of link is
+// needed: no node holds the name "", "." or "..", so the lookup finds nothing
+// at an absolute or unclean path, and resolves only what a sink can restore,
+// a leading "./" and a trailing "/" included.
 func linkTarget(load func(hash string) (*treeNode, error), root, link string) (treeEntry, error) {
-	if err := checkEntryPath(link); err != nil {
-		return treeEntry{}, fmt.Errorf("%w: link target: %w", ErrCorruptTree, err)
-	}
 	target, err := lookupTreeEntry(load, root, link)
 	switch {
 	case errors.Is(err, errNoTreeEntry):

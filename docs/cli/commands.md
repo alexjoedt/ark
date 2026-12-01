@@ -426,7 +426,13 @@ they are, so a directory whose name isn't valid UTF-8 opens too.
 ark verify <id>
 ```
 
-Reads every chunk of one snapshot and checks its hash. Exits 5 when it finds a problem.
+Reads every chunk of one snapshot and checks its hash, and resolves the target of every hardlink.
+Exits 5 when it finds a problem.
+
+A hardlink whose target the snapshot doesn't hold as a regular file is a problem: a restore of the
+snapshot fails at it. Only a snapshot written by an older version can hold one. Verify prints each
+on a line that names the link and counts them as `broken`; with `--json` they are in
+`broken_entries`.
 
 ## check
 
@@ -434,7 +440,8 @@ Reads every chunk of one snapshot and checks its hash. Exits 5 when it finds a p
 ark check
 ```
 
-Verifies every snapshot and reports missing or corrupt objects. Exits 5 when it finds a problem.
+Verifies every snapshot and reports missing or corrupt objects and every hardlink a restore can't
+resolve, as [`verify`](#verify) does. Exits 5 when it finds a problem.
 
 Two findings are warnings and don't change the exit code: a pack that no index lists, which an
 unfinished backup leaves behind, and an index object that doesn't open. Prune removes both.
