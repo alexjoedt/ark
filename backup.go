@@ -66,31 +66,35 @@ func (r *Repository) runBackup(
 	// that one of them is lost. checkReused looks them up before the commit.
 	var reused []int
 	var stats SnapshotStats
-	// warnings names every entry that changed while it was read, in walk
-	// order; dropped holds the paths of those left out of the snapshot.
-	var warnings []error
-	dropped := map[string]bool{}
-	changed := func(path string, read fileRead) {
-		warnings = append(warnings, fmt.Errorf("%s: %w", path, read.changed))
-		if read.dropped {
-			dropped[normEntryPath(path)] = true
-		}
-	}
+	// changes holds the read of every entry that changed while the backup
+	// ran, by its number in scannedEntries.
+	changes := map[int]fileRead{}
 
 	// Progress calls never overlap, but the readers finish files concurrently.
-	// An empty path counts a hardlink, which reads nothing and reports nothing.
+	// An empty path counts a hardlink, which reads nothing and reports nothing;
+	// one that dropChanged takes out later stays counted until PhaseFinalize.
+	// A changed entry is logged here, as soon as it is seen, so a backup that
+	// fails later still leaves a trace of it; one dropped at open counts as no
+	// file.
 	var progressMu sync.Mutex
 	var filesDone int
 	var bytesDone int64
 	var scan *backupScan
-	fileDone := func(path string, refs []chunkRef) {
+	fileDone := func(path string, read fileRead) {
+		if read.changed != nil {
+			logger.WarnContext(ctx, "entry changed during the backup",
+				"path", path, "dropped", read.dropped, "error", read.changed)
+		}
+		if read.dropped {
+			return
+		}
 		progressMu.Lock()
 		defer progressMu.Unlock()
 		filesDone++
 		if path == "" {
 			return
 		}
-		bytesDone += refsSize(refs)
+		bytesDone += refsSize(read.chunks)
 		filesTotal, bytesTotal := scan.totals()
 		opts.progress(ProgressEvent{
 			Phase: PhaseStore, CurrentPath: path,
@@ -135,7 +139,7 @@ func (r *Repository) runBackup(
 			// A second name for content already stored under fe.LinkDest.
 			// It restores as a file, so it counts once the walk is done, but
 			// it reads no bytes.
-			fileDone("", nil)
+			fileDone("", fileRead{})
 
 		case FileTypeRegular:
 			prev, take := parent[normEntryPath(entry.Path)]
@@ -161,7 +165,7 @@ func (r *Repository) runBackup(
 					reused = append(reused, len(scannedEntries))
 				}
 				stats.FilesUnchanged++
-				fileDone(entry.Path, fe.Chunks)
+				fileDone(entry.Path, fileRead{chunks: fe.Chunks})
 			case readers != nil:
 				// The entry keeps its place in the walk order; its chunks
 				// are filled in once the readers are done.
@@ -180,12 +184,11 @@ func (r *Repository) runBackup(
 					return chunkErr
 				}
 				fe.Chunks = read.chunks
-				fileDone(entry.Path, fe.Chunks)
+				fileDone(entry.Path, read)
+				// A dropped entry keeps its place until dropChanged, as on the
+				// readers' path.
 				if read.changed != nil {
-					changed(entry.Path, read)
-				}
-				if read.dropped {
-					return nil
+					changes[len(scannedEntries)] = read
 				}
 			}
 
@@ -230,14 +233,14 @@ func (r *Repository) runBackup(
 		fe := &scannedEntries[p.index]
 		fe.Chunks = p.read.chunks
 		if p.read.changed != nil {
-			changed(fe.Path, *p.read)
+			changes[p.index] = *p.read
 		}
 	}
 	if err := r.checkReused(ctx, session, scannedEntries, reused); err != nil {
 		return nil, nil, fmt.Errorf("backup: %w", err)
 	}
 	// After checkReused, which numbers the entries as the walk appended them.
-	scannedEntries, warnings = dropChanged(scannedEntries, dropped, warnings)
+	scannedEntries, warnings := dropChanged(scannedEntries, changes)
 	stats.Warnings = len(warnings)
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]
@@ -292,26 +295,56 @@ func (r *Repository) runBackup(
 	return m, warnings, nil
 }
 
-// dropChanged removes the entries whose paths are in dropped and every
-// hardlink naming one of them, in walk order so a hardlink naming a dropped
-// hardlink goes too, and appends a warning per dropped hardlink.
-func dropChanged(entries []fileEntry, dropped map[string]bool, warnings []error) ([]fileEntry, []error) {
-	if len(dropped) == 0 {
-		return entries, warnings
+// dropChanged takes the entries that changed out of what the walk appended and
+// returns the rest with one warning per changed entry, in walk order. An entry
+// dropped at open goes, and with it every hardlink that names it or a dropped
+// hardlink, whichever of them the source yielded first; each gets a warning
+// of its own. An entry whose Close reported the change stays, without its
+// ModTime: a later backup then never takes its torn chunks unread (unchanged).
+func dropChanged(entries []fileEntry, changes map[int]fileRead) ([]fileEntry, []error) {
+	if len(changes) == 0 {
+		return entries, nil
 	}
+	var queue []string
+	for i, read := range changes {
+		if read.dropped {
+			queue = append(queue, normEntryPath(entries[i].Path))
+		}
+	}
+	links := map[string][]string{}
+	if len(queue) > 0 {
+		for _, fe := range entries {
+			if fe.Type == FileTypeHardlink {
+				links[fe.LinkDest] = append(links[fe.LinkDest], normEntryPath(fe.Path))
+			}
+		}
+	}
+	dropped := map[string]bool{}
+	for len(queue) > 0 {
+		path := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if !dropped[path] {
+			dropped[path] = true
+			queue = append(queue, links[path]...)
+		}
+	}
+
+	var warnings []error
 	kept := entries[:0]
-	for _, fe := range entries {
-		norm := normEntryPath(fe.Path)
-		if fe.Type == FileTypeHardlink && dropped[fe.LinkDest] {
-			dropped[norm] = true
+	for i, fe := range entries {
+		read, changed := changes[i]
+		gone := dropped[normEntryPath(fe.Path)]
+		switch {
+		case changed:
+			warnings = append(warnings, fmt.Errorf("%s: %w", fe.Path, read.changed))
+			fe.ModTime = time.Time{}
+		case gone:
 			warnings = append(warnings, fmt.Errorf("%s: hardlink to %s, which was dropped: %w",
 				fe.Path, fe.LinkDest, ErrEntryChanged))
-			continue
 		}
-		if dropped[norm] {
-			continue
+		if !gone {
+			kept = append(kept, fe)
 		}
-		kept = append(kept, fe)
 	}
 	return kept, warnings
 }
@@ -453,12 +486,14 @@ type fileRead struct {
 	// from the reader's Close.
 	changed error
 	// dropped reports that changed came from open: nothing was read and the
-	// entry leaves the snapshot.
+	// entry leaves the snapshot. Otherwise the entry stays, torn.
 	dropped bool
 }
 
 // chunkFile opens a regular file the source yielded and chunks it. An open or
-// Close error wrapping ErrEntryChanged is no failure but read.changed.
+// Close error wrapping ErrEntryChanged is no failure but read.changed. Such a
+// Close also outranks a failed read: the entry keeps the chunks cut before it.
+// A read error alone fails, whatever it wraps.
 func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, error)) (fileRead, error) {
 	if open == nil {
 		return fileRead{}, errors.New("source yielded no reader for a regular file")
@@ -470,13 +505,17 @@ func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, 
 	if err != nil {
 		return fileRead{}, err
 	}
-	chunks, err := chunkFileData(w, cr, rc)
+	chunks, readErr, err := chunkFileData(w, cr, rc)
 	cerr := rc.Close()
 	switch {
 	case err != nil:
 		return fileRead{}, err
+	case errors.Is(cerr, ErrEntryChanged) && readErr != nil:
+		return fileRead{chunks: chunks, changed: fmt.Errorf("%w (read failed: %w)", cerr, readErr)}, nil
 	case errors.Is(cerr, ErrEntryChanged):
 		return fileRead{chunks: chunks, changed: cerr}, nil
+	case readErr != nil:
+		return fileRead{}, readErr
 	case cerr != nil:
 		return fileRead{}, cerr
 	}
@@ -484,22 +523,23 @@ func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, 
 }
 
 // chunkFileData reads r through cr, hands every chunk to w, and returns the
-// chunk references. cr is built from the repository config, never from the
-// code defaults, so a later change to the defaults keeps deduplication working.
-func chunkFileData(w *chunkWriter, cr *chunker.Chunker, r io.Reader) ([]chunkRef, error) {
+// chunk references. A failed read is readErr and comes with the references
+// made before it; a chunk that w does not take is err. cr is built from the
+// repository config, never from the code defaults, so a later change to the
+// defaults keeps deduplication working.
+func chunkFileData(w *chunkWriter, cr *chunker.Chunker, r io.Reader) (refs []chunkRef, readErr, err error) {
 	cr.Reset(r)
-	var refs []chunkRef
 	for {
 		chunk, err := cr.Next()
 		if errors.Is(err, io.EOF) {
-			break
+			return refs, nil, nil
 		}
 		if err != nil {
-			return nil, err
+			return refs, err, nil
 		}
 
 		if err := w.put(chunk); err != nil {
-			return nil, fmt.Errorf("failed to store chunk: %w", err)
+			return nil, nil, fmt.Errorf("failed to store chunk: %w", err)
 		}
 		refs = append(refs, chunkRef{
 			ID:     chunk.Hash,
@@ -507,7 +547,6 @@ func chunkFileData(w *chunkWriter, cr *chunker.Chunker, r io.Reader) ([]chunkRef
 			Offset: int64(chunk.Start),
 		})
 	}
-	return refs, nil
 }
 
 // refsSize is the number of bytes the chunk references cover.
@@ -545,7 +584,7 @@ type fileReaders struct {
 
 func newFileReaders(
 	ctx context.Context, cancel context.CancelFunc, w *chunkWriter, cfg chunker.Config, workers int,
-	done func(path string, refs []chunkRef),
+	done func(path string, read fileRead),
 ) *fileReaders {
 	fr := &fileReaders{firstError: firstError{cancel: cancel}, ctx: ctx, jobs: make(chan fileJob)}
 	for range max(workers, 1) {
@@ -562,7 +601,7 @@ func newFileReaders(
 					continue
 				}
 				*job.read = read
-				done(job.path, read.chunks)
+				done(job.path, read)
 			}
 		})
 	}

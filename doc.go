@@ -66,9 +66,10 @@
 // file under the name, or none, returns an error wrapping ErrEntryChanged: the
 // backup drops the entry and every hardlink naming it. A reader whose Close
 // finds the file changed while it was read returns one too: the backup keeps
-// the bytes it read. Each such entry is a warning in Snapshot.Warnings and
-// counts in SnapshotStats.Warnings; every other open or Close error fails the
-// backup.
+// the bytes it read, also when a Read failed before, and stores the entry
+// without its ModTime, so the next backup reads the file again. Each such
+// entry is a warning in Snapshot.Warnings and counts in SnapshotStats.Warnings;
+// every other open, Read or Close error fails the backup.
 //
 // A source whose opens may run after fn returned, on any goroutine and
 // concurrently, also implements ConcurrentSource with ConcurrentOpen

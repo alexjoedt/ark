@@ -117,8 +117,9 @@ type FileInfo struct {
 //
 // open returns an error wrapping [ErrEntryChanged] when the file is no longer
 // the one the walk saw; the caller drops the entry. The reader's Close returns
-// one when the file changed while it was read; the caller keeps what it read.
-// Either way the caller records a warning and goes on.
+// one when the file changed while it was read; the caller keeps what it read,
+// also when a Read failed before. Either way the caller records a warning and
+// goes on. A Read error alone fails the backup, whatever it wraps.
 type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 
 // Source drives the backup pipeline entry by entry.

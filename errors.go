@@ -52,9 +52,12 @@ var (
 	// gone (swapped for another inode or type, or removed): the backup drops
 	// the entry and every hardlink naming it. A reader whose Close returns
 	// it read a file that changed while it was read: the backup keeps the
-	// bytes read. Both go on, list the entry in Snapshot.Warnings and count
+	// bytes read, without the entry's ModTime, so the next backup reads the
+	// file again. Both go on, list the entry in Snapshot.Warnings and count
 	// it in SnapshotStats.Warnings; any other open or Close error fails the
-	// backup.
+	// backup. So does a failed Read, unless the Close after it returns
+	// ErrEntryChanged: the entry then keeps what was stored before the
+	// failure.
 	ErrEntryChanged = errors.New("ark: entry changed during backup")
 
 	// ErrCorruptManifest is returned when a snapshot manifest does not

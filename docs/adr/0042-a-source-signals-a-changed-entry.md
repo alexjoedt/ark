@@ -24,11 +24,17 @@ opens after the walk callback returned, and the core reads at most `Size` bytes 
 - `ark.ErrEntryChanged` in errors.go is the one signal. An open func that returns an error
   wrapping it drops the entry. A reader whose `Close` returns one keeps the bytes read. Any other
   open or `Close` error still fails the backup.
+- A failed `Read` fails the backup, whatever it wraps. When the `Close` after it returns an error
+  wrapping `ErrEntryChanged`, the entry is kept instead, with the chunks stored before the failure.
+- A kept entry is stored without its `ModTime`. A zero `ModTime` never counts as unchanged, so no
+  later backup takes the torn chunks from this snapshot without reading the file.
 - Every `FileTypeHardlink` entry that names a dropped entry is dropped too, with a warning of its
   own. The core does this after the walk, before it builds the tree, so it also covers a
-  `ConcurrentSource` whose hardlinks were yielded before the open ran.
-- `Snapshot.Warnings []error` lists one error per entry, naming its path and wrapping
-  `ErrEntryChanged`. Only the snapshot `Backup` returns carries it.
+  `ConcurrentSource` whose hardlinks were yielded before the open ran, and a hardlink that the
+  source yielded before the dropped hardlink it names.
+- `Snapshot.Warnings []error` lists one error per entry in walk order, naming its path and
+  wrapping `ErrEntryChanged`. Only the snapshot `Backup` returns carries it. The backup also logs
+  each changed entry at warn level when it sees it, so a backup that fails later leaves a trace.
 - `SnapshotStats.Warnings` counts them and is stored in the manifest's stats as `warnings`,
   written only when it is not 0, so a snapshot without the key reads 0. A dropped entry counts
   nowhere else: not in `FileCount`, `TotalSize` or `Skipped`.
@@ -51,5 +57,8 @@ Rejected options:
   returned snapshot.
 - A manifest with `warnings` fails to decode in a build from before this decision, since manifests
   are decoded strictly. The format is not frozen yet.
-- Tests pin it: `TestBackupEntryChanged`, `TestBackupOtherOpenOrCloseErrorFails` and
-  `TestSnapshotStatsWarningsJSON` in changed_test.go.
+- A file stored torn restores without a modification time, and shows none in a listing.
+- Tests pin it: `TestBackupEntryChanged`, `TestBackupOtherOpenOrCloseErrorFails`,
+  `TestBackupReadErrorWithChangedClose`, `TestBackupReadsATornFileAgain`,
+  `TestBackupLogsAChangedEntryAndCountsNoDroppedFile` and `TestSnapshotStatsWarningsJSON` in
+  changed_test.go.
