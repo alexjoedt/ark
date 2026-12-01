@@ -76,12 +76,12 @@ func getXattr(path, name string) ([]byte, bool) {
 	return buf[:size], true
 }
 
-// writeXattrs restores extended attributes. It is best effort: an unprivileged
-// restore cannot set security.* or trusted.*, and not every target filesystem
-// supports xattrs at all.
-func writeXattrs(path string, xattrs map[string][]byte) {
+// writeXattrs restores extended attributes of the open file or directory fd.
+// It is best effort: an unprivileged restore cannot set security.* or
+// trusted.*, and not every target filesystem supports xattrs at all.
+func writeXattrs(fd int, xattrs map[string][]byte) {
 	for name, value := range xattrs {
-		_ = unix.Setxattr(path, name, value, 0)
+		_ = unix.Fsetxattr(fd, name, value, 0)
 	}
 }
 

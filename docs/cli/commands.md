@@ -156,6 +156,10 @@ overwritten: an entry already at a restored path is removed and created anew, ne
 through, so a symlink there doesn't lead the restore out of `<dest>`. A directory stays where the
 snapshot holds a directory.
 
+`<dest>` itself may be a symlink or lie behind one. Below it the restore follows none: a symlink
+in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
+that would still run through a symlink fails the restore with an error that names the entry.
+
 Owners are restored when the restore may set them, usually as root. An entry other than a
 directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
 program doesn't run as the user who restored it. A directory keeps them.
