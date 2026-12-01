@@ -136,18 +136,43 @@ func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string)
 	return data, nil
 }
 
-// sourcePaths holds the path of every entry a backup or an import took from
-// its source, and the entry itself for a symlink, a fifo or a device node. add refuses,
-// before any data of the entry is read and stored, what the tree could not
-// hold at the end: a path a second time, a link without a target and a
-// hardlink whose target starts with "/". An entry no node gets, the root and a type that is skipped, is not looked at.
-type sourcePaths map[string]*FileInfo
+// sourcePaths holds the path and type of every entry a backup or an import
+// took from its source, and the entry itself for a symlink, a fifo or a
+// device node. add refuses, before any data of the entry is read and stored,
+// what a restore could not rebuild: a path that is absolute or not clean, a
+// path a second time, a link without a target, and a hardlink whose target
+// the source has not yielded before it as a regular file. An entry no node
+// gets, the root and a type that is skipped, is not looked at.
+type sourcePaths map[string]sourceEntry
+
+type sourceEntry struct {
+	typ     FileType
+	special *FileInfo // the entry, for a symlink, fifo or device node
+}
+
+// checkEntryPath refuses a path that is not relative and clean: after one
+// trailing "/" is trimmed it must equal [path.Clean] of itself and hold no ".."
+// component. The root is "", "." or "./".
+func checkEntryPath(p string) error {
+	trimmed := strings.TrimSuffix(p, "/")
+	if p == "" || trimmed == "." {
+		return nil
+	}
+	if trimmed == "" || path.IsAbs(trimmed) || path.Clean(trimmed) != trimmed ||
+		slices.Contains(strings.Split(trimmed, "/"), "..") {
+		return fmt.Errorf("the source yielded the path %q, which is not a clean relative path", p)
+	}
+	return nil
+}
 
 // add records fi and returns the entry to store for it. A hardlink comes back
-// with its target as a path from the root, without a leading "./" or a
-// trailing "/"; one to a symlink, a fifo or a device node comes back as a copy
-// of that entry under its own path: a hardlink in the tree names a regular file.
+// with its target as a path from the root, without a trailing "/"; one to a
+// symlink, a fifo or a device node comes back as a copy of that entry under
+// its own path: a hardlink in the tree names a regular file.
 func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
+	if err := checkEntryPath(fi.Path); err != nil {
+		return fi, err
+	}
 	norm := normEntryPath(fi.Path)
 	if norm == "" || !storedType(fi.Type) {
 		return fi, nil
@@ -155,29 +180,35 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 	if _, ok := s[norm]; ok {
 		return fi, fmt.Errorf("the source yielded %q more than once", norm)
 	}
-	if fi.Type == FileTypeHardlink {
-		fi.LinkDest = normEntryPath(fi.LinkDest)
-		if strings.HasPrefix(fi.LinkDest, "/") {
-			return fi, fmt.Errorf("the source yielded the hardlink %q with the absolute target %q", norm, fi.LinkDest)
-		}
-	}
 	if (fi.Type == FileTypeSymlink || fi.Type == FileTypeHardlink) && fi.LinkDest == "" {
 		return fi, fmt.Errorf("the source yielded the link %q without a target", norm)
 	}
 	if fi.Type == FileTypeHardlink {
-		if target := s[fi.LinkDest]; target != nil {
+		if err := checkEntryPath(fi.LinkDest); err != nil {
+			return fi, fmt.Errorf("hardlink %q: %w", norm, err)
+		}
+		fi.LinkDest = normEntryPath(fi.LinkDest)
+		target, ok := s[fi.LinkDest]
+		switch {
+		case !ok:
+			return fi, fmt.Errorf("the source yielded the hardlink %q before its target %q, or the target is missing",
+				norm, fi.LinkDest)
+		case target.special != nil:
 			path := fi.Path
-			fi = *target
+			fi = *target.special
 			fi.Path = path
+		case target.typ != FileTypeRegular:
+			return fi, fmt.Errorf("the source yielded the hardlink %q to %q, which is a %s, not a regular file",
+				norm, fi.LinkDest, target.typ)
 		}
 	}
-	var special *FileInfo
+	entry := sourceEntry{typ: fi.Type}
 	switch fi.Type {
 	case FileTypeSymlink, FileTypeFifo, FileTypeCharDevice, FileTypeBlockDevice:
-		special = &fi
+		entry.special = &fi
 	case FileTypeRegular, FileTypeDirectory, FileTypeHardlink, FileTypeUnsupported:
 	}
-	s[norm] = special
+	s[norm] = entry
 	return fi, nil
 }
 

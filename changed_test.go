@@ -136,20 +136,11 @@ func TestBackupEntryChanged(t *testing.T) {
 				v.openErr = swapped
 				return []changeEntry{
 					{info: ark.FileInfo{Path: "d", Mode: 0o755, Type: ark.FileTypeDirectory}},
-					v, changeLink("d/l1", "d/victim"), changeLink("l2", "./d/victim"),
+					v, changeLink("d/l1", "d/victim"), changeLink("l2", "d/victim"),
 				}
 			},
 			wantPaths: []string{"d/"},
 			wantWarn:  []string{"d/victim", "d/l1", "l2"},
-		},
-		{
-			name: "a hardlink yielded before the dropped hardlink it names goes too",
-			entries: func() []changeEntry {
-				v := changeFile("f", "outside bytes")
-				v.openErr = swapped
-				return []changeEntry{changeLink("h2", "h1"), changeLink("h1", "f"), v}
-			},
-			wantWarn: []string{"h2", "h1", "f"},
 		},
 		{
 			name: "warnings come in walk order",

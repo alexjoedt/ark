@@ -308,7 +308,8 @@ func TestReaderHoldsOneLockAndLeavesNothingBehind(t *testing.T) {
 	}
 }
 
-// brokenLinkSource yields a regular file and a hardlink to a missing path.
+// brokenLinkSource yields a regular file and a hardlink to it, which the test
+// then points at a missing path: no backup stores one.
 type brokenLinkSource struct{}
 
 func (brokenLinkSource) Meta() ark.SourceMeta {
@@ -320,7 +321,7 @@ func (brokenLinkSource) Walk(_ context.Context, fn ark.WalkFunc) error {
 	if err := fn(ok, openReader(strings.NewReader("ok"))); err != nil {
 		return err
 	}
-	bad := ark.FileInfo{Path: "bad", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "missing"}
+	bad := ark.FileInfo{Path: "bad", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "ok.txt"}
 	return fn(bad, nil)
 }
 
@@ -329,6 +330,9 @@ func TestReaderBrokenHardlinkFailsAlone(t *testing.T) {
 	snap, err := repo.Backup(context.Background(), brokenLinkSource{})
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
+	}
+	if err := ark.PointLinkAt(context.Background(), repo, snap.ID, "bad", "missing"); err != nil {
+		t.Fatalf("PointLinkAt: %v", err)
 	}
 	rd, err := repo.OpenReader(context.Background())
 	if err != nil {
@@ -455,7 +459,7 @@ func (linkedSpecialSource) Walk(_ context.Context, fn ark.WalkFunc) error {
 		{Path: "null", Mode: 0o666, Type: ark.FileTypeCharDevice, DevMajor: 1, DevMinor: 3},
 		{Path: "pipe", Mode: 0o640, Type: ark.FileTypeFifo},
 		{Path: "null2", Type: ark.FileTypeHardlink, LinkDest: "null"},
-		{Path: "pipe2", Type: ark.FileTypeHardlink, LinkDest: "./pipe"},
+		{Path: "pipe2", Type: ark.FileTypeHardlink, LinkDest: "pipe"},
 		{Path: "sym", Mode: 0o777, Type: ark.FileTypeSymlink, LinkDest: "null"},
 		{Path: "sym2", Type: ark.FileTypeHardlink, LinkDest: "sym"},
 	} {
