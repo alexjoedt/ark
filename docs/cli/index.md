@@ -198,7 +198,8 @@ Exit 5 covers:
 
 Exit 7 is for `backup` only: the snapshot is stored and restorable, and a file that changed while
 it was read, or was swapped before it was opened, is left out or stored as far as it was read.
-`backup` prints one `warning: <path>: <reason>` line per entry on stderr, also with `--json`,
-and `--json` carries them in `warnings`. `restore` with skipped entries still exits 0.
+`backup` prints one `warning: <path>: <reason>` line per entry on stderr, also with `--json`
+and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it saw such
+entries prints the same lines before its error. `restore` with skipped entries still exits 0.
 
 [Troubleshooting](../troubleshooting.md) lists the common errors by message.
