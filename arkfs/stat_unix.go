@@ -124,10 +124,13 @@ func openWalked(ctx context.Context, path string, walked os.FileInfo) (*os.File,
 }
 
 // changedSince reports whether the file now differs from what the walk saw in
-// size, mtime or ctime.
-func changedSince(walked, now os.FileInfo) bool {
+// size or mtime, or with ctime set in its ctime.
+func changedSince(walked, now os.FileInfo, ctime bool) bool {
 	if walked.Size() != now.Size() || !walked.ModTime().Equal(now.ModTime()) {
 		return true
+	}
+	if !ctime {
+		return false
 	}
 	wc, _ := changeID(walked)
 	nc, _ := changeID(now)

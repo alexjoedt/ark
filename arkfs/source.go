@@ -209,7 +209,9 @@ var (
 // file, another file or nothing, open returns an error wrapping
 // ark.ErrEntryChanged and reads none of it, so the backup leaves the entry out
 // with a warning. A file whose size, mtime or ctime differs from the walk's
-// when its reader is closed is stored as far as it was read, with a warning.
+// when its reader is closed, or that cannot be examined then, is stored as far
+// as it was read, with a warning. The ctime of a file the walk saw dataless is
+// not compared: the read downloads it, which is no change to its content.
 // Extended attributes are read from the name itself, never
 // through a symlink under that name.
 //
@@ -252,7 +254,12 @@ func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 			if err != nil {
 				return nil, err
 			}
-			return &walkedFile{Reader: io.LimitReader(f, entry.Size), f: f, walked: fi}, nil
+			return &walkedFile{
+				Reader:   io.LimitReader(f, entry.Size),
+				f:        f,
+				walked:   fi,
+				dataless: s.dataless != nil && s.dataless(fi),
+			}, nil
 		})
 	})
 }
@@ -265,12 +272,18 @@ type walkedFile struct {
 
 	f      *os.File
 	walked os.FileInfo
+	// dataless reports that the walk saw the file without its content.
+	dataless bool
 }
 
 func (w *walkedFile) Close() error {
 	now, statErr := w.f.Stat()
 	closeErr := w.f.Close()
-	if statErr == nil && changedSince(w.walked, now) {
+	switch {
+	case statErr != nil:
+		return fmt.Errorf("arkfs: read %s: it cannot be compared with what the walk saw (%w): %w",
+			w.f.Name(), statErr, ark.ErrEntryChanged)
+	case changedSince(w.walked, now, !w.dataless):
 		return fmt.Errorf("arkfs: read %s: it changed while it was read: %w", w.f.Name(), ark.ErrEntryChanged)
 	}
 	return closeErr
