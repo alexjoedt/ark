@@ -208,7 +208,9 @@ var (
 // and without waiting on a fifo. When the name then holds a symlink, a special
 // file, another file or nothing, open returns an error wrapping
 // ark.ErrEntryChanged and reads none of it, so the backup leaves the entry out
-// with a warning. Extended attributes are read from the name itself, never
+// with a warning. A file whose size, mtime or ctime differs from the walk's
+// when its reader is closed is stored as far as it was read, with a warning.
+// Extended attributes are read from the name itself, never
 // through a symlink under that name.
 //
 // The walk resolves every path by name. A directory above an entry that is
@@ -250,12 +252,28 @@ func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 			if err != nil {
 				return nil, err
 			}
-			return struct {
-				io.Reader
-				io.Closer
-			}{io.LimitReader(f, entry.Size), f}, nil
+			return &walkedFile{Reader: io.LimitReader(f, entry.Size), f: f, walked: fi}, nil
 		})
 	})
+}
+
+// walkedFile is the reader of one regular file. Its Close compares the open
+// file with the walk's lstat and reports a change as ark.ErrEntryChanged, which
+// the core records as a warning for the bytes it kept.
+type walkedFile struct {
+	io.Reader
+
+	f      *os.File
+	walked os.FileInfo
+}
+
+func (w *walkedFile) Close() error {
+	now, statErr := w.f.Stat()
+	closeErr := w.f.Close()
+	if statErr == nil && changedSince(w.walked, now) {
+		return fmt.Errorf("arkfs: read %s: it changed while it was read: %w", w.f.Name(), ark.ErrEntryChanged)
+	}
+	return closeErr
 }
 
 // walk visits the entries Walk yields, under the excludes and with hardlink

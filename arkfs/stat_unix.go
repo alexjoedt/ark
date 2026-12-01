@@ -123,6 +123,17 @@ func openWalked(ctx context.Context, path string, walked os.FileInfo) (*os.File,
 	}
 }
 
+// changedSince reports whether the file now differs from what the walk saw in
+// size, mtime or ctime.
+func changedSince(walked, now os.FileInfo) bool {
+	if walked.Size() != now.Size() || !walked.ModTime().Equal(now.ModTime()) {
+		return true
+	}
+	wc, _ := changeID(walked)
+	nc, _ := changeID(now)
+	return !wc.Equal(nc)
+}
+
 // setBlocking clears O_NONBLOCK on f, so that no file system answers a read
 // with EAGAIN.
 func setBlocking(f *os.File) error {
