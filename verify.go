@@ -54,7 +54,9 @@ func (r *Repository) runVerify(
 	// but does not match its name fails the walk.
 	refs := make(map[[sha256.Size]byte]int)
 	total := 0
-	err = walkSnapshot(ctx, trees.verifying(), m, pathFilter{}, func(fe fileEntry) error {
+	err = walkSnapshot(ctx, trees.verifying(), m, pathFilter{}, func(err error) {
+		result.BrokenEntries = append(result.BrokenEntries, err.Error())
+	}, func(fe fileEntry) error {
 		for _, ref := range fe.Chunks {
 			blob, ok := parseName(ref.ID)
 			if !ok {
@@ -80,6 +82,7 @@ func (r *Repository) runVerify(
 		return result, err
 	}
 
+	result.OK = result.OK && len(result.BrokenEntries) == 0
 	if result.OK {
 		logger.InfoContext(ctx, "verification passed", "verified", result.ChunksChecked)
 	} else {
@@ -87,6 +90,7 @@ func (r *Repository) runVerify(
 			"verified", result.ChunksChecked,
 			"missing", len(result.MissingChunks),
 			"corrupt", len(result.CorruptChunks),
+			"broken", len(result.BrokenEntries),
 		)
 	}
 	return result, nil

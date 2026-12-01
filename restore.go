@@ -151,7 +151,7 @@ func streamSnapshot(
 	walkErr := make(chan error, 1)
 	go func() {
 		defer close(queue)
-		walkErr <- walkSnapshot(ctx, trees, m, filter, func(fe fileEntry) error {
+		walkErr <- walkSnapshot(ctx, trees, m, filter, nil, func(fe fileEntry) error {
 			entry := openEntry{fe: fe}
 			if fe.Type == FileTypeRegular {
 				if err := fetcher.ready(ctx); err != nil {

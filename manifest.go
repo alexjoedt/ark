@@ -304,11 +304,16 @@ func manifestToSnapshot(m *manifest) *Snapshot {
 // back until the end because tree order is by name, so a link can precede its
 // target and both a Sink and tar need the target first; only their metadata
 // waits, never file content.
+//
+// A hardlink whose target a restore cannot resolve ends the walk with an
+// error naming it. With a non-nil badLink the walk reports that error there
+// instead, leaves the link out and goes on, so one pass finds every such link.
 func walkSnapshot(
 	ctx context.Context,
 	trees *objectStore,
 	m *manifest,
 	filter pathFilter,
+	badLink func(error),
 	fn func(fileEntry) error,
 ) error {
 	if m.RootTree == "" {
@@ -334,17 +339,25 @@ func walkSnapshot(
 	for _, e := range links {
 		// A path filter can keep a link and drop its target. The link then
 		// arrives as a regular file with the target's content.
+		var err error
 		if !filter.keep(e.LinkDest) {
-			target, err := linkTarget(load, m.RootTree, e.LinkDest)
-			if err != nil {
-				return fmt.Errorf("manifest: hardlink %s: %w", e.Path, err)
+			var target treeEntry
+			if target, err = linkTarget(load, m.RootTree, e.LinkDest); err == nil {
+				e.Type = FileTypeRegular
+				e.LinkDest = ""
+				e.Size = target.Size
+				e.Chunks = target.Chunks
 			}
-			e.Type = FileTypeRegular
-			e.LinkDest = ""
-			e.Size = target.Size
-			e.Chunks = target.Chunks
-		} else if e.Size, err = linkSize(load, m.RootTree, e.LinkDest); err != nil {
-			return fmt.Errorf("manifest: hardlink %s: %w", e.Path, err)
+		} else {
+			e.Size, err = linkSize(load, m.RootTree, e.LinkDest)
+		}
+		if err != nil {
+			err = fmt.Errorf("manifest: hardlink %s: %w", e.Path, err)
+			if badLink == nil {
+				return err
+			}
+			badLink(err)
+			continue
 		}
 		if err := fn(e); err != nil {
 			return err
