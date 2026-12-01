@@ -11,8 +11,9 @@ import (
 )
 
 // readXattrs returns every extended attribute of path that the process can
-// read, never following a symlink: the walk calls it after its lstat, and a
-// link swapped in since must not lend the attributes of its target. A
+// read, never following a symlink as the last component: the walk calls it
+// after its lstat, and a link swapped in since must not lend the attributes of
+// its target. A symlink in place of a directory above it is followed. A
 // filesystem without xattr support, or an attribute in a privileged namespace
 // (security.*, trusted.*), yields nothing instead of failing the backup — a
 // missing attribute is not worth losing the file over.

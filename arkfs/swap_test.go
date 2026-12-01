@@ -83,61 +83,54 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 
 	tests := []struct {
 		name string
-		swap func(t *testing.T, victim string)
+		swap func(t *testing.T, victim string) error
 	}{
-		{"symlink to an outside file", func(t *testing.T, victim string) {
+		{"symlink to an outside file", func(t *testing.T, victim string) error {
 			outside := filepath.Join(t.TempDir(), "shadow")
 			if err := os.WriteFile(outside, []byte(secret), 0o600); err != nil {
-				t.Fatal(err)
+				return err
 			}
 			if err := os.Remove(victim); err != nil {
-				t.Fatal(err)
+				return err
 			}
-			if err := os.Symlink(outside, victim); err != nil {
-				t.Fatal(err)
-			}
+			return os.Symlink(outside, victim)
 		}},
-		{"fifo", func(t *testing.T, victim string) {
+		{"fifo", func(_ *testing.T, victim string) error {
 			if err := os.Remove(victim); err != nil {
-				t.Fatal(err)
+				return err
 			}
-			if err := unix.Mkfifo(victim, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			return unix.Mkfifo(victim, 0o600)
 		}},
-		{"another file", func(t *testing.T, victim string) {
+		{"another file", func(t *testing.T, victim string) error {
 			other := filepath.Join(t.TempDir(), "other")
 			if err := os.WriteFile(other, []byte(secret), 0o600); err != nil {
-				t.Fatal(err)
+				return err
 			}
 			// Both exist at once, so the new one has another inode.
-			if err := os.Rename(other, victim); err != nil {
-				t.Fatal(err)
-			}
+			return os.Rename(other, victim)
 		}},
-		{"removed", func(t *testing.T, victim string) {
-			if err := os.Remove(victim); err != nil {
-				t.Fatal(err)
-			}
+		{"removed", func(_ *testing.T, victim string) error {
+			return os.Remove(victim)
 		}},
-		{"parent is a symlink to an outside directory", func(t *testing.T, victim string) {
+		{"parent is a symlink to an outside directory", func(t *testing.T, victim string) error {
 			outside := t.TempDir()
 			if err := os.WriteFile(filepath.Join(outside, "victim"), []byte(secret), 0o600); err != nil {
-				t.Fatal(err)
+				return err
 			}
 			src := filepath.Dir(victim)
 			if err := os.Rename(src, src+".walked"); err != nil {
-				t.Fatal(err)
+				return err
 			}
 			if err := os.Symlink(outside, src); err != nil {
-				t.Fatal(err)
+				return err
 			}
 			// The files after the victim are still read through the root.
 			for _, name := range []string{"a", "z"} {
 				if err := os.Link(filepath.Join(src+".walked", name), filepath.Join(outside, name)); err != nil {
-					t.Fatal(err)
+					return err
 				}
 			}
+			return nil
 		}},
 	}
 	for _, tt := range tests {
@@ -146,7 +139,13 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 			repo := openRepo(t)
 			src, victim := swapTree(t)
 
-			snap, err := backupSwapped(ctx, t, repo, src, func() { tt.swap(t, victim) })
+			// The swap runs on the backup's goroutine, where t.Fatal would
+			// only end that goroutine and leave the test waiting.
+			snap, err := backupSwapped(ctx, t, repo, src, func() {
+				if err := tt.swap(t, victim); err != nil {
+					t.Errorf("swap: %v", err)
+				}
+			})
 			if err != nil {
 				t.Fatalf("Backup: %v, want a snapshot with a warning", err)
 			}

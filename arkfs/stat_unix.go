@@ -3,6 +3,7 @@
 package arkfs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -57,41 +58,86 @@ func fileID(fi os.FileInfo) (inodeKey, uint64, bool) {
 	return inodeKey{dev: dev, ino: ino}, nlink, true
 }
 
+// leaseWait bounds the wait for a lease on the file to break. Linux takes a
+// lease from a holder who keeps it after /proc/sys/fs/lease-break-time, 45 s
+// unless the host raised it.
+const (
+	leaseWait = time.Minute
+	leasePoll = 20 * time.Millisecond
+)
+
 // openWalked opens the regular file that the walk saw at path as walked.
 // Whatever else sits under the name by now, or nothing, is an error wrapping
 // ark.ErrEntryChanged, and none of its content is read: O_NOFOLLOW refuses a
 // symlink as the last component, O_NONBLOCK returns at once from a fifo
 // without a writer, and the inode compare catches a file of the same type,
-// also one reached through a parent directory that was swapped. A read of a
-// regular file ignores O_NONBLOCK.
-func openWalked(path string, walked os.FileInfo) (*os.File, error) {
+// also when a directory above it was swapped after the walk saw the file. It
+// does not catch a directory that was a symlink already when the walk went
+// through it: the walk itself resolves its paths by name.
+//
+// O_NONBLOCK also fails the open of a file under a lease (a Samba oplock)
+// instead of waiting for the holder. That first open starts the lease break,
+// so the open is tried again until it breaks, ctx ends or leaseWait is over.
+// The flag is cleared once the file is known to be regular.
+func openWalked(ctx context.Context, path string, walked os.FileInfo) (*os.File, error) {
 	changed := func(what string) error {
 		return fmt.Errorf("arkfs: open %s: %s: %w", path, what, ark.ErrEntryChanged)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	var f *os.File
+	var err error
+	for deadline := time.Now().Add(leaseWait); ; {
+		f, err = os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		if !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("arkfs: open %s: %w", path, ctx.Err())
+		case <-time.After(leasePoll):
+		}
+	}
 	switch {
 	case errors.Is(err, unix.ELOOP):
-		return nil, changed("a symlink took its place")
+		return nil, changed("its path holds a symlink now")
 	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
 		return nil, changed("it is gone")
 	case errors.Is(err, unix.ENXIO):
-		return nil, changed("a special file took its place")
+		return nil, changed("it is no longer a regular file")
 	case err != nil:
 		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
 	}
 	now, err := f.Stat()
 	if err == nil && now.Mode().IsRegular() && os.SameFile(walked, now) {
-		return f, nil
+		if err = setBlocking(f); err == nil {
+			return f, nil
+		}
 	}
 	_ = f.Close()
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("arkfs: stat %s: %w", path, err)
+		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
 	case !now.Mode().IsRegular():
-		return nil, changed("a special file took its place")
+		return nil, changed("it is no longer a regular file")
 	default:
 		return nil, changed("another file took its place")
 	}
+}
+
+// setBlocking clears O_NONBLOCK on f, so that no file system answers a read
+// with EAGAIN.
+func setBlocking(f *os.File) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ferr error
+	if err := conn.Control(func(fd uintptr) { ferr = unix.SetNonblock(int(fd), false) }); err != nil {
+		return err
+	}
+	if ferr != nil {
+		return fmt.Errorf("clear O_NONBLOCK: %w", ferr)
+	}
+	return nil
 }
 
 // deviceNumbers returns the major and minor number of the device node fi.

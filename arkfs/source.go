@@ -209,7 +209,12 @@ var (
 // file, another file or nothing, open returns an error wrapping
 // ark.ErrEntryChanged and reads none of it, so the backup leaves the entry out
 // with a warning. Extended attributes are read from the name itself, never
-// through a symlink.
+// through a symlink under that name.
+//
+// The walk resolves every path by name. A directory above an entry that is
+// swapped for a symlink while the walk is in it, or before the walk reads it,
+// is followed: the walk then lists the files behind the link, and the
+// attribute read of an entry goes there too. Neither is detected.
 func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 	return s.walk(ctx, func(path string, fi os.FileInfo, entry ark.FileInfo) error {
 		var err error
@@ -241,7 +246,7 @@ func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 		// for a file the parent snapshot holds unchanged, and possibly after
 		// fn returned (ConcurrentOpen), so the caller owns the close.
 		return fn(entry, func() (io.ReadCloser, error) {
-			f, err := openWalked(path, fi)
+			f, err := openWalked(ctx, path, fi)
 			if err != nil {
 				return nil, err
 			}
