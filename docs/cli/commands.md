@@ -157,6 +157,11 @@ through, so a symlink there doesn't lead the restore out of `<dest>`. An entry t
 removed, for example in a read-only directory the snapshot doesn't hold, fails the restore of that
 path. A directory stays where the snapshot holds a directory.
 
+A regular file is written under the name `.ark-tmp-<name>-<random>` in its directory and renamed to
+its name once it is whole, so an interrupted restore never leaves a partial file under a name of the
+snapshot. A restore that is killed can leave such a temp file behind; delete it by hand, the
+restore doesn't clean up the target.
+
 `<dest>` itself may be a symlink or lie behind one. Below it the restore follows none: a symlink
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
 that would still run through a symlink fails the restore with an error that names the entry.

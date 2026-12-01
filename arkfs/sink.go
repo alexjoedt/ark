@@ -2,6 +2,7 @@ package arkfs
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -46,9 +47,10 @@ type dirMeta struct {
 // NewSink creates an ark.Sink that writes restored entries under root.
 // The directory is created (along with parents) when Open is called. root may
 // be or run through a symlink, which is followed; below root the sink follows
-// none: an entry whose path runs through a symlink fails. A file is created,
-// never written through what holds its name: a name the sink cannot remove
-// fails the entry.
+// none: an entry whose path runs through a symlink fails. A regular file is
+// written to a temp file `.ark-tmp-<name>-<random>` next to it and renamed onto
+// its name when whole, never written through what holds the name; a restore
+// that dies can leave the temp file behind, and the sink never cleans it up.
 //
 // A directory of the snapshot that the target already holds gets read, write
 // and search permission for its owner until Close sets its mode.
@@ -178,17 +180,36 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 	return nil
 }
 
+// tmpPrefix starts the name of the file a regular file is written to before
+// it takes its final name. A restore that dies leaves such a file behind.
+const tmpPrefix = ".ark-tmp-"
+
+// tmpName returns a name for the temp file of name, cut to fit a file name.
+func tmpName(name string) string {
+	name = strings.ToValidUTF8(name[:min(len(name), 100)], "")
+	return tmpPrefix + name + "-" + rand.Text()
+}
+
 // writeFile creates the regular file name in the directory dirfd with the
-// content of r and the metadata of entry. path names it in errors.
-func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) error {
-	removeAt(dirfd, name) // replace, never write through, a stale entry
-	// O_EXCL: what could not be removed or took the name since fails the entry.
-	// A symlink, a fifo or a file with links outside the root is not written.
-	fd, err := openat(dirfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, uint32(entry.Mode.Perm())|0o600)
+// content of r and the metadata of entry. path names it in errors. The file
+// is written under a temp name in dirfd and renamed onto name once it is
+// whole, so name never holds a part of it; a failure removes the temp file.
+// The rename replaces, never writes through, what holds name.
+func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (err error) {
+	tmp := tmpName(name)
+	// O_EXCL: what took the temp name fails the entry. A symlink, a fifo or a
+	// file with links outside the root is not written.
+	fd, err := openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW,
+		uint32(entry.Mode.Perm())|0o600)
 	if err != nil {
 		return fmt.Errorf("arkfs: create %s: %w", path, err)
 	}
 	f := os.NewFile(uintptr(fd), path)
+	defer func() {
+		if err != nil {
+			_ = unix.Unlinkat(dirfd, tmp, 0)
+		}
+	}()
 	if r != nil {
 		if _, err := io.Copy(f, r); err != nil {
 			_ = f.Close()
@@ -203,7 +224,15 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) er
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("arkfs: close %s: %w", path, err)
 	}
-	setTimes(dirfd, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
+	setTimes(dirfd, tmp, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
+	renameErr := unix.Renameat(dirfd, tmp, dirfd, name)
+	if renameErr != nil && unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR) == nil {
+		// An empty directory of an earlier restore stood in the way.
+		renameErr = unix.Renameat(dirfd, tmp, dirfd, name)
+	}
+	if renameErr != nil {
+		return fmt.Errorf("arkfs: rename %s: %w", path, renameErr)
+	}
 	return nil
 }
 
