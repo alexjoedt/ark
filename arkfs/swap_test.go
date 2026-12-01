@@ -84,8 +84,8 @@ func TestBackupSkipsAFileSwappedBeforeItsOpen(t *testing.T) {
 	tests := []struct {
 		name string
 		swap func(t *testing.T, victim string) error
-		// want is the reason the warning gives: each check of the open has
-		// its own, so a case that passes on another check's refusal fails.
+		// want is the reason the warning gives. Some checks of the open share
+		// a reason, so it pins the kind of refusal, not which check made it.
 		want string
 	}{
 		{"symlink to an outside file", func(t *testing.T, victim string) error {

@@ -12,7 +12,7 @@ import (
 )
 
 // partialReader yields some content, then the error of a cancelled restore.
-// during runs between the two, when the sink has written the content.
+// during runs between the two, when the sink has been handed the content.
 type partialReader struct {
 	sent   bool
 	during func()
@@ -39,12 +39,22 @@ func TestSinkLeavesNoPartFileUnderTheFinalName(t *testing.T) {
 	sink := openSink(t, root)
 	file := ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644}
 
+	ran := false
 	midWrite := func() {
-		if got := names(t, root); len(got) != 1 || !strings.HasPrefix(got[0], tmpPrefix) {
+		ran = true
+		got := names(t, root)
+		if len(got) != 1 || !strings.HasPrefix(got[0], tmpPrefix) {
 			t.Errorf("mid-write the directory holds %q, want one temp file", got)
+			return
+		}
+		if b, _ := os.ReadFile(filepath.Join(root, got[0])); string(b) != "partial" {
+			t.Errorf("mid-write the temp file holds %q, want the part", b)
 		}
 	}
 	err := sink.Receive(context.Background(), file, &partialReader{during: midWrite})
+	if !ran {
+		t.Error("the mid-write check never ran")
+	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Receive = %v, want context.Canceled", err)
 	}
