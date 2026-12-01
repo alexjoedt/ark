@@ -303,7 +303,7 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 	if term.IsTerminal(int(os.Stderr.Fd())) {
 		w = clearLine{w}
 	}
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{
+	h := slog.NewTextHandler(w, &slog.HandlerOptions{
 		Level: lvl,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if len(groups) == 0 && a.Key == slog.TimeKey {
@@ -311,7 +311,30 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 			}
 			return a
 		},
-	}))
+	})
+	if cmd.Bool("verbose") {
+		return slog.New(h)
+	}
+	return slog.New(changedEntryFilter{h})
+}
+
+// changedEntryFilter drops the library's log record for an entry that changed
+// during a backup: ark backup prints each one itself as a warning line.
+type changedEntryFilter struct{ slog.Handler }
+
+func (f changedEntryFilter) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "entry changed during the backup" {
+		return nil
+	}
+	return f.Handler.Handle(ctx, r)
+}
+
+func (f changedEntryFilter) WithAttrs(a []slog.Attr) slog.Handler {
+	return changedEntryFilter{f.Handler.WithAttrs(a)}
+}
+
+func (f changedEntryFilter) WithGroup(name string) slog.Handler {
+	return changedEntryFilter{f.Handler.WithGroup(name)}
 }
 
 // clearLine erases a spinner line before each log record.

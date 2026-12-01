@@ -126,13 +126,28 @@ func runFileBackup(
 			return fmt.Errorf("backup %s: %w", dir, err)
 		}
 		pr.Done(out.BackupRows(snap)...)
-
-		if p.Mode().JSON {
-			return p.JSON(out.NewSnapshot(snap))
-		}
-		p.Result("snapshot", string(snap.ID))
-		return nil
+		return reportBackup(p, snap)
 	})
+}
+
+// reportBackup prints the warnings and the result of a stored snapshot. A
+// snapshot with warnings is incomplete: exit 7, so a script can tell it from a
+// clean backup.
+func reportBackup(p *out.Printer, snap *ark.Snapshot) error {
+	for _, w := range snap.Warnings {
+		p.Warnf("%v", w)
+	}
+	if p.Mode().JSON {
+		if err := p.JSON(out.NewBackup(snap)); err != nil {
+			return err
+		}
+	} else {
+		p.Result("snapshot", string(snap.ID))
+	}
+	if len(snap.Warnings) > 0 {
+		return exitcode.Warned()
+	}
+	return nil
 }
 
 // backupProfile is the profile's backup section with every flag given on the

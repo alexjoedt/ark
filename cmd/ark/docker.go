@@ -385,12 +385,7 @@ func runVolumeBackup(
 			return fmt.Errorf("docker backup %s: %w", volume, err)
 		}
 		pr.Done(out.BackupRows(snap)...)
-
-		if p.Mode().JSON {
-			return p.JSON(out.NewSnapshot(snap))
-		}
-		p.Result("snapshot", string(snap.ID))
-		return nil
+		return reportBackup(p, snap)
 	})
 }
 

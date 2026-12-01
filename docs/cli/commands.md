@@ -125,7 +125,7 @@ and `/` anchors at the backed-up directory instead of the file system root.
 | Line | Meaning |
 |---|---|
 | `snapshot` | the short ID of the new snapshot |
-| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent or skipped |
+| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent, skipped or warned of (entries that changed while the backup ran) |
 | `size` | the bytes of every regular file in the tree, a file under several names counted once; unchanged files count too |
 | `new` | the raw size of the distinct chunks this run wrote |
 | `stored as` | what those chunks take in the repository, compressed and encrypted |

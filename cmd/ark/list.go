@@ -201,6 +201,9 @@ func inspectCommand() *cli.Command {
 			if st.Skipped > 0 {
 				files += fmt.Sprintf(" (%s skipped)", out.Count(st.Skipped))
 			}
+			if st.Warnings > 0 {
+				files += fmt.Sprintf(" (%s)", out.Warnings(st.Warnings))
+			}
 			reused := max(st.TotalSize-st.NewChunksRawSize, 0)
 			rows := [][]string{
 				{"ID:", string(s.ID)},

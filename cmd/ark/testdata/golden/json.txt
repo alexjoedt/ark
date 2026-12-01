@@ -26,7 +26,8 @@
     "deduplication_ratio": 0,
     "compression_ratio": -8.2,
     "duration": "<duration>"
-  }
+  },
+  "warnings": []
 }
 --- stderr
 === --json backup --host h <src> (exit 0)
@@ -57,7 +58,8 @@
     "deduplication_ratio": 1,
     "compression_ratio": 0,
     "duration": "<duration>"
-  }
+  },
+  "warnings": []
 }
 --- stderr
 === --json find b.txt (exit 0)
