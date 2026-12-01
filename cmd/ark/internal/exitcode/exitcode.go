@@ -18,6 +18,7 @@ const (
 	NotFound      = 4
 	VerifyFailed  = 5
 	WrongPassword = 6
+	Incomplete    = 7
 )
 
 // JSON error codes, part of the v1 contract.
@@ -29,6 +30,7 @@ const (
 	KindAmbiguousID   = "ambiguous_id"
 	KindVerifyFailed  = "verify_failed"
 	KindWrongPassword = "wrong_password"
+	KindIncomplete    = "incomplete"
 )
 
 // Error pins an exit code and a JSON code to an error. Unwrap keeps
@@ -63,6 +65,18 @@ func Reported() error {
 		Code:   VerifyFailed,
 		Kind:   KindVerifyFailed,
 		Err:    errors.New("verification found problems"),
+		Silent: true,
+	}
+}
+
+// Warned returns a silent failure for a backup that stored a snapshot
+// with warnings: the command printed them and the result, the process still
+// exits 7.
+func Warned() error {
+	return &Error{
+		Code:   Incomplete,
+		Kind:   KindIncomplete,
+		Err:    errors.New("backup stored a snapshot with warnings"),
 		Silent: true,
 	}
 }

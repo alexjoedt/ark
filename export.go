@@ -3,6 +3,7 @@ package ark
 import (
 	"archive/tar"
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -299,8 +300,8 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 			}
 			switch fe.Type {
 			case FileTypeRegular:
-				chunks, err := chunkFileData(w, cr, tr)
-				if err != nil {
+				chunks, readErr, err := chunkFileData(w, cr, tr)
+				if err := cmp.Or(err, readErr); err != nil {
 					return nil, fmt.Errorf("import: failed to chunk file %s: %w", fe.Path, err)
 				}
 				fe.Size, fe.Chunks = header.Size, chunks

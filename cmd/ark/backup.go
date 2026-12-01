@@ -84,7 +84,8 @@ func runFileBackup(
 	at []ark.BackupOption,
 ) error {
 	dir := eff.Backup.Path
-	return withHooks(ctx, lp, "backup", func(ctx context.Context) error {
+	var warned bool
+	err := withHooks(ctx, lp, "backup", func(ctx context.Context) error {
 		src, err := eff.Source()
 		if errors.Is(err, path.ErrBadPattern) {
 			return exitcode.Usagef("backup: %w", err)
@@ -123,16 +124,49 @@ func runFileBackup(
 		snap, err := repo.Backup(ctx, src, bopts...)
 		if err != nil {
 			pr.Fail()
+			warnChanged(p)
 			return fmt.Errorf("backup %s: %w", dir, err)
 		}
 		pr.Done(out.BackupRows(snap)...)
-
-		if p.Mode().JSON {
-			return p.JSON(out.NewSnapshot(snap))
-		}
-		p.Result("snapshot", string(snap.ID))
-		return nil
+		warned, err = reportBackup(p, snap)
+		return err
 	})
+	return backupExit(warned, err)
+}
+
+// reportBackup prints the warnings and the result of a stored snapshot and
+// reports whether it had warnings. They explain exit 7, so --quiet shows them.
+func reportBackup(p *out.Printer, snap *ark.Snapshot) (warned bool, err error) {
+	for _, w := range snap.Warnings {
+		p.WarnAlwaysf("%v", w)
+	}
+	if p.Mode().JSON {
+		if err := p.JSON(out.NewBackup(snap)); err != nil {
+			return false, err
+		}
+	} else {
+		p.Result("snapshot", string(snap.ID))
+	}
+	return len(snap.Warnings) > 0, nil
+}
+
+// backupExit is the result of a backup command after its hooks ran. A
+// snapshot stored with warnings is a success for the hooks, so run-after runs
+// and a failing hook keeps its own error; only then is the backup incomplete:
+// exit 7, so a script can tell it from a clean one.
+func backupExit(warned bool, err error) error {
+	if err == nil && warned {
+		return exitcode.Warned()
+	}
+	return err
+}
+
+// warnChanged prints the entries the library logged as changed, for a backup
+// that failed after it saw them: no snapshot carries them as warnings.
+func warnChanged(p *out.Printer) {
+	for _, line := range changedLog.take() {
+		p.WarnAlwaysf("%s", line)
+	}
 }
 
 // backupProfile is the profile's backup section with every flag given on the

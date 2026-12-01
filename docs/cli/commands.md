@@ -125,7 +125,7 @@ and `/` anchors at the backed-up directory instead of the file system root.
 | Line | Meaning |
 |---|---|
 | `snapshot` | the short ID of the new snapshot |
-| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent or skipped |
+| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent, skipped or warned of (entries that changed while the backup ran) |
 | `size` | the bytes of every regular file in the tree, a file under several names counted once; unchanged files count too |
 | `new` | the raw size of the distinct chunks this run wrote |
 | `stored as` | what those chunks take in the repository, compressed and encrypted |
@@ -153,8 +153,23 @@ ark restore [options] <id> <dest>
 
 Restores a snapshot into `<dest>`. The directory is created if missing. Existing files are
 overwritten: an entry already at a restored path is removed and created anew, never written
-through, so a symlink there doesn't lead the restore out of `<dest>`. A directory stays where the
-snapshot holds a directory.
+through, so a symlink there doesn't lead the restore out of `<dest>`. An entry that can't be
+removed, for example in a read-only directory the snapshot doesn't hold, fails the restore of that
+path. A directory stays where the snapshot holds a directory.
+
+A regular file is written under the name `.ark-tmp-<name>-<random>` in its directory and renamed to
+its name once it is whole, so a restore that fails or is killed never leaves a partial file under a
+name of the snapshot. A restore that is killed can leave such a temp file behind; delete it by hand,
+the restore doesn't clean up the target.
+
+- A file that `<dest>` already holds stays until the new one is whole, so a restore over an existing
+  tree needs free space for the largest file it replaces on top of what the snapshot adds.
+- The restore doesn't sync files to disk. After a power loss or a system crash a restored file can
+  be empty or cut short: run the restore again.
+
+`<dest>` itself may be a symlink or lie behind one. Below it the restore follows none: a symlink
+in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
+that would still run through a symlink fails the restore with an error that names the entry.
 
 Owners are restored when the restore may set them, usually as root. An entry other than a
 directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
@@ -416,7 +431,13 @@ they are, so a directory whose name isn't valid UTF-8 opens too.
 ark verify <id>
 ```
 
-Reads every chunk of one snapshot and checks its hash. Exits 5 when it finds a problem.
+Reads every chunk of one snapshot and checks its hash, and resolves the target of every hardlink.
+Exits 5 when it finds a problem.
+
+A hardlink whose target the snapshot doesn't hold as a regular file is a problem: a restore of the
+snapshot fails at it. Only a snapshot written by an older version can hold one. Verify prints each
+on a line that names the link and counts them as `broken`; with `--json` they are in
+`broken_entries`.
 
 ## check
 
@@ -424,7 +445,8 @@ Reads every chunk of one snapshot and checks its hash. Exits 5 when it finds a p
 ark check
 ```
 
-Verifies every snapshot and reports missing or corrupt objects. Exits 5 when it finds a problem.
+Verifies every snapshot and reports missing or corrupt objects and every hardlink a restore can't
+resolve, as [`verify`](#verify) does. Exits 5 when it finds a problem.
 
 Two findings are warnings and don't change the exit code: a pack that no index lists, which an
 unfinished backup leaves behind, and an index object that doesn't open. Prune removes both.

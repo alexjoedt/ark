@@ -400,6 +400,7 @@ follow from the counters and aren't stored.
 | `total_dirs` | number | no | directories in the snapshot, the root not counted |
 | `skipped` | number | no | entries the source offered and the snapshot leaves out |
 | `files_unchanged` | number | yes | files taken from the parent without being read |
+| `warnings` | number | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
 | `total_size` | number | no | the content size of the regular files, a file under several names counted once |
 | `stored_size` | number | no | the sealed size of the chunks this snapshot stored first |
 | `new_chunks_raw_size` | number | no | the content size of those chunks |

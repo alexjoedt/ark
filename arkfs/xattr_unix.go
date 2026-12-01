@@ -11,14 +11,17 @@ import (
 )
 
 // readXattrs returns every extended attribute of path that the process can
-// read. A filesystem without xattr support, or an attribute in a privileged
-// namespace (security.*, trusted.*), yields nothing instead of failing the
-// backup — a missing attribute is not worth losing the file over.
+// read, never following a symlink as the last component: the walk calls it
+// after its lstat, and a link swapped in since must not lend the attributes of
+// its target. A symlink in place of a directory above it is followed. A
+// filesystem without xattr support, or an attribute in a privileged namespace
+// (security.*, trusted.*), yields nothing instead of failing the backup — a
+// missing attribute is not worth losing the file over.
 //
 // The calls come from x/sys/unix rather than stdlib syscall: darwin has no
 // xattr wrappers in stdlib.
 func readXattrs(path string) (map[string][]byte, error) {
-	size, err := unix.Listxattr(path, nil)
+	size, err := unix.Llistxattr(path, nil)
 	if err != nil {
 		if isXattrSoftError(err) {
 			return nil, nil //nolint:nilnil // a nil map is "no attributes"
@@ -30,7 +33,7 @@ func readXattrs(path string) (map[string][]byte, error) {
 	}
 
 	buf := make([]byte, size)
-	size, err = unix.Listxattr(path, buf)
+	size, err = unix.Llistxattr(path, buf)
 	if err != nil {
 		if isXattrSoftError(err) {
 			return nil, nil //nolint:nilnil // a nil map is "no attributes"
@@ -58,7 +61,7 @@ func readXattrs(path string) (map[string][]byte, error) {
 // getXattr reads one attribute. ok is false when it cannot be read, which is
 // routine for security.* and trusted.* without privileges.
 func getXattr(path, name string) ([]byte, bool) {
-	size, err := unix.Getxattr(path, name, nil)
+	size, err := unix.Lgetxattr(path, name, nil)
 	if err != nil {
 		return nil, false
 	}
@@ -66,19 +69,19 @@ func getXattr(path, name string) ([]byte, bool) {
 		return []byte{}, true
 	}
 	buf := make([]byte, size)
-	size, err = unix.Getxattr(path, name, buf)
+	size, err = unix.Lgetxattr(path, name, buf)
 	if err != nil {
 		return nil, false
 	}
 	return buf[:size], true
 }
 
-// writeXattrs restores extended attributes. It is best effort: an unprivileged
-// restore cannot set security.* or trusted.*, and not every target filesystem
-// supports xattrs at all.
-func writeXattrs(path string, xattrs map[string][]byte) {
+// writeXattrs restores extended attributes of the open file or directory fd.
+// It is best effort: an unprivileged restore cannot set security.* or
+// trusted.*, and not every target filesystem supports xattrs at all.
+func writeXattrs(fd int, xattrs map[string][]byte) {
 	for name, value := range xattrs {
-		_ = unix.Setxattr(path, name, value, 0)
+		_ = unix.Fsetxattr(fd, name, value, 0)
 	}
 }
 

@@ -17,12 +17,19 @@ import (
 // does for a regular file.
 func TestCopyFallbackSetsTheOwnerBeforeTheMode(t *testing.T) {
 	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
-	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+	dst := filepath.Join(dir, "dst")
+	if err := os.WriteFile(filepath.Join(dir, "src"), []byte("x"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	fd := int(d.Fd())
 	mode := os.ModeSetuid | 0o755
-	if err := copyFile(src, dst, ark.FileInfo{Mode: mode, UID: os.Getuid(), GID: os.Getgid()}); err != nil {
+	entry := ark.FileInfo{Mode: mode, UID: os.Getuid(), GID: os.Getgid()}
+	if err := copyFile(fd, "src", fd, "dst", dst, entry); err != nil {
 		t.Fatalf("copyFile: %v", err)
 	}
 	fi, err := os.Lstat(dst)
@@ -168,8 +175,15 @@ func TestRefusedNode(t *testing.T) {
 // TestMakeNodeRefusesADeviceNumberMknodCannotTake: mknod would cut the
 // number to 32 bits and make another device.
 func TestMakeNodeRefusesADeviceNumberMknodCannotTake(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dev")
-	err := makeNode(path, ark.FileInfo{Type: ark.FileTypeCharDevice, Mode: 0o600, DevMajor: 5000, DevMinor: 1})
+	dir := t.TempDir()
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	path := filepath.Join(dir, "dev")
+	err = makeNode(int(d.Fd()), "dev", path,
+		ark.FileInfo{Type: ark.FileTypeCharDevice, Mode: 0o600, DevMajor: 5000, DevMinor: 1})
 	if !errors.Is(err, ark.ErrEntrySkipped) {
 		t.Fatalf("makeNode = %v, want ErrEntrySkipped", err)
 	}

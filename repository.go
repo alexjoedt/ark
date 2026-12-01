@@ -266,11 +266,13 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		}
 		o.parent = parent
 	}
-	m, err := r.runBackup(ctx, src, meta, *o, r.writeSession())
+	m, warnings, err := r.runBackup(ctx, src, meta, *o, r.writeSession())
 	if err != nil {
 		return nil, err
 	}
-	return manifestToSnapshot(m), nil
+	snap := manifestToSnapshot(m)
+	snap.Warnings = warnings
+	return snap, nil
 }
 
 // Restore streams the snapshot into sink. snapshotID is a full snapshot ID
@@ -779,6 +781,9 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 		}
 		for _, c := range vr.CorruptChunks {
 			result.Errors = append(result.Errors, fmt.Sprintf("snapshot %s: corrupt chunk %s", id, c))
+		}
+		for _, b := range vr.BrokenEntries {
+			result.Errors = append(result.Errors, fmt.Sprintf("snapshot %s: %s", id, b))
 		}
 	}
 	for _, s := range stores {

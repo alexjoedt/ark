@@ -382,21 +382,22 @@ func TestExportOfAnImportedSnapshotWritesTheSameTarModes(t *testing.T) {
 }
 
 // TestHardlinkTargetIsStoredAsAPathFromTheRoot: the node holds a hardlink's
-// target as names joined by "/", whatever spelling the source gave.
+// target as names joined by "/", without the trailing "/" the source gave,
+// and for a link to a hardlink, as a tar may hold, the file that one names.
 func TestHardlinkTargetIsStoredAsAPathFromTheRoot(t *testing.T) {
 	repo := openRepo(t, arkmem.New())
 	var opened int
 	snap, err := repo.Backup(context.Background(), entrySource{opened: &opened, entries: []ark.FileInfo{
 		{Path: "dir", Mode: 0o755, Type: ark.FileTypeDirectory},
 		{Path: "dir/file", Size: 2, Mode: 0o644, Type: ark.FileTypeRegular},
-		{Path: "dot", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "./dir/file"},
 		{Path: "slash", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "dir/file/"},
+		{Path: "chain", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "slash"},
 	}})
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	entries := entriesOf(t, repo, snap.ID)
-	for _, name := range []string{"dot", "slash"} {
+	for _, name := range []string{"slash", "chain"} {
 		if got := entries[name]; got.LinkDest != "dir/file" || got.Size != 2 {
 			t.Errorf("%s: target %q, size %d, want %q, 2", name, got.LinkDest, got.Size, "dir/file")
 		}

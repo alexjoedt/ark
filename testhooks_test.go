@@ -247,6 +247,31 @@ func RetypeEntry(ctx context.Context, r *Repository, id SnapshotID, name string,
 	return ReplaceRootTree(ctx, r, id, data)
 }
 
+// PointLinkAt stores the root tree node of snapshot id again with the target
+// of its hardlink name set to dest, which no backup stores when dest is missing,
+// and points the manifest at it.
+func PointLinkAt(ctx context.Context, r *Repository, id SnapshotID, name, dest string) error {
+	m, err := r.loadManifest(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, trees := r.stores()
+	node, err := loadTreeNode(ctx, trees, m.RootTree)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(node.Entries, func(e treeEntry) bool { return e.Name == name && e.Type == FileTypeHardlink })
+	if i < 0 {
+		return fmt.Errorf("%w: root hardlink %s", ErrNotFound, name)
+	}
+	node.Entries[i].LinkDest = dest
+	data, err := encodeTreeNode(node)
+	if err != nil {
+		return err
+	}
+	return ReplaceRootTree(ctx, r, id, data)
+}
+
 // Retag returns obj, an object of r sealed under h, sealed again under the
 // format byte format with the same nonce and payload: what a later build
 // with a codec of that byte stores. A blob table is sealed under

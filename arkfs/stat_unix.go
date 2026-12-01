@@ -3,6 +3,7 @@
 package arkfs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -22,18 +23,15 @@ func fileOwner(fi os.FileInfo) (uid, gid int) {
 	return 0, 0
 }
 
-// setOwner sets the owner of path, best effort: changing it requires root.
-// It returns mode as the entry may carry it afterwards. Setuid and setgid
-// name the owner and the group, so they are dropped when those could not be
-// set, as cp does: a restored file must not hand the restoring user's
-// identity to whoever runs it. A directory keeps them: setgid there only
-// passes the directory's group to new children, and nothing runs as it.
-func setOwner(path string, uid, gid int, mode os.FileMode) os.FileMode {
-	// Lchown works on symlinks without following them.
-	if err := os.Lchown(path, uid, gid); err != nil {
-		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
-			return mode
-		}
+// ownedMode returns mode as an entry other than a directory may carry it
+// once its owner was set, best effort, with the result owner: changing the
+// owner requires root. Setuid and setgid name the owner and the group, so they
+// are dropped when those could not be set, as cp does: a restored file must
+// not hand the restoring user's identity to whoever runs it. A directory
+// keeps them: setgid there only passes the directory's group to new children,
+// and nothing runs as it.
+func ownedMode(owner error, mode os.FileMode) os.FileMode {
+	if owner != nil {
 		return mode &^ (os.ModeSetuid | os.ModeSetgid)
 	}
 	return mode
@@ -57,6 +55,102 @@ func fileID(fi os.FileInfo) (inodeKey, uint64, bool) {
 	return inodeKey{dev: dev, ino: ino}, nlink, true
 }
 
+// leaseWait bounds the wait for a lease on the file to break. Linux takes a
+// lease from a holder who keeps it after /proc/sys/fs/lease-break-time, 45 s
+// unless the host raised it.
+const (
+	leaseWait = time.Minute
+	leasePoll = 20 * time.Millisecond
+)
+
+// openWalked opens the regular file that the walk saw at path as walked.
+// Whatever else sits under the name by now, or nothing, is an error wrapping
+// ark.ErrEntryChanged, and none of its content is read: O_NOFOLLOW refuses a
+// symlink as the last component, O_NONBLOCK returns at once from a fifo
+// without a writer, and the inode compare catches a file of the same type,
+// also when a directory above it was swapped after the walk saw the file. It
+// does not catch a directory that was a symlink already when the walk went
+// through it: the walk itself resolves its paths by name.
+//
+// O_NONBLOCK also fails the open of a file under a lease (a Samba oplock)
+// instead of waiting for the holder. That first open starts the lease break,
+// so the open is tried again until it breaks, ctx ends or leaseWait is over.
+// The flag is cleared once the file is known to be regular.
+func openWalked(ctx context.Context, path string, walked os.FileInfo) (*os.File, error) {
+	changed := func(what string) error {
+		return fmt.Errorf("arkfs: open %s: %s: %w", path, what, ark.ErrEntryChanged)
+	}
+	var f *os.File
+	var err error
+	for deadline := time.Now().Add(leaseWait); ; {
+		f, err = os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		if !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("arkfs: open %s: %w", path, ctx.Err())
+		case <-time.After(leasePoll):
+		}
+	}
+	switch {
+	case errors.Is(err, unix.ELOOP):
+		return nil, changed("its path holds a symlink now")
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return nil, changed("it is gone")
+	case errors.Is(err, unix.ENXIO):
+		return nil, changed("it is no longer a regular file")
+	case err != nil:
+		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
+	}
+	now, err := f.Stat()
+	if err == nil && now.Mode().IsRegular() && os.SameFile(walked, now) {
+		if err = setBlocking(f); err == nil {
+			return f, nil
+		}
+	}
+	_ = f.Close()
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
+	case !now.Mode().IsRegular():
+		return nil, changed("it is no longer a regular file")
+	default:
+		return nil, changed("another file took its place")
+	}
+}
+
+// changedSince reports whether the file now differs from what the walk saw in
+// size or mtime, or with ctime set in its ctime.
+func changedSince(walked, now os.FileInfo, ctime bool) bool {
+	if walked.Size() != now.Size() || !walked.ModTime().Equal(now.ModTime()) {
+		return true
+	}
+	if !ctime {
+		return false
+	}
+	wc, _ := changeID(walked)
+	nc, _ := changeID(now)
+	return !wc.Equal(nc)
+}
+
+// setBlocking clears O_NONBLOCK on f, so that no file system answers a read
+// with EAGAIN.
+func setBlocking(f *os.File) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ferr error
+	if err := conn.Control(func(fd uintptr) { ferr = unix.SetNonblock(int(fd), false) }); err != nil {
+		return err
+	}
+	if ferr != nil {
+		return fmt.Errorf("clear O_NONBLOCK: %w", ferr)
+	}
+	return nil
+}
+
 // deviceNumbers returns the major and minor number of the device node fi.
 func deviceNumbers(fi os.FileInfo) (major, minor uint32) {
 	stat, ok := fi.Sys().(*syscall.Stat_t)
@@ -67,27 +161,24 @@ func deviceNumbers(fi os.FileInfo) (major, minor uint32) {
 	return unix.Major(dev), unix.Minor(dev)
 }
 
-// makeNode creates the fifo or device node of entry at path. A device without
-// the privilege to make one, or a node the target filesystem cannot hold, is
-// ark.ErrEntrySkipped.
-func makeNode(path string, entry ark.FileInfo) error {
-	perm := uint32(entry.Mode.Perm())
-	var err error
-	if entry.Type == ark.FileTypeFifo {
-		err = unix.Mkfifo(path, perm)
-	} else {
-		kind := uint32(unix.S_IFBLK)
+// makeNode creates the fifo or device node of entry as name in the directory
+// dirfd; path names it in errors. A device without the privilege to make one,
+// or a node the target filesystem cannot hold, is ark.ErrEntrySkipped.
+func makeNode(dirfd int, name, path string, entry ark.FileInfo) error {
+	mode, dev := uint32(unix.S_IFIFO), uint64(0)
+	if entry.Type != ark.FileTypeFifo {
+		mode = unix.S_IFBLK
 		if entry.Type == ark.FileTypeCharDevice {
-			kind = unix.S_IFCHR
+			mode = unix.S_IFCHR
 		}
-		dev := unix.Mkdev(entry.DevMajor, entry.DevMinor)
+		dev = unix.Mkdev(entry.DevMajor, entry.DevMinor)
 		// mknod takes a 32-bit number: a larger one would make another device.
 		if dev > math.MaxUint32 || unix.Major(dev) != entry.DevMajor || unix.Minor(dev) != entry.DevMinor {
 			return fmt.Errorf("arkfs: create the %s %s: device number %d, %d does not fit this system (%w)",
 				entry.Type, path, entry.DevMajor, entry.DevMinor, ark.ErrEntrySkipped)
 		}
-		err = unix.Mknod(path, kind|perm, int(dev))
 	}
+	err := mknodAt(dirfd, name, path, mode|uint32(entry.Mode.Perm()), int(dev))
 	switch {
 	case err == nil:
 		return nil

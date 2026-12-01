@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -303,7 +304,7 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 	if term.IsTerminal(int(os.Stderr.Fd())) {
 		w = clearLine{w}
 	}
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{
+	h := slog.NewTextHandler(w, &slog.HandlerOptions{
 		Level: lvl,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if len(groups) == 0 && a.Key == slog.TimeKey {
@@ -311,7 +312,68 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 			}
 			return a
 		},
-	}))
+	})
+	changedLog.take()
+	return slog.New(changedEntryFilter{h})
+}
+
+// changedLog holds the entries the library logged as changed during the
+// backup of this run, each as "<path>: <reason>".
+var changedLog changedEntries
+
+type changedEntries struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (c *changedEntries) take() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	lines := c.lines
+	c.lines = nil
+	return lines
+}
+
+// changedEntryFilter keeps the library's log record for an entry that changed
+// during a backup out of the log and in changedLog, at every log level. A
+// stored snapshot names these entries in its warnings, which ark backup prints
+// after the run; a backup that fails prints them from changedLog.
+type changedEntryFilter struct{ slog.Handler }
+
+func (f changedEntryFilter) Enabled(ctx context.Context, l slog.Level) bool {
+	return l == slog.LevelWarn || f.Handler.Enabled(ctx, l)
+}
+
+func (f changedEntryFilter) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message != "entry changed during the backup" {
+		if !f.Handler.Enabled(ctx, r.Level) {
+			return nil
+		}
+		return f.Handler.Handle(ctx, r)
+	}
+	var path string
+	var reason any
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "path":
+			path = a.Value.String()
+		case "error":
+			reason = a.Value.Any()
+		}
+		return true
+	})
+	changedLog.mu.Lock()
+	defer changedLog.mu.Unlock()
+	changedLog.lines = append(changedLog.lines, fmt.Sprintf("%s: %v", path, reason))
+	return nil
+}
+
+func (f changedEntryFilter) WithAttrs(a []slog.Attr) slog.Handler {
+	return changedEntryFilter{f.Handler.WithAttrs(a)}
+}
+
+func (f changedEntryFilter) WithGroup(name string) slog.Handler {
+	return changedEntryFilter{f.Handler.WithGroup(name)}
 }
 
 // clearLine erases a spinner line before each log record.

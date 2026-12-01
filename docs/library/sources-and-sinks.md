@@ -145,11 +145,20 @@ The complete program is
 
 - **Order.** Entries may come in any order. The one rule: a hardlink target comes before the
   `ark.FileTypeHardlink` entries that name it. A hardlink to a symlink, a fifo or a device node
-  is stored as a copy of that entry, since a hardlink in the tree names a regular file.
+  is stored as a copy of that entry, since a hardlink in the tree names a regular file. A
+  hardlink to another hardlink is stored with the regular file as its target.
 - **The open function.** Pass `nil` for everything but a regular file. For a regular file, the
   function yields at most `Size` bytes and does no work until it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the
   file unchanged. The core closes the reader.
+- **A file that changed.** When open finds another file under the name, or none, return an error
+  that wraps `ark.ErrEntryChanged`: the backup leaves the entry out, with every hardlink that names
+  it. When the reader's `Close` finds that the file changed while it was read, return one too: the
+  backup keeps the bytes it read and stores the entry without its `ModTime`, so the next backup
+  reads the file again. Each such entry is an error in `Snapshot.Warnings` and counts in
+  `SnapshotStats.Warnings`. Any other open or `Close` error fails the backup. A failed `Read` fails
+  it too, unless the `Close` that follows returns an error wrapping `ark.ErrEntryChanged`: the entry
+  then keeps what the backup stored before the failure.
 - **Cancellation.** `Walk` stops with the context's error when the context is cancelled.
 - **Modification time.** A zero `ModTime` means unknown. Such a file never counts as unchanged and
   is read on every backup. Set `ModTime`, and `ChangeTime` and `Inode` where the medium has them,

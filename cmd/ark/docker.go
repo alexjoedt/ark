@@ -357,7 +357,8 @@ func runVolumeBackup(
 		return err
 	}
 
-	return withHooks(ctx, lp, "backup", func(ctx context.Context) error {
+	var warned bool
+	err = withHooks(ctx, lp, "backup", func(ctx context.Context) error {
 		e, repo, err := openDocker(ctx, cmd, stopOptions(cmd, b))
 		if err != nil {
 			return err
@@ -382,16 +383,14 @@ func runVolumeBackup(
 		)...)
 		if err != nil {
 			pr.Fail()
+			warnChanged(p)
 			return fmt.Errorf("docker backup %s: %w", volume, err)
 		}
 		pr.Done(out.BackupRows(snap)...)
-
-		if p.Mode().JSON {
-			return p.JSON(out.NewSnapshot(snap))
-		}
-		p.Result("snapshot", string(snap.ID))
-		return nil
+		warned, err = reportBackup(p, snap)
+		return err
 	})
+	return backupExit(warned, err)
 }
 
 func dockerRestoreCommand() *cli.Command {

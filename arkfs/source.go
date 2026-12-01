@@ -203,6 +203,22 @@ var (
 // the walk sees first and as ark.FileTypeHardlink under every later one. A
 // fifo or device node with more than one name is yielded as its own node
 // under each name: a restore recreates them unlinked.
+//
+// A regular file is opened after the walk saw it, without following a symlink
+// and without waiting on a fifo. When the name then holds a symlink, a special
+// file, another file or nothing, open returns an error wrapping
+// ark.ErrEntryChanged and reads none of it, so the backup leaves the entry out
+// with a warning. A file whose size, mtime or ctime differs from the walk's
+// when its reader is closed, or that cannot be examined then, is stored as far
+// as it was read, with a warning. The ctime of a file the walk saw dataless is
+// not compared: the read downloads it, which is no change to its content.
+// Extended attributes are read from the name itself, never
+// through a symlink under that name.
+//
+// The walk resolves every path by name. A directory above an entry that is
+// swapped for a symlink while the walk is in it, or before the walk reads it,
+// is followed: the walk then lists the files behind the link, and the
+// attribute read of an entry goes there too. Neither is detected.
 func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 	return s.walk(ctx, func(path string, fi os.FileInfo, entry ark.FileInfo) error {
 		var err error
@@ -234,16 +250,43 @@ func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 		// for a file the parent snapshot holds unchanged, and possibly after
 		// fn returned (ConcurrentOpen), so the caller owns the close.
 		return fn(entry, func() (io.ReadCloser, error) {
-			f, err := os.Open(path)
+			f, err := openWalked(ctx, path, fi)
 			if err != nil {
-				return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
+				return nil, err
 			}
-			return struct {
-				io.Reader
-				io.Closer
-			}{io.LimitReader(f, entry.Size), f}, nil
+			return &walkedFile{
+				Reader:   io.LimitReader(f, entry.Size),
+				f:        f,
+				walked:   fi,
+				dataless: s.dataless != nil && s.dataless(fi),
+			}, nil
 		})
 	})
+}
+
+// walkedFile is the reader of one regular file. Its Close compares the open
+// file with the walk's lstat and reports a change as ark.ErrEntryChanged, which
+// the core records as a warning for the bytes it kept.
+type walkedFile struct {
+	io.Reader
+
+	f      *os.File
+	walked os.FileInfo
+	// dataless reports that the walk saw the file without its content.
+	dataless bool
+}
+
+func (w *walkedFile) Close() error {
+	now, statErr := w.f.Stat()
+	closeErr := w.f.Close()
+	switch {
+	case statErr != nil:
+		return fmt.Errorf("arkfs: read %s: it cannot be compared with what the walk saw (%w): %w",
+			w.f.Name(), statErr, ark.ErrEntryChanged)
+	case changedSince(w.walked, now, !w.dataless):
+		return fmt.Errorf("arkfs: read %s: it changed while it was read: %w", w.f.Name(), ark.ErrEntryChanged)
+	}
+	return closeErr
 }
 
 // walk visits the entries Walk yields, under the excludes and with hardlink

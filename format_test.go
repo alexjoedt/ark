@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -356,15 +357,12 @@ const unread = 1 << 16
 // refusedEntries are entries no tree node holds: a path a second time, a link
 // without a target and a hardlink to an absolute path, each ahead of a file
 // that must not be read.
-var refusedEntries = map[string]struct {
-	entries []ark.FileInfo
-	text    string
-}{
+var refusedEntries = withUncleanPaths(map[string]refusedCase{
 	"a path twice": {
 		entries: []ark.FileInfo{
 			{Path: "dir", Mode: 0o755, Type: ark.FileTypeDirectory},
 			{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
-			{Path: "./dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+			{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
 			{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
 		},
 		text: `"dir/a" more than once`,
@@ -391,8 +389,58 @@ var refusedEntries = map[string]struct {
 			{Path: "l", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "/dir/a"},
 			{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
 		},
-		text: `hardlink "l" with the absolute target "/dir/a"`,
+		text: `hardlink "l": the source yielded the path "/dir/a", which is not a clean relative path`,
 	},
+	"a hardlink to a missing target": {
+		entries: []ark.FileInfo{
+			{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+			{Path: "l", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "missing"},
+			{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
+		},
+		text: `hardlink "l" before its target "missing"`,
+	},
+	"a hardlink before its target": {
+		entries: []ark.FileInfo{
+			{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+			{Path: "l", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "later"},
+			{Path: "later", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+			{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
+		},
+		text: `hardlink "l" before its target "later"`,
+	},
+	"a hardlink to a directory": {
+		entries: []ark.FileInfo{
+			{Path: "dir", Mode: 0o755, Type: ark.FileTypeDirectory},
+			{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+			{Path: "l", Mode: 0o644, Type: ark.FileTypeHardlink, LinkDest: "dir"},
+			{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
+		},
+		text: `hardlink "l" to "dir", which is a directory, not a regular file`,
+	},
+})
+
+// unclean are paths the format has no spelling for: absolute, not equal to
+// their [path.Clean], or holding "..". Each follows a file that is read and
+// precedes one that must not be.
+var unclean = []string{"/a", "dir//a", "a/../b", "./a", "a/./b", "..", "../a", "a/.."}
+
+type refusedCase struct {
+	entries []ark.FileInfo
+	text    string
+}
+
+func withUncleanPaths(cases map[string]refusedCase) map[string]refusedCase {
+	for _, p := range unclean {
+		cases["the path "+p] = refusedCase{
+			entries: []ark.FileInfo{
+				{Path: "dir/a", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+				{Path: p, Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+				{Path: "z", Size: unread, Mode: 0o644, Type: ark.FileTypeRegular},
+			},
+			text: fmt.Sprintf("the path %q, which is not a clean relative path", p),
+		}
+	}
+	return cases
 }
 
 // TestBackupRefusesAnEntryBeforeItReadsIt: what the tree cannot hold fails

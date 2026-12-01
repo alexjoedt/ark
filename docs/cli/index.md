@@ -176,6 +176,7 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | 4 | `not_found`, `ambiguous_id` | snapshot not found, or an ID prefix matches several |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
+| 7 | `incomplete` | `backup` stored a snapshot, but entries changed while it ran, see below |
 
 Exit 2 covers:
 
@@ -194,5 +195,11 @@ Exit 5 covers:
 - `repair index` found an unreadable pack
 - a read hit a corrupt object or config
 - a `restore` or `prune` needs a chunk or tree that isn't stored
+
+Exit 7 is for `backup` only: the snapshot is stored and restorable, and a file that changed while
+it was read, or was swapped before it was opened, is left out or stored as far as it was read.
+`backup` prints one `warning: <path>: <reason>` line per entry on stderr, also with `--json`
+and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it saw such
+entries prints the same lines before its error. `restore` with skipped entries still exits 0.
 
 [Troubleshooting](../troubleshooting.md) lists the common errors by message.

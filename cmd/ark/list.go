@@ -198,8 +198,15 @@ func inspectCommand() *cli.Command {
 			}
 			st := s.Stats
 			files := out.Count(st.FileCount)
+			var notes []string
 			if st.Skipped > 0 {
-				files += fmt.Sprintf(" (%s skipped)", out.Count(st.Skipped))
+				notes = append(notes, out.Count(st.Skipped)+" skipped")
+			}
+			if st.Warnings > 0 {
+				notes = append(notes, out.Warnings(st.Warnings))
+			}
+			if len(notes) > 0 {
+				files += " (" + strings.Join(notes, ", ") + ")"
 			}
 			reused := max(st.TotalSize-st.NewChunksRawSize, 0)
 			rows := [][]string{

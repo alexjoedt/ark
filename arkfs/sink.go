@@ -2,6 +2,8 @@ package arkfs
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,27 +13,56 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alexjoedt/ark"
 )
 
 // fileSink implements ark.Sink by writing entries to a local directory.
+//
+// It hands the kernel no path to resolve below the root. An entry is reached
+// from the descriptor of the root one component at a time, each opened with
+// O_NOFOLLOW|O_DIRECTORY, and is created or changed by an *at call on the
+// descriptor of its parent or through its own descriptor. A symlink on the
+// way, whether the snapshot brought it or the target held it, fails the entry
+// instead of leading it out of the root, also where the filesystem folds the
+// name of a directory onto the name of that symlink.
+//
+// The exception is a fifo or device node on darwin, which has no mknodat in
+// x/sys/unix: mknodAt makes it by its path. A symlink that takes the place of
+// a directory on that path between the walk and the call leads the node out
+// of the root; the entry then fails, and the node stays where it went.
 type fileSink struct {
-	root  string
-	dirs  []dirMeta           // deferred directory mode and mtime restoration
-	links map[string]struct{} // slash paths of the symlinks this restore created
+	root string
+	dir  *os.File  // the root, open from Open to Close
+	dirs []dirMeta // deferred directory mode and mtime restoration
 }
 
 type dirMeta struct {
-	path    string
+	path    string // slash path from the root
 	mode    os.FileMode
 	modTime time.Time
 }
 
 // NewSink creates an ark.Sink that writes restored entries under root.
-// The directory is created (along with parents) when Open is called.
+// The directory is created (along with parents) when Open is called. root may
+// be or run through a symlink, which is followed; below root the sink follows
+// none: an entry whose path runs through a symlink fails. A regular file is
+// written to a temp file `.ark-tmp-<name>-<random>` next to it and renamed onto
+// its name when whole, never written through what holds the name; a hardlink
+// is made under such a name and renamed likewise. A restore that dies can
+// leave the temp file behind, and the sink never cleans it up. Until the
+// rename a file the target already holds stays, so the filesystem needs room
+// for both. Nothing is synced: after a power loss a name can hold an empty or
+// short file.
+//
+// A directory of the snapshot that the target already holds gets read, write
+// and search permission for its owner until Close sets its mode.
 //
 // Owners are restored best effort, which takes root. An entry whose owner
-// could not be set is restored without its setuid and setgid bits.
+// could not be set is restored without its setuid and setgid bits. On Linux
+// before 6.6 without /proc a fifo or device node keeps the mode that the umask
+// left it.
 func NewSink(root string) (ark.Sink, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -50,169 +81,345 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 		return fmt.Errorf("%w: expected %q, got %q",
 			ark.ErrIncompatibleSourceType, ark.SourceTypeFile, meta.Type)
 	}
-	return os.MkdirAll(s.root, 0o755)
+	if err := os.MkdirAll(s.root, 0o755); err != nil {
+		return err
+	}
+	dir, err := os.Open(s.root)
+	if errors.Is(err, unix.EACCES) {
+		// A root to search and not to read, which is all the walk takes of it.
+		if fd, searchErr := openat(unix.AT_FDCWD, s.root, searchOnly|unix.O_DIRECTORY, 0); searchErr == nil {
+			dir, err = os.NewFile(uintptr(fd), s.root), nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if s.dir != nil {
+		_ = s.dir.Close()
+	}
+	s.dir = dir
+	return nil
 }
 
 // Receive writes one filesystem entry to disk.
 func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) error {
+	if entry.Type == ark.FileTypeUnsupported {
+		return nil // the core drops these during backup; nothing reaches a sink
+	}
+	parent, name, err := s.parent(entry.Path, true)
+	if err != nil {
+		return fmt.Errorf("arkfs: %w", err)
+	}
+	defer unix.Close(parent)
 	target := filepath.Join(s.root, filepath.FromSlash(entry.Path))
-
-	if !isInsideDir(s.root, target) {
-		return fmt.Errorf("arkfs: path %q escapes root directory", entry.Path)
-	}
-	// A symlink restored earlier redirects every write at or below its path,
-	// past the lexical check above. A symlink itself replaces what is there.
-	through := entry.Path
-	if entry.Type == ark.FileTypeSymlink {
-		through = path.Dir(path.Clean(entry.Path))
-	}
-	if s.underLink(through) {
-		return fmt.Errorf("arkfs: path %q runs through a restored symlink", entry.Path)
-	}
 
 	switch entry.Type {
 	case ark.FileTypeDirectory:
+		perm := uint32(entry.Mode.Perm()) | 0o700
+		ownerAccess(parent, name)
+		fd, err := openDir(parent, name, true, perm)
 		// Anything but a directory at target is replaced: a symlink left
 		// there would lead the restore out of root.
-		if fi, err := os.Lstat(target); err == nil && !fi.IsDir() {
-			_ = os.Remove(target)
+		if err != nil && unix.Unlinkat(parent, name, 0) == nil {
+			fd, err = openDir(parent, name, true, perm)
 		}
-		if err := os.MkdirAll(target, entry.Mode.Perm()|0o700); err != nil {
+		if err != nil {
 			return fmt.Errorf("arkfs: mkdir %s: %w", target, err)
 		}
-		mode := setOwner(target, entry.UID, entry.GID, entry.Mode)
-		writeXattrs(target, entry.Xattrs)
+		defer unix.Close(fd)
+		_ = unix.Fchown(fd, entry.UID, entry.GID)
+		writeXattrs(fd, entry.Xattrs)
 		// Defer mode and mtime: the dir must stay writable for its children,
 		// and creating them updates its mtime.
-		s.dirs = append(s.dirs, dirMeta{path: target, mode: mode, modTime: entry.ModTime})
+		s.dirs = append(s.dirs, dirMeta{path: path.Clean("./" + entry.Path), mode: entry.Mode, modTime: entry.ModTime})
 
 	case ark.FileTypeSymlink:
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("arkfs: mkdir parent of %s: %w", target, err)
-		}
-		_ = os.Remove(target) // remove stale entry if present
-		if err := os.Symlink(entry.LinkDest, target); err != nil {
+		removeAt(parent, name) // remove stale entry if present
+		if err := unix.Symlinkat(entry.LinkDest, parent, name); err != nil {
 			return fmt.Errorf("arkfs: symlink %s -> %s: %w", target, entry.LinkDest, err)
 		}
-		if s.links == nil {
-			s.links = make(map[string]struct{})
-		}
-		s.links[path.Clean(entry.Path)] = struct{}{}
-		setOwner(target, entry.UID, entry.GID, entry.Mode)
+		_ = unix.Fchownat(parent, name, entry.UID, entry.GID, unix.AT_SYMLINK_NOFOLLOW)
 
 	case ark.FileTypeRegular:
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("arkfs: mkdir parent of %s: %w", target, err)
-		}
-		_ = os.Remove(target) // replace, never write through, a stale entry
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, entry.Mode.Perm()|0o600)
-		if err != nil {
-			return fmt.Errorf("arkfs: create %s: %w", target, err)
-		}
-		if r != nil {
-			if _, err := io.Copy(f, r); err != nil {
-				_ = f.Close()
-				return fmt.Errorf("arkfs: write %s: %w", target, err)
-			}
-		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("arkfs: close %s: %w", target, err)
-		}
-		// Chmod after close so umask doesn't interfere, after the owner:
-		// chown clears setuid and setgid, and after the xattrs: a read-only
-		// mode refuses them.
-		mode := setOwner(target, entry.UID, entry.GID, entry.Mode)
-		writeXattrs(target, entry.Xattrs)
-		_ = os.Chmod(target, mode)
-		_ = os.Chtimes(target, entry.ModTime, entry.ModTime)
+		return writeFile(parent, name, target, entry, r)
 
 	case ark.FileTypeHardlink:
 		// LinkDest names another entry of this snapshot, already restored:
 		// the core hands hardlinks to the sink after their target.
-		source := filepath.Join(s.root, filepath.FromSlash(entry.LinkDest))
-		if !isInsideDir(s.root, source) || s.underLink(entry.LinkDest) {
-			return fmt.Errorf("arkfs: hardlink target %q escapes root directory", entry.LinkDest)
+		from, fromName, err := s.parent(entry.LinkDest, false)
+		if err != nil {
+			return fmt.Errorf("arkfs: hardlink %s: target %w", target, err)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("arkfs: mkdir parent of %s: %w", target, err)
+		defer unix.Close(from)
+		// A hardlink names a regular file. linkat would link a symlink as
+		// such on linux and may follow it on darwin.
+		var st unix.Stat_t
+		if err := unix.Fstatat(from, fromName, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return fmt.Errorf("arkfs: hardlink %s: target %q: %w", target, entry.LinkDest, err)
 		}
-		_ = os.Remove(target) // remove stale entry if present
-		if linkErr := os.Link(source, target); linkErr != nil {
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return fmt.Errorf("arkfs: hardlink %s: target %q is not a regular file", target, entry.LinkDest)
+		}
+		// Linked under a temp name and renamed, as writeFile does: what holds
+		// name stays until its replacement exists.
+		tmp := tmpName(name)
+		linkErr := unix.Linkat(from, fromName, parent, tmp, 0)
+		if linkErr == nil {
+			linkErr = renameOnto(parent, tmp, name)
+			// A failed rename leaves tmp, and so does one onto a name that
+			// is a link to the target already, which rename leaves alone.
+			_ = unix.Unlinkat(parent, tmp, 0)
+		}
+		if linkErr != nil {
 			// A target filesystem without hardlinks, or a restore split
 			// across devices: a copy keeps the content, not the sharing.
-			if copyErr := copyFile(source, target, entry); copyErr != nil {
+			if copyErr := copyFile(from, fromName, parent, name, target, entry); copyErr != nil {
 				return fmt.Errorf("arkfs: hardlink %s -> %s: %w (copy fallback: %w)",
-					target, source, linkErr, copyErr)
+					target, entry.LinkDest, linkErr, copyErr)
 			}
 		}
 
 	case ark.FileTypeFifo, ark.FileTypeCharDevice, ark.FileTypeBlockDevice:
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("arkfs: mkdir parent of %s: %w", target, err)
-		}
-		_ = os.Remove(target) // remove stale entry if present
-		if err := makeNode(target, entry); err != nil {
+		removeAt(parent, name) // remove stale entry if present
+		if err := makeNode(parent, name, target, entry); err != nil {
 			return err
 		}
-		_ = os.Chmod(target, setOwner(target, entry.UID, entry.GID, entry.Mode))
-		_ = os.Chtimes(target, entry.ModTime, entry.ModTime)
+		owner := unix.Fchownat(parent, name, entry.UID, entry.GID, unix.AT_SYMLINK_NOFOLLOW)
+		_ = chmodAt(parent, name, ark.UnixMode(ownedMode(owner, entry.Mode)))
+		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
 
 	case ark.FileTypeUnsupported:
-		// The core drops these during backup; nothing reaches a sink.
 	}
 	return nil
 }
 
-// copyFile duplicates src to dst and applies the entry's metadata. It is the
-// fallback when [os.Link] fails.
-func copyFile(src, dst string, entry ark.FileInfo) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", src, err)
-	}
-	defer in.Close()
+// tmpPrefix starts the name of the file a regular file is written to before
+// it takes its final name. A restore that dies leaves such a file behind.
+const tmpPrefix = ".ark-tmp-"
 
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, entry.Mode.Perm()|0o600)
+// tmpName returns a name for the temp file of name, cut to fit a file name.
+func tmpName(name string) string {
+	name = strings.ToValidUTF8(name[:min(len(name), 100)], "")
+	return tmpPrefix + name + "-" + rand.Text()
+}
+
+// writeFile creates the regular file name in the directory dirfd with the
+// content of r and the metadata of entry. path names it in errors. The file
+// is written under a temp name in dirfd and renamed onto name once it is
+// whole, so name never holds a part of it; a failure removes the temp file.
+// The rename replaces, never writes through, what holds name.
+func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (err error) {
+	tmp := tmpName(name)
+	// O_EXCL: what took the temp name fails the entry. A symlink, a fifo or a
+	// file with links outside the root is not written.
+	fd, err := openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW,
+		uint32(entry.Mode.Perm())|0o600)
 	if err != nil {
-		return fmt.Errorf("create %s: %w", dst, err)
+		return fmt.Errorf("arkfs: create %s: %w", path, err)
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return fmt.Errorf("write %s: %w", dst, err)
+	f := os.NewFile(uintptr(fd), path)
+	defer func() {
+		if err != nil {
+			_ = unix.Unlinkat(dirfd, tmp, 0)
+		}
+	}()
+	if r != nil {
+		if _, err := io.Copy(f, r); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("arkfs: write %s: %w", path, err)
+		}
 	}
-	if err := out.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", dst, err)
+	// The mode comes after the owner: chown clears setuid and setgid, and
+	// after the xattrs: a read-only mode refuses them. fchmod knows no umask.
+	mode := ownedMode(f.Chown(entry.UID, entry.GID), entry.Mode)
+	writeXattrs(fd, entry.Xattrs)
+	_ = f.Chmod(mode)
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("arkfs: close %s: %w", path, err)
 	}
-	mode := setOwner(dst, entry.UID, entry.GID, entry.Mode)
-	writeXattrs(dst, entry.Xattrs)
-	_ = os.Chmod(dst, mode)
-	_ = os.Chtimes(dst, entry.ModTime, entry.ModTime)
+	setTimes(dirfd, tmp, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
+	if err := renameOnto(dirfd, tmp, name); err != nil {
+		return fmt.Errorf("arkfs: rename %s: %w", path, err)
+	}
 	return nil
+}
+
+// renameOnto gives the file tmp of the directory dirfd the name name and
+// replaces what holds it, an empty directory included.
+func renameOnto(dirfd int, tmp, name string) error {
+	err := unix.Renameat(dirfd, tmp, dirfd, name)
+	if err != nil && unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR) == nil {
+		// An empty directory of an earlier restore stood in the way.
+		err = unix.Renameat(dirfd, tmp, dirfd, name)
+	}
+	return err
+}
+
+// copyFile duplicates the file srcName of the directory srcDir as name in
+// dirfd and applies the entry's metadata. It is the fallback when linkat
+// fails.
+func copyFile(srcDir int, srcName string, dirfd int, name, path string, entry ark.FileInfo) error {
+	fd, err := openat(srcDir, srcName, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", srcName, err)
+	}
+	in := os.NewFile(uintptr(fd), srcName)
+	defer in.Close()
+	return writeFile(dirfd, name, path, entry, in)
 }
 
 // Close applies deferred directory modes and mtimes in reverse order (deepest
 // first) so that parent directories are not affected by child writes.
+//
+// It returns the first error that kept a directory from being reached.
 func (s *fileSink) Close() error {
+	var failed error
 	for _, d := range slices.Backward(s.dirs) {
-		_ = os.Chmod(d.path, d.mode)
-		_ = os.Chtimes(d.path, d.modTime, d.modTime)
+		fd, err := s.walk(d.path, false)
+		if err != nil {
+			// No longer a directory: a later entry took its name. walk names a
+			// symlink there without an errno. Anything else is a failure.
+			var errno unix.Errno
+			gone := !errors.As(err, &errno) || errno == unix.ENOENT || errno == unix.ENOTDIR || errno == unix.ELOOP
+			if !gone && failed == nil {
+				failed = fmt.Errorf("arkfs: set mode and mtime of the directory %q: path %w", d.path, err)
+			}
+			continue
+		}
+		_ = unix.Fchmod(fd, ark.UnixMode(d.mode))
+		setTimes(fd, ".", d.modTime, 0)
+		_ = unix.Close(fd)
 	}
-	return nil
+	s.dirs = nil
+	if s.dir != nil {
+		_ = s.dir.Close()
+		s.dir = nil
+	}
+	return failed
 }
 
-// isInsideDir reports whether target is inside root after path cleaning.
-func isInsideDir(root, target string) bool {
-	cleaned := filepath.Clean(target)
-	return cleaned == root || strings.HasPrefix(cleaned, root+string(filepath.Separator))
+// parent opens the directory that holds the entry at the slash path p of the
+// snapshot and returns it with the name of the entry in it. With create it
+// makes the directories that are missing on the way. The caller closes the
+// descriptor.
+func (s *fileSink) parent(p string, create bool) (int, string, error) {
+	// A leading slash counts from the root, as filepath.Join took it.
+	rel := path.Clean("./" + p)
+	if !filepath.IsLocal(rel) {
+		return -1, "", fmt.Errorf("path %q escapes root directory", p)
+	}
+	dir, name := path.Split(rel)
+	fd, err := s.walk(dir, create)
+	if err != nil {
+		return -1, "", fmt.Errorf("path %q %w", p, err)
+	}
+	return fd, name, nil
 }
 
-// underLink reports whether the slash path p, or a directory above it, is a
-// symlink this restore created.
-func (s *fileSink) underLink(p string) bool {
-	for p = path.Clean(p); p != "." && p != "/"; p = path.Dir(p) {
-		if _, ok := s.links[p]; ok {
-			return true
+// walk opens the directory at the slash path dir below the root, one
+// component at a time and none of them through a symlink, so that the
+// descriptor it returns is a directory inside the root whatever the target
+// holds. With create a missing component is made. A directory on the way
+// needs search permission and no more, as it did on a path.
+//
+// ponytail: every entry walks from the root again, which cost 4% on a restore
+// of 36,000 small files six directories deep; keep the descriptor of the last
+// parent when a restore of many small files has to be faster.
+func (s *fileSink) walk(dir string, create bool) (int, error) {
+	if s.dir == nil {
+		return -1, errors.New("is restored by a sink that is not open")
+	}
+	fd, err := searchDir(int(s.dir.Fd()), ".", false, 0)
+	if err != nil {
+		return -1, fmt.Errorf("has no root: %w", err)
+	}
+	walked := ""
+	for name := range strings.FieldsFuncSeq(dir, func(r rune) bool { return r == '/' }) {
+		walked = path.Join(walked, name)
+		next, err := searchDir(fd, name, create, 0o755)
+		if err != nil {
+			var st unix.Stat_t
+			link := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK
+			_ = unix.Close(fd)
+			if link {
+				return -1, fmt.Errorf("runs through the symlink %q", walked)
+			}
+			return -1, fmt.Errorf("runs through %q: %w", walked, err)
+		}
+		_ = unix.Close(fd)
+		fd = next
+	}
+	return fd, nil
+}
+
+const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW
+
+// openDir opens the directory name in the directory dirfd, never a symlink
+// to one. With create a missing one is made with perm.
+func openDir(dirfd int, name string, create bool, perm uint32) (int, error) {
+	fd, err := openat(dirfd, name, dirFlags, 0)
+	if create && errors.Is(err, unix.ENOENT) {
+		if err = unix.Mkdirat(dirfd, name, perm); err == nil || errors.Is(err, unix.EEXIST) {
+			fd, err = openat(dirfd, name, dirFlags, 0)
 		}
 	}
-	return false
+	return fd, err
+}
+
+// searchDir is openDir for a directory that only leads to an entry: one the
+// user may search and not read is opened for search alone. Such a descriptor
+// serves the *at calls and nothing else.
+func searchDir(dirfd int, name string, create bool, perm uint32) (int, error) {
+	fd, err := openDir(dirfd, name, create, perm)
+	if errors.Is(err, unix.EACCES) {
+		if sfd, searchErr := openat(dirfd, name, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0); searchErr == nil {
+			return sfd, nil
+		}
+	}
+	return fd, err
+}
+
+// ownerAccess gives the owner of the directory name in the directory dirfd
+// read, write and search permission where one is missing, best effort, as a
+// directory the sink makes has them: the restore opens it and creates and
+// replaces entries in it. Close sets the mode of the snapshot.
+func ownerAccess(dirfd int, name string) {
+	var st unix.Stat_t
+	if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Mode&0o700 != 0o700 {
+		_ = chmodAt(dirfd, name, uint32(st.Mode)&0o7777|0o700) //nolint:unconvert // uint16 on darwin
+	}
+}
+
+// openat is unix.Openat with O_CLOEXEC that starts over when a signal
+// interrupts it, as the os package does for its opens.
+func openat(dirfd int, name string, flags int, perm uint32) (int, error) {
+	for {
+		fd, err := unix.Openat(dirfd, name, flags|unix.O_CLOEXEC, perm)
+		if !errors.Is(err, unix.EINTR) {
+			return fd, err
+		}
+	}
+}
+
+// removeAt removes name from the directory dirfd as [os.Remove] would: a file,
+// a symlink itself or an empty directory. Whatever stays fails the create
+// that follows.
+func removeAt(dirfd int, name string) {
+	if unix.Unlinkat(dirfd, name, 0) != nil {
+		_ = unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR)
+	}
+}
+
+// setTimes sets atime and mtime of name in the directory dirfd to t, best
+// effort. The zero time leaves them alone, as [os.Chtimes] does.
+func setTimes(dirfd int, name string, t time.Time, flags int) {
+	if t.IsZero() {
+		return
+	}
+	if ts, err := unix.TimeToTimespec(t); err == nil {
+		_ = unix.UtimesNanoAt(dirfd, name, []unix.Timespec{ts, ts}, flags)
+	}
 }

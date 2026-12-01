@@ -116,6 +116,12 @@ func (p *Printer) Warnf(format string, args ...any) {
 	p.Notef("warning: "+format, args...)
 }
 
+// WarnAlwaysf writes a warning line to stderr in every mode. It is for the
+// warnings that explain a non-zero exit status, which --quiet must not hide.
+func (p *Printer) WarnAlwaysf(format string, args ...any) {
+	fmt.Fprintf(p.stderr, "warning: "+format+"\n", args...)
+}
+
 // Linef writes a line of human output to stdout. Nothing is written with
 // --json; the caller prints the JSON shape instead.
 func (p *Printer) Linef(format string, args ...any) {

@@ -41,6 +41,22 @@ func NewSnapshot(s *ark.Snapshot) Snapshot {
 	}
 }
 
+// Backup is the JSON shape of a backup result: the snapshot and the entries
+// that changed while it ran. Warnings is never null.
+type Backup struct {
+	Snapshot
+	Warnings []string `json:"warnings"`
+}
+
+// NewBackup maps the snapshot a backup returned.
+func NewBackup(s *ark.Snapshot) Backup {
+	w := make([]string, 0, len(s.Warnings))
+	for _, err := range s.Warnings {
+		w = append(w, err.Error())
+	}
+	return Backup{Snapshot: NewSnapshot(s), Warnings: w}
+}
+
 func orEmpty(s []string) []string {
 	if s == nil {
 		return []string{}
@@ -82,6 +98,14 @@ func KeptSnapshots(list []*ark.Snapshot, reasons map[ark.SnapshotID][]string) []
 	return res
 }
 
+// Warnings is the count of a snapshot's warnings with its noun.
+func Warnings(n int) string {
+	if n == 1 {
+		return "1 warning"
+	}
+	return Count(n) + " warnings"
+}
+
 // BackupRows are the summary rows of a backup: the snapshot, its files, the
 // source size, and the data new after deduplication with what it took stored.
 func BackupRows(snap *ark.Snapshot) []Row {
@@ -93,6 +117,9 @@ func BackupRows(snap *ark.Snapshot) []Row {
 	}
 	if st.Skipped > 0 {
 		notes = append(notes, Count(st.Skipped)+" skipped")
+	}
+	if st.Warnings > 0 {
+		notes = append(notes, Warnings(st.Warnings))
 	}
 	if len(notes) > 0 {
 		files += "  (" + strings.Join(notes, ", ") + ")"
