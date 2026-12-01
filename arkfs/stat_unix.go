@@ -23,18 +23,15 @@ func fileOwner(fi os.FileInfo) (uid, gid int) {
 	return 0, 0
 }
 
-// setOwner sets the owner of path, best effort: changing it requires root.
-// It returns mode as the entry may carry it afterwards. Setuid and setgid
-// name the owner and the group, so they are dropped when those could not be
-// set, as cp does: a restored file must not hand the restoring user's
-// identity to whoever runs it. A directory keeps them: setgid there only
-// passes the directory's group to new children, and nothing runs as it.
-func setOwner(path string, uid, gid int, mode os.FileMode) os.FileMode {
-	// Lchown works on symlinks without following them.
-	if err := os.Lchown(path, uid, gid); err != nil {
-		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
-			return mode
-		}
+// ownedMode returns mode as an entry other than a directory may carry it
+// once its owner was set, best effort, with the result owner: changing the
+// owner requires root. Setuid and setgid name the owner and the group, so they
+// are dropped when those could not be set, as cp does: a restored file must
+// not hand the restoring user's identity to whoever runs it. A directory
+// keeps them: setgid there only passes the directory's group to new children,
+// and nothing runs as it.
+func ownedMode(owner error, mode os.FileMode) os.FileMode {
+	if owner != nil {
 		return mode &^ (os.ModeSetuid | os.ModeSetgid)
 	}
 	return mode
@@ -164,27 +161,24 @@ func deviceNumbers(fi os.FileInfo) (major, minor uint32) {
 	return unix.Major(dev), unix.Minor(dev)
 }
 
-// makeNode creates the fifo or device node of entry at path. A device without
-// the privilege to make one, or a node the target filesystem cannot hold, is
-// ark.ErrEntrySkipped.
-func makeNode(path string, entry ark.FileInfo) error {
-	perm := uint32(entry.Mode.Perm())
-	var err error
-	if entry.Type == ark.FileTypeFifo {
-		err = unix.Mkfifo(path, perm)
-	} else {
-		kind := uint32(unix.S_IFBLK)
+// makeNode creates the fifo or device node of entry as name in the directory
+// dirfd; path names it in errors. A device without the privilege to make one,
+// or a node the target filesystem cannot hold, is ark.ErrEntrySkipped.
+func makeNode(dirfd int, name, path string, entry ark.FileInfo) error {
+	mode, dev := uint32(unix.S_IFIFO), uint64(0)
+	if entry.Type != ark.FileTypeFifo {
+		mode = unix.S_IFBLK
 		if entry.Type == ark.FileTypeCharDevice {
-			kind = unix.S_IFCHR
+			mode = unix.S_IFCHR
 		}
-		dev := unix.Mkdev(entry.DevMajor, entry.DevMinor)
+		dev = unix.Mkdev(entry.DevMajor, entry.DevMinor)
 		// mknod takes a 32-bit number: a larger one would make another device.
 		if dev > math.MaxUint32 || unix.Major(dev) != entry.DevMajor || unix.Minor(dev) != entry.DevMinor {
 			return fmt.Errorf("arkfs: create the %s %s: device number %d, %d does not fit this system (%w)",
 				entry.Type, path, entry.DevMajor, entry.DevMinor, ark.ErrEntrySkipped)
 		}
-		err = unix.Mknod(path, kind|perm, int(dev))
 	}
+	err := mknodAt(dirfd, name, path, mode|uint32(entry.Mode.Perm()), int(dev))
 	switch {
 	case err == nil:
 		return nil
