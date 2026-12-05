@@ -131,7 +131,8 @@ func (c *Client) markAutoRemove(ctx context.Context, ctrs []ContainerInfo) {
 // them all. Once the context has ended no further stop is sent, and the one
 // it cut is waited for: see awaitStop.
 func (c *Client) stopContainers(ctx context.Context, ctrs []ContainerInfo, timeout time.Duration) error {
-	secs := int(timeout.Seconds())
+	secs := stopSeconds(timeout)
+	timeout = time.Duration(secs) * time.Second
 	c.logger.InfoContext(ctx, "stopping containers", "count", len(ctrs))
 
 	var errs []error
@@ -150,6 +151,12 @@ func (c *Client) stopContainers(ctx context.Context, ctrs []ContainerInfo, timeo
 		c.logger.InfoContext(ctx, "container stopped", "container", ctr.Name)
 	}
 	return joinLine(errs...)
+}
+
+// stopSeconds is the stop timeout the daemon takes, in whole seconds. A
+// fraction rounds up: truncating 500ms to 0 would kill the container at once.
+func stopSeconds(timeout time.Duration) int {
+	return int((timeout + time.Second - 1) / time.Second)
 }
 
 // awaitStop waits until a container whose stop request the caller's context

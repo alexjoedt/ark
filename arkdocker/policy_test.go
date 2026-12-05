@@ -154,3 +154,21 @@ func TestVolumeSourceMetaIsACopy(t *testing.T) {
 		t.Error("a label added to Meta().Labels reached the source")
 	}
 }
+
+func TestStopSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		in   time.Duration
+		want int
+	}{
+		{time.Nanosecond, 1},
+		{500 * time.Millisecond, 1},
+		{time.Second, 1},
+		{1500 * time.Millisecond, 2},
+		{30 * time.Second, 30},
+		{0, 0},
+	} {
+		if got := stopSeconds(tc.in); got != tc.want {
+			t.Errorf("stopSeconds(%v) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}

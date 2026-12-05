@@ -127,7 +127,7 @@ Each key means what the flag of the same name means. See
 | `exclude-file` | a list of files |
 | `exclude-cloud-files` | `true` or `false` |
 | `no-stop` | volume profiles: `true` leaves the containers running |
-| `stop-timeout` | volume profiles: how long a container gets to stop; default 30s |
+| `stop-timeout` | volume profiles: how long a container gets to stop; default 30s, whole seconds, rounded up |
 | `run-before`, `run-after`, `run-after-fail`, `run-finally` | [hooks](#hooks) |
 
 - A `--label` flag adds to the profile's labels and wins for a key in both. See

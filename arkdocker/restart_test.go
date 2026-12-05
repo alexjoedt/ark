@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -369,11 +370,19 @@ func TestRestartOutlivesTheStopTimeout(t *testing.T) {
 		}
 		return "created"
 	})
+	var stopT atomic.Value
+	fd.handle("POST /containers/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		stopT.Store(r.URL.Query().Get("t"))
+		w.WriteHeader(http.StatusNoContent)
+	})
 	e := fakeEngine(t, fd)
 	e.config.StopTimeout = 50 * time.Millisecond
 
 	ok, err := backupOp(t, e, fd)
 	if !ok || err != nil {
 		t.Fatalf("got result %v, %v, want the snapshot and no error", ok, err)
+	}
+	if got := stopT.Load(); got != "1" {
+		t.Errorf("the daemon was asked for a stop timeout of %v s, want the 50ms rounded up to 1", got)
 	}
 }

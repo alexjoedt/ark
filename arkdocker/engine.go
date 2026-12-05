@@ -23,7 +23,8 @@ type Config struct {
 	DockerHost string
 
 	// StopTimeout is how long to wait for containers to stop gracefully.
-	// Zero means 30 seconds. The restart afterwards has a minute of its own.
+	// Zero means 30 seconds. The daemon counts whole seconds, so a fraction
+	// rounds up. The restart afterwards has a minute of its own.
 	StopTimeout time.Duration
 
 	// SkipStop leaves the containers that use the volume running.
@@ -54,8 +55,8 @@ func WithDockerHost(host string) Option {
 	return func(e *Engine) { e.config.DockerHost = host }
 }
 
-// WithStopTimeout sets the graceful container stop timeout. Zero keeps
-// the default of 30 seconds.
+// WithStopTimeout sets the graceful container stop timeout, in whole seconds
+// rounded up. Zero keeps the default of 30 seconds.
 func WithStopTimeout(d time.Duration) Option {
 	return func(e *Engine) {
 		if d > 0 {

@@ -509,7 +509,7 @@ that isn't running a minute later exits 1 after the snapshot is printed.
 |---|---|
 | `--tag`, `--comment`, `--label`, `--host`, `--parent`, `--time` | as for [`ark backup`](#backup) |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up |
 
 The host defaults to this machine's hostname, or to the daemon's own name for a remote
 `--docker-host`.
@@ -526,7 +526,7 @@ volume is created. The contents of an existing one are replaced. The containers 
 | `--dry-run`, `-n` | show the affected containers and whether data is replaced |
 | `--yes`, `-y` | skip the confirmation prompt |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up |
 
 Refuses a snapshot whose source type isn't `docker-volume`.
 

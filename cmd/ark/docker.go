@@ -66,7 +66,7 @@ func stopSettings(cmd *cli.Command, b arkprofile.Backup) (time.Duration, bool) {
 func stopFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.BoolFlag{Name: "no-stop", Usage: "do not stop containers"},
-		&cli.DurationFlag{Name: "stop-timeout", Usage: "graceful stop `DURATION`", Value: defaultStopTimeout},
+		&cli.DurationFlag{Name: "stop-timeout", Usage: "graceful stop `DURATION`, whole seconds, rounded up", Value: defaultStopTimeout},
 	}
 }
 
