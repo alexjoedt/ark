@@ -14,6 +14,7 @@ import (
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	"github.com/urfave/cli/v3"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -140,8 +141,7 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 		return ark.NewPassword(os.Getenv(s.envVar)), nil
 	}
 
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		flags := "--" + s.fileFlag
 		if s.commandFlag != "" {
 			flags += ", --" + s.commandFlag
@@ -154,12 +154,12 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 			s.insecureFlag,
 		)
 	}
-	pw, err := promptPassword(ctx, fd, "Enter "+s.prompt+": ")
+	pw, err := promptPassword(ctx, os.Stdin, "Enter "+s.prompt+": ")
 	if err != nil {
 		return ark.Password{}, err
 	}
 	if confirm {
-		again, err := promptPassword(ctx, fd, "Repeat "+s.prompt+": ")
+		again, err := promptPassword(ctx, os.Stdin, "Repeat "+s.prompt+": ")
 		if err != nil {
 			return ark.Password{}, err
 		}
@@ -202,29 +202,36 @@ func runPasswordCommand(ctx context.Context, command string) (string, error) {
 }
 
 // promptPassword reads a password with echo off. A cancelled ctx, as the
-// first Ctrl-C, puts the terminal back as it was and returns at once: the
-// read does not end on SIGINT, and a second Ctrl-C would kill ark with echo
-// still off.
-func promptPassword(ctx context.Context, fd int, prompt string) (string, error) {
-	state, err := term.GetState(fd)
+// first Ctrl-C, returns at once: the read does not end on SIGINT, and a
+// second Ctrl-C would kill ark with echo still off. Echo is switched off and
+// back on here, around a read that ends with ctx, so no path leaves it off.
+func promptPassword(ctx context.Context, tty *os.File, prompt string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	fd := int(tty.Fd())
+	saved, err := unix.IoctlGetTermios(fd, getTermios)
 	if err != nil {
 		return "", fmt.Errorf("read password: %w", err)
 	}
-	fmt.Fprint(os.Stderr, prompt)
-	b, err := out.Await(ctx, func() ([]byte, error) { return term.ReadPassword(fd) })
-	if ctx.Err() != nil {
-		if rerr := term.Restore(fd, state); rerr != nil {
-			err = errors.Join(err, rerr)
-		}
+	noEcho := *saved
+	noEcho.Lflag &^= unix.ECHO
+	noEcho.Lflag |= unix.ICANON | unix.ISIG
+	noEcho.Iflag |= unix.ICRNL
+	if err := unix.IoctlSetTermios(fd, setTermios, &noEcho); err != nil {
+		return "", fmt.Errorf("read password: %w", err)
 	}
+	fmt.Fprint(os.Stderr, prompt)
+	pw, err := out.ReadLine(ctx, tty)
+	err = errors.Join(err, unix.IoctlSetTermios(fd, setTermios, saved))
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return "", fmt.Errorf("read password: %w", err)
 	}
-	if len(b) == 0 {
+	if pw == "" {
 		return "", exitcode.Usagef("empty password")
 	}
-	return string(b), nil
+	return pw, nil
 }
 
 func keyCommand() *cli.Command {

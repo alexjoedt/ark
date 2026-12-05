@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,6 +77,7 @@ func interruptAtPrompt(t *testing.T, want string, args ...string) (code int, tty
 		seen.Write(buf[:n])
 		if err != nil {
 			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
 			t.Fatalf("no %q on the terminal: %v\n%s", want, err, seen.String())
 		}
 	}
@@ -90,27 +93,21 @@ func interruptAtPrompt(t *testing.T, want string, args ...string) (code int, tty
 			}
 		}
 	}()
-	done := make(chan int, 1)
-	go func() { done <- exitCode(t, cmd) }()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 	select {
-	case code = <-done:
+	case err := <-done:
+		return waitCode(t, err), tty
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
 		<-done
 		t.Fatalf("still running 5 s after one Ctrl-C at %q", want)
 	}
-	return code, tty
+	return 0, nil
 }
 
-func TestInterruptAtPasswordPrompt(t *testing.T) {
-	repo := filepath.Join(t.TempDir(), "repo")
-	t.Setenv("ARK_INSECURE_NO_PASSWORD", "")
-	t.Setenv("ARK_PASSWORD", "")
-	t.Setenv("ARK_REPOSITORY", "")
-	code, tty := interruptAtPrompt(t, "password: ", "-r", repo, "init")
-	if code != 1 {
-		t.Errorf("exit %d after Ctrl-C, want 1", code)
-	}
+func echoOn(t *testing.T, tty *os.File) bool {
+	t.Helper()
 	var tio *unix.Termios
 	err := control(t, tty, func(fd int) (err error) {
 		tio, err = unix.IoctlGetTermios(fd, unix.TCGETS)
@@ -119,7 +116,57 @@ func TestInterruptAtPasswordPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tio.Lflag&unix.ECHO == 0 {
+	return tio.Lflag&unix.ECHO != 0
+}
+
+// A prompt that ends on a cancel leaves echo on and nothing reading the
+// terminal: the next prompt gets the next line.
+func TestPromptPasswordCancelled(t *testing.T) {
+	master, tty := openPty(t)
+	for name, ctx := range map[string]func() (context.Context, context.CancelFunc){
+		"before the prompt": func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, cancel
+		},
+		"at the prompt": func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(t.Context(), 100*time.Millisecond)
+		},
+	} {
+		ctx, cancel := ctx()
+		_, err := promptPassword(ctx, tty, "")
+		cancel()
+		if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+			t.Fatalf("cancelled %s: err %v, want %v", name, err, ctx.Err())
+		}
+		if !echoOn(t, tty) {
+			t.Fatalf("ECHO is off after a cancel %s", name)
+		}
+	}
+	if _, err := master.WriteString("secret\n"); err != nil {
+		t.Fatal(err)
+	}
+	pw, err := promptPassword(t.Context(), tty, "")
+	if err != nil || pw != "secret" {
+		t.Fatalf("prompt after the cancelled ones = %q, %v, want secret", pw, err)
+	}
+	if !echoOn(t, tty) {
+		t.Error("ECHO is off after a password was read")
+	}
+}
+
+func TestInterruptAtPasswordPrompt(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	t.Setenv("ARK_INSECURE_NO_PASSWORD", "")
+	t.Setenv("ARK_PASSWORD", "")
+	t.Setenv("ARK_PASSWORD_FILE", "")
+	t.Setenv("ARK_PASSWORD_COMMAND", "")
+	t.Setenv("ARK_REPOSITORY", "")
+	code, tty := interruptAtPrompt(t, "password: ", "-r", repo, "init")
+	if code != 1 {
+		t.Errorf("exit %d after Ctrl-C, want 1", code)
+	}
+	if !echoOn(t, tty) {
 		t.Error("ECHO is still off after Ctrl-C at the password prompt")
 	}
 	if _, err := os.Stat(filepath.Join(repo, "config")); err == nil {

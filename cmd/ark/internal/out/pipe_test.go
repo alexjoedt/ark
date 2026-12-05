@@ -3,11 +3,13 @@
 package out
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/signal"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // closedPipe is the write end of a pipe whose reader is gone.
@@ -50,5 +52,26 @@ func TestPipeBrokenOnlyByStdStreams(t *testing.T) {
 	WatchPipe(nil)
 	if PipeBroken() {
 		t.Fatal("WatchPipe kept the mark of the previous run")
+	}
+}
+
+// A read that ends with ctx leaves nothing reading: the next one gets the line.
+func TestReadLineEndsWithContext(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := ReadLine(ctx, r); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ReadLine on a silent pipe: %v, want the deadline", err)
+	}
+	if _, err := w.WriteString("yes\nno\n"); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := ReadLine(t.Context(), r); err != nil || line != "yes" {
+		t.Fatalf("ReadLine after the cancelled one = %q, %v, want yes", line, err)
 	}
 }

@@ -60,7 +60,12 @@ func waitLock(t *testing.T, repo string) {
 // exitCode waits for cmd; -1 means a signal killed it.
 func exitCode(t *testing.T, cmd *exec.Cmd) int {
 	t.Helper()
-	err := cmd.Wait()
+	return waitCode(t, cmd.Wait())
+}
+
+// waitCode turns the error of cmd.Wait into the exit code.
+func waitCode(t *testing.T, err error) int {
+	t.Helper()
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 		return ee.ExitCode()
 	}

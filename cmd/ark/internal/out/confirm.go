@@ -1,13 +1,17 @@
 package out
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
+	"golang.org/x/sys/unix"
 )
 
 // ErrDeclined is returned by Confirm when the user answers no.
@@ -29,14 +33,12 @@ func (p *Printer) Confirm(ctx context.Context, prompt string) error {
 		return exitcode.Usagef("%s: confirmation needed, pass --yes", prompt)
 	}
 	fmt.Fprintf(p.stderr, "%s [y/N]: ", prompt)
-	answer, err := Await(ctx, func() (string, error) {
-		return bufio.NewReader(p.stdin).ReadString('\n')
-	})
+	answer, err := ReadLine(ctx, p.stdin)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		fmt.Fprintln(p.stderr)
-		return ctxErr
+		return fmt.Errorf("%s: %w", prompt, ctxErr)
 	}
-	if err != nil && answer == "" {
+	if err != nil {
 		return ErrDeclined
 	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
@@ -46,24 +48,51 @@ func (p *Printer) Confirm(ctx context.Context, prompt string) error {
 	return ErrDeclined
 }
 
-// Await runs read and returns its result, or ctx's error as soon as ctx is
-// done. A terminal read does not return on SIGINT, so a prompt waits through
-// Await; the abandoned read stays blocked until the process exits.
-func Await[T any](ctx context.Context, read func() (T, error)) (T, error) {
-	type result struct {
-		v   T
-		err error
+// ReadLine reads one line from r, without its line end. A terminal read does
+// not return on SIGINT, so a file is read only once it has input: a done ctx
+// ends the wait with its error and leaves nothing reading r. Input that ends
+// without a line end is a line; no input at all is [io.EOF].
+func ReadLine(ctx context.Context, r io.Reader) (string, error) {
+	f, _ := r.(*os.File)
+	var line []byte
+	buf := make([]byte, 4096)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if f != nil {
+			ready, err := hasInput(int(f.Fd()))
+			if err != nil {
+				return "", err
+			}
+			if !ready {
+				continue
+			}
+		}
+		n, err := r.Read(buf)
+		if i := bytes.IndexByte(buf[:n], '\n'); i >= 0 {
+			return string(append(line, buf[:i]...)), nil
+		}
+		line = append(line, buf[:n]...)
+		if err != nil {
+			if err == io.EOF && len(line) > 0 {
+				return string(line), nil
+			}
+			return "", err
+		}
 	}
-	done := make(chan result, 1)
-	go func() {
-		v, err := read()
-		done <- result{v, err}
-	}()
-	select {
-	case r := <-done:
-		return r.v, r.err
-	case <-ctx.Done():
-		var zero T
-		return zero, ctx.Err()
+}
+
+// hasInput waits up to 50 ms for fd to become readable. select, not poll,
+// which macOS documents as not supporting devices. fd must be below
+// FD_SETSIZE, as stdin is.
+func hasInput(fd int) (bool, error) {
+	var fds unix.FdSet
+	fds.Set(fd)
+	tv := unix.NsecToTimeval(int64(50 * time.Millisecond))
+	n, err := unix.Select(fd+1, &fds, nil, nil, &tv)
+	if err != nil && err != unix.EINTR {
+		return false, fmt.Errorf("select: %w", err)
 	}
+	return n > 0, nil
 }
