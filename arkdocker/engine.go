@@ -22,8 +22,8 @@ type Config struct {
 	// Empty string means use DOCKER_HOST env var or the default Unix socket.
 	DockerHost string
 
-	// StopTimeout is how long to wait for containers to stop gracefully,
-	// and how long the restart afterwards may take. Zero means 30 seconds.
+	// StopTimeout is how long to wait for containers to stop gracefully.
+	// Zero means 30 seconds. The restart afterwards has a minute of its own.
 	StopTimeout time.Duration
 
 	// SkipStop leaves the containers that use the volume running.
@@ -106,7 +106,11 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 }
 
 // BackupVolume stops the running containers that use the volume, streams
-// its contents through the repository, then starts them again.
+// its contents through the repository, then starts them again and waits up
+// to a minute until they run. A container that fails to start or does not
+// run by then is an error naming it: after a stored backup BackupVolume
+// returns the snapshot and that error, after a failed one no snapshot and an
+// error holding both.
 func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.BackupOption) (*ark.Snapshot, error) {
 	unlock := e.lockVolume(volume)
 	defer unlock()
@@ -126,11 +130,13 @@ func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.Ba
 
 	var snapshot *ark.Snapshot
 	err = e.withContainersStopped(ctx, volume, func(ctrs []ContainerInfo) error {
-		var err error
-		snapshot, err = e.repo.Backup(ctx, newVolumeSource(e.docker, volume, ctrs), opts...)
+		snap, err := e.repo.Backup(ctx, newVolumeSource(e.docker, volume, ctrs), opts...)
+		if err == nil {
+			snapshot = snap
+		}
 		return err
 	})
-	if err != nil {
+	if snapshot == nil {
 		return nil, fmt.Errorf("arkdocker: backup failed for volume %s: %w", volume, err)
 	}
 
@@ -140,13 +146,21 @@ func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.Ba
 		"files", snapshot.Stats.FileCount,
 		"size", snapshot.Stats.TotalSize,
 	)
+	if err != nil {
+		return snapshot, fmt.Errorf("arkdocker: volume %s backed up as %s, but a container did not come back: %w",
+			volume, snapshot.ID, err)
+	}
 	return snapshot, nil
 }
 
 // RestoreVolume restores a snapshot into the volume, creating it when it
 // does not exist and replacing its contents when it does. The running
-// containers that use it are stopped first and started again after. A
-// snapshot of another source type fails with ark.ErrIncompatibleSourceType.
+// containers that use it are stopped first and started again after, also
+// when the restore failed, with the same minute to run again as in
+// BackupVolume. A container that does not come back is an error naming it:
+// after a restore that succeeded RestoreVolume returns the result and that
+// error, after a failed one no result and an error holding both. A snapshot
+// of another source type fails with ark.ErrIncompatibleSourceType.
 func (e *Engine) RestoreVolume(
 	ctx context.Context,
 	snapshotID ark.SnapshotID,
@@ -164,11 +178,13 @@ func (e *Engine) RestoreVolume(
 
 	var result *ark.RestoreResult
 	err := e.withContainersStopped(ctx, volume, func([]ContainerInfo) error {
-		var err error
-		result, err = e.repo.Restore(ctx, snapshotID, NewVolumeSink(e.docker, volume), opts...)
+		res, err := e.repo.Restore(ctx, snapshotID, NewVolumeSink(e.docker, volume), opts...)
+		if err == nil {
+			result = res
+		}
 		return err
 	})
-	if err != nil {
+	if result == nil {
 		return nil, fmt.Errorf("arkdocker: restore failed for volume %s: %w", volume, err)
 	}
 
@@ -178,6 +194,9 @@ func (e *Engine) RestoreVolume(
 		"files", result.FilesRestored,
 		"bytes", result.BytesRestored,
 	)
+	if err != nil {
+		return result, fmt.Errorf("arkdocker: volume %s restored, but a container did not come back: %w", volume, err)
+	}
 	return result, nil
 }
 

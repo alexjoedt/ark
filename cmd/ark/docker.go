@@ -381,16 +381,34 @@ func runVolumeBackup(
 			ark.WithLabels(b.Labels),
 			ark.WithLabels(labels),
 		)...)
-		if err != nil {
-			pr.Fail()
-			warnChanged(p)
-			return fmt.Errorf("docker backup %s: %w", volume, err)
-		}
-		pr.Done(out.BackupRows(snap)...)
-		warned, err = reportBackup(p, snap)
+		warned, err = reportVolumeBackup(p, pr, volume, snap, err)
 		return err
 	})
 	return backupExit(warned, err)
+}
+
+// reportVolumeBackup reports what BackupVolume returned. A snapshot that
+// comes with an error was stored but a container did not come back: the
+// snapshot is reported, then the error fails the command with exit 1 and
+// counts as a failure for the hooks.
+func reportVolumeBackup(
+	p *out.Printer,
+	pr *out.Progress,
+	volume string,
+	snap *ark.Snapshot,
+	err error,
+) (warned bool, _ error) {
+	if snap == nil {
+		pr.Fail()
+		warnChanged(p)
+		return false, fmt.Errorf("docker backup %s: %w", volume, err)
+	}
+	pr.Done(out.BackupRows(snap)...)
+	warned, rerr := reportBackup(p, snap)
+	if err != nil {
+		return false, fmt.Errorf("docker backup %s: %w", volume, err)
+	}
+	return warned, rerr
 }
 
 func dockerRestoreCommand() *cli.Command {
@@ -487,26 +505,46 @@ func dockerRestoreCommand() *cli.Command {
 			res, err := e.RestoreVolume(ctx, snap.ID, volume,
 				ark.WithRestorePaths(paths...),
 			)
-			if err != nil {
-				pr.Fail()
-				return fmt.Errorf("docker restore %s: %w", snap.ID, err)
-			}
-			pr.Done(out.R("files", "%s", out.Count(res.FilesRestored)),
-				out.R("size", "%s", out.Bytes(res.BytesRestored)))
-			skipped := warnSkipped(p, res.Skipped)
-
-			if p.Mode().JSON {
-				return p.JSON(map[string]any{
-					"snapshot_id":    snap.ID,
-					"volume":         volume,
-					"files_restored": res.FilesRestored,
-					"bytes_restored": res.BytesRestored,
-					"skipped":        skipped,
-				})
-			}
-			return nil
+			return reportVolumeRestore(p, pr, snap.ID, volume, res, err)
 		},
 	}
+}
+
+// reportVolumeRestore reports what RestoreVolume returned. A result that
+// comes with an error is a restore that succeeded while a container did not
+// come back: the result is reported, then the error fails the command with
+// exit 1.
+func reportVolumeRestore(
+	p *out.Printer,
+	pr *out.Progress,
+	id ark.SnapshotID,
+	volume string,
+	res *ark.RestoreResult,
+	err error,
+) error {
+	if res == nil {
+		pr.Fail()
+		return fmt.Errorf("docker restore %s: %w", id, err)
+	}
+	pr.Done(out.R("files", "%s", out.Count(res.FilesRestored)),
+		out.R("size", "%s", out.Bytes(res.BytesRestored)))
+	skipped := warnSkipped(p, res.Skipped)
+
+	if p.Mode().JSON {
+		if jerr := p.JSON(map[string]any{
+			"snapshot_id":    id,
+			"volume":         volume,
+			"files_restored": res.FilesRestored,
+			"bytes_restored": res.BytesRestored,
+			"skipped":        skipped,
+		}); jerr != nil {
+			return jerr
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("docker restore %s: %w", id, err)
+	}
+	return nil
 }
 
 // backupVolume is the volume docker backup works on: the argument, else the

@@ -502,7 +502,8 @@ snapshot of each volume. `--host NAME` names the host whose snapshots count.
 
 ### docker backup
 
-Stops the running containers that use the volume, backs it up, and starts them again.
+Stops the running containers that use the volume, backs it up, and starts them again. A container
+that isn't running a minute later exits 1 after the snapshot is printed.
 
 | Flag | Meaning |
 |---|---|
@@ -516,7 +517,8 @@ The host defaults to this machine's hostname, or to the daemon's own name for a 
 ### docker restore
 
 Restores a snapshot into `volume`. The default is the volume the snapshot came from. A missing
-volume is created. The contents of an existing one are replaced.
+volume is created. The contents of an existing one are replaced. The containers come back as for
+`docker backup`, also after a failed restore.
 
 | Flag | Meaning |
 |---|---|

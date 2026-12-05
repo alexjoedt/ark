@@ -17,6 +17,8 @@ type Client struct {
 	host        string
 	helperImage string
 	timeout     time.Duration // containerTimeout; tests shorten it
+
+	restartTimeout time.Duration // restartTimeout; tests shorten it
 }
 
 // NewClient connects to the daemon at dockerHost. Empty means DOCKER_HOST
@@ -38,6 +40,8 @@ func NewClient(dockerHost string) (*Client, error) {
 		host:        dockerHost,
 		helperImage: DefaultHelperImage,
 		timeout:     containerTimeout,
+
+		restartTimeout: restartTimeout,
 	}, nil
 }
 

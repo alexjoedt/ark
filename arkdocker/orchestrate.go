@@ -10,10 +10,19 @@ import (
 	dockerclient "github.com/moby/moby/client"
 )
 
+// restartTimeout bounds the restart after an operation: the start of every
+// stopped container and the wait until each runs again.
+const restartTimeout = time.Minute
+
 // withContainersStopped finds the containers that use the volume, stops the
 // running ones, runs fn with all of them, and starts the stopped ones again.
-// WithoutStop leaves them running, the lookup still happens.
-func (e *Engine) withContainersStopped(ctx context.Context, volume string, fn func(ctrs []ContainerInfo) error) error {
+// WithoutStop leaves them running, the lookup still happens. A container
+// that does not come back is joined to fn's error.
+func (e *Engine) withContainersStopped(
+	ctx context.Context,
+	volume string,
+	fn func(ctrs []ContainerInfo) error,
+) (err error) {
 	found, err := e.docker.FindContainersUsingVolume(ctx, volume)
 	if err != nil {
 		return err
@@ -34,24 +43,22 @@ func (e *Engine) withContainersStopped(ctx context.Context, volume string, fn fu
 
 	// Deferred before stopping: when one stop fails, the ones that did stop
 	// still come back. Starting a running container is a no-op.
-	defer e.restartContainers(running)
+	defer func() { err = errors.Join(err, e.restartContainers(running)) }()
 	if err := e.docker.stopContainers(ctx, running, e.config.StopTimeout); err != nil {
 		return err
 	}
 	return fn(ctrs)
 }
 
-// restartContainers starts the containers again under a context of the
-// engine's own, so a cancelled caller still gets its containers back.
-func (e *Engine) restartContainers(ctrs []ContainerInfo) {
-	ctx, cancel := context.WithTimeout(context.Background(), e.config.StopTimeout)
+// restartContainers starts the containers again and waits until they run,
+// under a context of its own, so a cancelled caller still gets its
+// containers back. It returns every container that failed to start or was
+// not running when the restart timeout ended.
+func (e *Engine) restartContainers(ctrs []ContainerInfo) error {
+	ctx, cancel := context.WithTimeout(context.Background(), e.docker.restartTimeout)
 	defer cancel()
-	if err := e.docker.startContainers(ctx, ctrs); err != nil {
-		e.logger.Error("failed to restart containers", "error", err)
-	}
-	if err := e.docker.waitRunning(ctx, ctrs); err != nil {
-		e.logger.Warn("containers did not come back", "error", err)
-	}
+	started, err := e.docker.startContainers(ctx, ctrs)
+	return errors.Join(err, e.docker.waitRunning(ctx, started))
 }
 
 // runningContainers keeps the containers that are running.
@@ -83,20 +90,22 @@ func (c *Client) stopContainers(ctx context.Context, ctrs []ContainerInfo, timeo
 	return errors.Join(errs...)
 }
 
-// startContainers starts every container in the list. It keeps going after
-// a failure and reports them all.
-func (c *Client) startContainers(ctx context.Context, ctrs []ContainerInfo) error {
+// startContainers starts every container in the list and returns the ones
+// that started. It keeps going after a failure and reports them all.
+func (c *Client) startContainers(ctx context.Context, ctrs []ContainerInfo) ([]ContainerInfo, error) {
 	c.logger.InfoContext(ctx, "starting containers", "count", len(ctrs))
 
+	var started []ContainerInfo
 	var errs []error
 	for _, ctr := range ctrs {
 		if _, err := c.cli.ContainerStart(ctx, ctr.ID, dockerclient.ContainerStartOptions{}); err != nil {
 			errs = append(errs, fmt.Errorf("arkdocker: start %s: %w", ctr.Name, err))
 			continue
 		}
+		started = append(started, ctr)
 		c.logger.InfoContext(ctx, "container started", "container", ctr.Name)
 	}
-	return errors.Join(errs...)
+	return started, errors.Join(errs...)
 }
 
 // waitRunning polls until every container is running or the context ends.
@@ -120,6 +129,9 @@ func (c *Client) waitRunning(ctx context.Context, ctrs []ContainerInfo) error {
 			for id, ctr := range pending {
 				resp, err := c.cli.ContainerInspect(ctx, id, dockerclient.ContainerInspectOptions{})
 				if err != nil {
+					if ctx.Err() != nil {
+						break // the next select reports every pending container
+					}
 					return fmt.Errorf("arkdocker: inspect %s: %w", ctr.Name, err)
 				}
 				if resp.Container.State.Status == container.StateRunning {

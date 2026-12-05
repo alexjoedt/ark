@@ -35,7 +35,11 @@ ark does three things:
 
 1. It stops the running containers that use the volume, so the data is consistent.
 2. It backs up the volume.
-3. It starts the containers again.
+3. It starts the containers again and waits up to a minute until they run.
+
+If a container fails to start, or isn't running after that minute, the command prints the
+snapshot, then an error naming the container, and exits 1. The snapshot is stored, but the
+service is down. With a profile, `run-after-fail` runs instead of `run-after`.
 
 The snapshot's source name is the volume name, and its type is `docker-volume`:
 
@@ -62,8 +66,9 @@ ark docker restore <id> postgres_copy    # into another volume
 ```
 
 A restore creates the volume if it's missing. If the volume exists, the restore **replaces its
-contents**, and it stops the containers that use the volume while it runs. Restore into a new
-volume name unless replacing the data is what you want.
+contents**, and it stops the containers that use the volume while it runs. It starts them again
+afterward, also when the restore failed, and a container that doesn't come back exits 1 as for a
+backup. Restore into a new volume name unless replacing the data is what you want.
 
 Check first what a restore would do:
 
