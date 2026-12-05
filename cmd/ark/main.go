@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -69,7 +70,7 @@ func run(args []string) int {
 	out.WatchPipe(cancelPipe)
 
 	// Load --env-file before app.Run so the flag env sources see the values.
-	err := config.PreloadEnvFile(args)
+	err := config.PreloadEnvFile(args, takesValue)
 	if err == nil {
 		err = runProfiled(ctx, args)
 	}
@@ -423,10 +424,42 @@ func (c clearLine) Write(b []byte) (int, error) {
 	return c.w.Write(b)
 }
 
+// takesValue says whether a flag of any command takes a value, so the early
+// argument scans skip the value of --comment and the like.
+var takesValue = func() func(string) bool {
+	names := map[string]bool{}
+	var walk func(*cli.Command)
+	walk = func(c *cli.Command) {
+		for _, f := range c.Flags {
+			if v, ok := f.(interface{ TakesValue() bool }); ok && v.TakesValue() {
+				for _, n := range f.Names() {
+					names[n] = true
+				}
+			}
+		}
+		for _, sub := range c.Commands {
+			walk(sub)
+		}
+	}
+	walk(newApp())
+	return func(name string) bool { return names[name] }
+}()
+
 // jsonRequested scans the raw arguments so an error before or during flag
-// parsing still comes out in the requested shape.
+// parsing still comes out in the requested shape. --json=false asks for text,
+// the last of several wins.
 func jsonRequested(args []string) bool {
-	return slices.Contains(args, "--json") || slices.Contains(args, "-j")
+	on := false
+	for _, f := range config.ScanFlags(args, takesValue) {
+		if f.Name != "json" && f.Name != "j" {
+			continue
+		}
+		on = true
+		if f.HasValue {
+			on, _ = strconv.ParseBool(f.Value)
+		}
+	}
+	return on
 }
 
 // repoURI is --repo, else the profile's repo, else ARK_REPOSITORY. There is
