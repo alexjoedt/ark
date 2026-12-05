@@ -95,7 +95,7 @@ func run(args []string) int {
 			"error": map[string]string{"code": kind, "message": err.Error()},
 		})
 	default:
-		fmt.Fprintf(out.Stderr, "ark: %s\n", err.Error())
+		fmt.Fprintf(out.Stderr, "ark: %s\n", out.ErrText(err.Error()))
 	}
 	return code
 }
@@ -113,7 +113,7 @@ func runProfiled(ctx context.Context, args []string) error {
 		if err == nil {
 			return stopErr
 		}
-		fmt.Fprintf(out.Stderr, "ark: %s\n", stopErr)
+		fmt.Fprintf(out.Stderr, "ark: %s\n", out.ErrText(stopErr.Error()))
 	}
 	return err
 }

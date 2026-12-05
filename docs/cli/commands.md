@@ -224,6 +224,11 @@ line or paragraph separator as `\xNN`, and every backslash as `\\`. In a pipe th
 as stored. With `--json`, `path` stays and `path_raw` holds the base64 of the bytes, only for a
 name that isn't valid UTF-8; `link_dest_raw` does the same for a link target.
 
+Every other command escapes text the same way, so a repository can't steer the terminal: on a
+terminal stdout, every table cell and every line that carries source, host, tags, comment, excludes,
+labels or a lock host; on a terminal stderr, every message line, `ark: <error>` included, with the
+line breaks kept. Pipes and `--json` carry the bytes as stored.
+
 ## find
 
 ```

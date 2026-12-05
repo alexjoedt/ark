@@ -301,6 +301,6 @@ func printRemoveLines(p *out.Printer, verb string, snaps []*ark.Snapshot) {
 			p.Linef("%s %s (corrupt manifest)", verb, s.ID)
 			continue
 		}
-		p.Linef("%s %s %s (%s)", verb, s.ID, out.Time(s.CreatedAt), s.SourceName)
+		p.Linef("%s %s %s (%s)", verb, s.ID, out.Time(s.CreatedAt), p.Name(s.SourceName))
 	}
 }

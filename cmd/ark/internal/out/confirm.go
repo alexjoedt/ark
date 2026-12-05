@@ -32,7 +32,7 @@ func (p *Printer) Confirm(ctx context.Context, prompt string) error {
 	if !p.Asks() {
 		return exitcode.Usagef("%s: confirmation needed, pass --yes", prompt)
 	}
-	fmt.Fprintf(p.stderr, "%s [y/N]: ", prompt)
+	fmt.Fprintf(p.stderr, "%s [y/N]: ", EscapeLines(prompt))
 	answer, err := ReadLine(ctx, p.stdin)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		fmt.Fprintln(p.stderr)

@@ -55,7 +55,7 @@ func checkCommand() *cli.Command {
 				p.Warnf("%s", w)
 			}
 			for _, e := range res.Errors {
-				p.Linef("%s", e)
+				p.Linef("%s", p.Name(e))
 			}
 			if len(res.Errors) > 0 {
 				return exitcode.Verify(fmt.Errorf("%d problems in %d snapshots", len(res.Errors), res.SnapshotsChecked))

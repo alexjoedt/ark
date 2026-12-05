@@ -3,9 +3,12 @@ package out
 import (
 	"encoding/base64"
 	"fmt"
+	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/term"
 )
 
 // unsafeRune reports whether r can change how a terminal shows a name:
@@ -47,6 +50,25 @@ func EscapeName(s string) string {
 		i += n
 	}
 	return b.String()
+}
+
+// EscapeLines is EscapeName on every line of s: a message of several lines
+// keeps its line breaks.
+func EscapeLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = EscapeName(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ErrText is s as stderr shows it: escaped per line when stderr is a
+// terminal, the raw bytes otherwise.
+func ErrText(s string) string {
+	if term.IsTerminal(int(os.Stderr.Fd())) {
+		return EscapeLines(s)
+	}
+	return s
 }
 
 // RawName is the base64 of a name that is not valid UTF-8, for the *_raw
