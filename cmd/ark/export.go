@@ -41,19 +41,23 @@ func exportCommand() *cli.Command {
 
 			w := out.Stdout
 			var n countingWriter
+			var f *os.File
 			if file != "" {
-				f, err := os.Create(file)
+				f, err = os.Create(file)
 				if err != nil {
 					return fmt.Errorf("export: %w", err)
 				}
-				defer f.Close()
 				w = f
 			}
 			n.w = w
 
 			p := printer(cmd)
 			pr := startProgress(p, "export "+out.ShortID(snap.ID))
-			if err := repo.Export(ctx, snap.ID, &n); err != nil {
+			err = repo.Export(ctx, snap.ID, &n)
+			if f != nil {
+				err = finishExport(f, err)
+			}
+			if err != nil {
 				pr.Fail()
 				if file != "" {
 					_ = os.Remove(file)
@@ -69,6 +73,24 @@ func exportCommand() *cli.Command {
 			return nil
 		},
 	}
+}
+
+// finishExport syncs and closes the export file after err, the export's own
+// result; a close on a local file system never reports a deferred write error,
+// only fsync does. The first error wins and the file is closed either way.
+func finishExport(f interface {
+	Sync() error
+	Close() error
+}, err error) error {
+	if err == nil {
+		if err = f.Sync(); err != nil {
+			err = fmt.Errorf("sync export file: %w", err)
+		}
+	}
+	if cerr := f.Close(); err == nil && cerr != nil {
+		err = fmt.Errorf("close export file: %w", cerr)
+	}
+	return err
 }
 
 // countingWriter counts the bytes written through it.
