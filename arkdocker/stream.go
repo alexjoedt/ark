@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,7 +22,7 @@ import (
 
 // DefaultHelperImage is the image the helper containers run. Backup and
 // restore move data through the daemon's archive endpoint, so the image only
-// runs the shell that empties a volume before a restore.
+// runs the shell and the find that empty a volume before a restore.
 const DefaultHelperImage = "busybox:stable"
 
 // containerTimeout bounds every daemon call around a stream: the helper
@@ -112,7 +113,21 @@ func volumeMount(volume string) *container.HostConfig {
 	}
 }
 
-// clearVolume removes everything the volume holds.
+// maxOutputLen bounds what an error quotes of a helper container's output.
+const maxOutputLen = 200
+
+// clearScript empties the volume at /data. find walks it itself: a glob
+// handed to rm exceeds the argument limit in a volume with very many
+// entries. The exit status is whether the volume is empty afterwards,
+// whatever find makes of a removal that failed.
+const clearScript = `find /data -mindepth 1 -delete; [ -z "$(ls -A /data)" ]`
+
+// errExited is a helper container that ran and exited non-zero.
+var errExited = errors.New("exited")
+
+// clearVolume removes everything the volume holds. When the helper ran and
+// could not remove it all, the rest is gone all the same and the error says
+// so.
 func (c *Client) clearVolume(ctx context.Context, volume string) error {
 	logger := c.logger.With("volume", volume)
 	logger.InfoContext(ctx, "starting streaming restore")
@@ -124,11 +139,14 @@ func (c *Client) clearVolume(ctx context.Context, volume string) error {
 		return err
 	}
 
-	// An unmatched glob reaches rm as a literal name, which -f ignores, so
-	// an empty volume still exits 0 and a failed removal does not.
-	cleanupConfig := c.helperConfig("sh", "-c", "rm -rf /data/* /data/.[!.]* /data/..?*")
+	cleanupConfig := c.helperConfig("sh", "-c", clearScript)
 	if _, err := c.runContainer(ctx, cleanupConfig, volumeMount(volume)); err != nil {
-		return fmt.Errorf("arkdocker: could not clear volume %s, it still holds files of its previous contents: %w", volume, err)
+		if errors.Is(err, errExited) {
+			return fmt.Errorf(
+				"arkdocker: could not clear volume %s, it is incomplete: "+
+					"only what could not be removed is left and nothing was restored into it: %w", volume, err)
+		}
+		return fmt.Errorf("arkdocker: could not clear volume %s: %w", volume, err)
 	}
 	logger.InfoContext(ctx, "volume cleanup completed")
 	return nil
@@ -251,7 +269,8 @@ func (c *Client) ensureHelperImage(ctx context.Context) error {
 // runContainer creates and starts a container, waits for it to exit and
 // removes it. It returns the container's combined output. The removal is
 // explicit rather than AutoRemove, which lets go of the volume only after
-// the daemon gets around to it.
+// the daemon gets around to it. The caller puts the package prefix and what
+// the container was for in front of an error.
 func (c *Client) runContainer(
 	ctx context.Context,
 	cfg *container.Config,
@@ -259,28 +278,29 @@ func (c *Client) runContainer(
 ) (string, error) {
 	resp, err := c.cli.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg})
 	if err != nil {
-		return "", fmt.Errorf("arkdocker: failed to create container: %w", err)
+		return "", fmt.Errorf("failed to create container: %w", err)
 	}
 	containerID := resp.ID
 	defer c.removeContainer(containerID)
 
 	if _, err := c.cli.ContainerStart(ctx, containerID, dockerclient.ContainerStartOptions{}); err != nil {
-		return "", fmt.Errorf("arkdocker: failed to start container: %w", err)
+		return "", fmt.Errorf("failed to start container: %w", err)
 	}
 	c.logger.InfoContext(ctx, "container started", "id", containerID[:12])
 
 	if err := c.waitContainer(ctx, containerID, c.logger); err != nil {
-		return "", fmt.Errorf("arkdocker: container: %w", err)
+		return "", fmt.Errorf("container: %w", err)
 	}
 	out, err := c.containerLogs(ctx, containerID)
 	if err != nil {
-		return "", fmt.Errorf("arkdocker: container: %w", err)
+		return "", fmt.Errorf("container: %w", err)
 	}
 	return out, nil
 }
 
 // waitContainer blocks until the container stops. A non-zero exit is an
-// error carrying the container's output, which is also written to the log.
+// errExited carrying the first line of the container's output; the whole
+// output is written to the log.
 func (c *Client) waitContainer(ctx context.Context, containerID string, logger *slog.Logger) error {
 	wait := c.cli.ContainerWait(
 		ctx,
@@ -297,9 +317,9 @@ func (c *Client) waitContainer(ctx context.Context, containerID string, logger *
 		if status.StatusCode != 0 {
 			if logs, err := c.containerLogs(ctx, containerID); err == nil && strings.TrimSpace(logs) != "" {
 				logger.ErrorContext(ctx, "container failed", "logs", logs)
-				return fmt.Errorf("exited with status %d: %s", status.StatusCode, strings.TrimSpace(logs))
+				return fmt.Errorf("%w with status %d: %s", errExited, status.StatusCode, firstLine(logs))
 			}
-			return fmt.Errorf("exited with status %d", status.StatusCode)
+			return fmt.Errorf("%w with status %d", errExited, status.StatusCode)
 		}
 		return nil
 	case <-ctx.Done():
@@ -308,6 +328,22 @@ func (c *Client) waitContainer(ctx context.Context, containerID string, logger *
 		_, _ = c.cli.ContainerStop(stopCtx, containerID, dockerclient.ContainerStopOptions{})
 		return fmt.Errorf("timed out: %w", ctx.Err())
 	}
+}
+
+// firstLine is the first line of a helper container's output, cut to
+// maxOutputLen: an error stays one bounded line for the CLI and ARK_ERROR,
+// whatever the container wrote.
+func firstLine(out string) string {
+	line, rest, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	line = strings.TrimSpace(line)
+	cut := len(line) > maxOutputLen
+	if cut {
+		line = strings.ToValidUTF8(line[:maxOutputLen], "")
+	}
+	if cut || rest != "" {
+		line += " ... (more in the log)"
+	}
+	return line
 }
 
 // removeContainer force removes a container, best effort, off the caller's context.

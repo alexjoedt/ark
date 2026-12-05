@@ -433,7 +433,8 @@ func TestRestoreVolumeRejectsAFileSnapshot(t *testing.T) {
 
 // TestClearVolumeEmptiesEveryKindOfVolume clears an empty volume, one holding
 // only dot files and one with a file, a dot file and a name that starts with
-// two dots, and checks each ends up empty with the helper exiting 0.
+// two dots, and checks each ends up empty with the helper exiting 0. The
+// last one holds more entries than fit on one command line.
 func TestClearVolumeEmptiesEveryKindOfVolume(t *testing.T) {
 	c := testClient(t)
 	ctx := context.Background()
@@ -441,6 +442,7 @@ func TestClearVolumeEmptiesEveryKindOfVolume(t *testing.T) {
 		"empty":    "true",
 		"dot only": "touch /data/.a /data/.env && mkdir /data/.d && touch /data/.d/x",
 		"mixed":    "touch /data/f /data/.a /data/..b && mkdir /data/d && touch /data/d/x",
+		"many":     `cd /data && awk 'BEGIN { for (i = 0; i < 25000; i++) printf "%0120d\n", i }' | xargs touch`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			vol := testVolume(t, c)

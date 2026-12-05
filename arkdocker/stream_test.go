@@ -243,7 +243,7 @@ func TestHelperCallsKeepTheTimeout(t *testing.T) {
 			return fd.hang
 		}},
 		{"restore clear create", true, "POST /containers/create", func(fd *fakeDaemon) http.HandlerFunc {
-			return hangCreate(fd, "sh -c rm -rf /data/* /data/.[!.]* /data/..?*")
+			return hangCreate(fd, "sh -c "+clearScript)
 		}},
 		{"restore clear wait", true, "POST /containers/{id}/wait", func(fd *fakeDaemon) http.HandlerFunc {
 			return fd.hang
@@ -361,21 +361,23 @@ func TestCleanupCallsAreBounded(t *testing.T) {
 }
 
 // TestFailedClearFailsRestore lets the clear container exit non-zero and
-// checks Open and a restore through it fail with what rm wrote, and that no
-// archive reaches the volume.
+// checks Open and a restore through it fail on one line with the first line
+// the helper wrote and the state the volume is left in, and that no archive
+// reaches the volume.
 func TestFailedClearFailsRestore(t *testing.T) {
 	repo := testRepo(t, arkmem.New())
 	snap := backupThroughFake(t, repo, []byte("x"))
 
 	fd := newFakeDaemon(t)
-	const stderr = "rm: can't remove '/data/f': Read-only file system"
+	const stderr = "find: /data/f: Read-only file system"
+	const output = stderr + "\nfind: /data/g: Read-only file system\n"
 	fd.handle("POST /containers/{id}/wait", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"StatusCode": 1})
 	})
 	fd.handle("GET /containers/{id}/logs", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		hdr := []byte{2, 0, 0, 0, 0, 0, 0, byte(len(stderr))}
-		_, _ = w.Write(append(hdr, stderr...))
+		hdr := []byte{2, 0, 0, 0, 0, 0, 0, byte(len(output))}
+		_, _ = w.Write(append(hdr, output...))
 	})
 	var uploads atomic.Int32
 	fd.handle("PUT /containers/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
@@ -385,8 +387,15 @@ func TestFailedClearFailsRestore(t *testing.T) {
 
 	check := func(name string, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "could not clear volume") || !strings.Contains(err.Error(), stderr) {
-			t.Errorf("%s returned %v, want the clear failure with rm's message", name, err)
+		if err == nil || !strings.Contains(err.Error(), "could not clear volume v, it is incomplete") ||
+			!strings.Contains(err.Error(), stderr) {
+			t.Fatalf("%s returned %v, want the clear failure with the helper's message", name, err)
+		}
+		if strings.Contains(err.Error(), "\n") || strings.Contains(err.Error(), "/data/g") {
+			t.Errorf("%s: the error carries more than the first line of the output: %q", name, err)
+		}
+		if strings.Count(err.Error(), "arkdocker:") != 1 {
+			t.Errorf("%s: the error repeats the package prefix: %q", name, err)
 		}
 	}
 	sink := NewVolumeSink(fd.client, "v")
@@ -398,5 +407,32 @@ func TestFailedClearFailsRestore(t *testing.T) {
 	}
 	if left := fd.leftover(); len(left) > 0 {
 		t.Errorf("containers left behind: %v", left)
+	}
+}
+
+// TestClearThatNeverRanClaimsNoLoss refuses the create of the clear container
+// and checks the error does not say the volume lost anything.
+func TestClearThatNeverRanClaimsNoLoss(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.handle("POST /containers/create", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"message": "no"})
+	})
+	err := fd.client.clearVolume(context.Background(), "v")
+	if err == nil || !strings.Contains(err.Error(), "could not clear volume v") || errors.Is(err, errExited) ||
+		strings.Contains(err.Error(), "incomplete") {
+		t.Errorf("got %v, want a clear failure that claims nothing about the contents", err)
+	}
+}
+
+func TestFirstLineIsBounded(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{" a b \n", "a b"},
+		{"a\r\nb\n", "a ... (more in the log)"},
+		{strings.Repeat("x", maxOutputLen+1), strings.Repeat("x", maxOutputLen) + " ... (more in the log)"},
+		{strings.Repeat("x", maxOutputLen-1) + "é", strings.Repeat("x", maxOutputLen-1) + " ... (more in the log)"},
+	} {
+		if got := firstLine(tc.in); got != tc.want {
+			t.Errorf("firstLine(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
