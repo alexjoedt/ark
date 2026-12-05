@@ -92,11 +92,63 @@ func TestForgetByIDWithoutATerminal(t *testing.T) {
 	}
 }
 
-func TestForgetNothingToRemoveDoesNotPrompt(t *testing.T) {
+func TestForgetNothingToRemoveStillPrunes(t *testing.T) {
 	repo, _ := forgetListRepo(t, 1)
-	code, out := runCapture(t, "-r", repo, "forget", "--keep-last", "1", "--prune")
+	code, out := runCapture(t, "-r", repo, "forget", "--keep-last", "1")
 	if code != 0 || !strings.Contains(out, "removed 0 snapshots, kept 1") {
 		t.Fatalf("exit %d: %q", code, out)
+	}
+
+	// no removal question runs, so the prune asks for itself, before any output
+	code, out, logs := runCaptureAll(t, "-r", repo, "forget", "--keep-last", "1", "--prune")
+	if code != 2 || out != "" || !strings.Contains(logs, "prune unreferenced data: confirmation needed") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
+	}
+	code, out = runCapture(t, "--json", "-r", repo, "forget", "--keep-last", "1", "--prune")
+	if code != 2 || strings.Contains(out, `"keep"`) || !strings.Contains(out, "confirmation needed") {
+		t.Fatalf("--json: exit %d, stdout %q", code, out)
+	}
+
+	code, out = runCapture(t, "-r", repo, "forget", "--keep-last", "1", "--prune", "--yes")
+	if code != 0 || !strings.Contains(out, "removed 0 snapshots, kept 1") || !strings.Contains(out, "unused") {
+		t.Fatalf("--yes: exit %d: %q", code, out)
+	}
+	// a dry run prunes nothing
+	code, out = runCapture(t, "-r", repo, "forget", "--keep-last", "1", "--prune", "--dry-run")
+	if code != 0 || strings.Contains(out, "unused") {
+		t.Fatalf("--dry-run: exit %d: %q", code, out)
+	}
+}
+
+func TestForgetAllRefusesKeepRules(t *testing.T) {
+	repo, _ := forgetListRepo(t, 3)
+	code, _, logs := runCaptureAll(t, "-r", repo, "forget", "--all", "--keep-last", "1", "--dry-run")
+	if code != 2 || !strings.Contains(logs, "--all") {
+		t.Fatalf("exit %d: %q", code, logs)
+	}
+	code, _, _ = runCaptureAll(t, "-r", repo, "forget", "--all", "--keep-within", "30d", "--yes")
+	if code != 2 {
+		t.Fatalf("--keep-within: exit %d, want 2", code)
+	}
+	if _, out := runCapture(t, "--json", "-r", repo, "snapshots"); strings.Count(out, `"id"`) != 3 {
+		t.Fatalf("snapshots removed: %q", out)
+	}
+}
+
+func TestForgetAllIgnoresTheProfilePolicy(t *testing.T) {
+	dir := profileDirFor(t)
+	repo := initRepo(t)
+	docs := t.TempDir()
+	writeProfile(t, dir, "docs", "repo: "+repo+"\nbackup:\n  path: "+docs+"\nforget:\n  keep-last: 2\n")
+	for range 3 {
+		profileBackup(t, "-P", "docs")
+	}
+	code, out := runCapture(t, "-P", "docs", "forget", "--all", "--yes")
+	if code != 0 || !strings.Contains(out, "removed 3 snapshots, kept 0") {
+		t.Fatalf("exit %d: %q", code, out)
+	}
+	if list := snapshotsJSON(t, "-r", repo); len(list) != 0 {
+		t.Fatalf("%d snapshots left", len(list))
 	}
 }
 

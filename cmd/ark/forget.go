@@ -109,7 +109,13 @@ func forgetCommand() *cli.Command {
 				prune = lp.Forget.Prune
 			}
 			hasPolicy := !policy.Empty()
+			given, err := forgetPolicy(cmd, nil)
+			if err != nil {
+				return err
+			}
 			switch {
+			case cmd.Bool("all") && !given.Empty():
+				return exitcode.Usagef("--all removes every matching snapshot, do not give --keep-* rules")
 			case len(ids) > 0 && hasPolicy:
 				return exitcode.Usagef("give snapshot ids or a policy, not both")
 			case len(ids) > 0 && cmd.Bool("all"):
@@ -140,8 +146,10 @@ func runForget(
 	}
 	defer repo.Close()
 
-	// --all turns the filter into an id list, the library refuses an empty policy
+	// --all turns the filter into an id list, the library refuses an empty
+	// policy; a profile's policy does not apply to it
 	if cmd.Bool("all") {
+		policy = ark.ForgetPolicy{}
 		matches, err := repo.Snapshots(ctx, filter)
 		if err != nil {
 			return fmt.Errorf("forget: %w", err)
@@ -150,7 +158,9 @@ func runForget(
 			filter.IDs = append(filter.IDs, s.ID)
 		}
 		if len(filter.IDs) == 0 {
-			return printForget(cmd, &ark.ForgetResult{Keep: nil, Remove: nil, DryRun: cmd.Bool("dry-run")})
+			dry := cmd.Bool("dry-run")
+			return nothingRemoved(ctx, cmd, repo, prune && !dry,
+				&ark.ForgetResult{Keep: nil, Remove: nil, DryRun: dry})
 		}
 	}
 
@@ -203,7 +213,7 @@ func runForget(
 		return fmt.Errorf("forget: %w", err)
 	}
 	if pr == nil {
-		return printForget(cmd, res)
+		return nothingRemoved(ctx, cmd, repo, prune, res)
 	}
 	pr.Done()
 	if asks {
@@ -215,6 +225,31 @@ func runForget(
 		return runPrune(ctx, cmd, repo, false)
 	}
 	return nil
+}
+
+// nothingRemoved ends a forget that removed nothing. With prune the prune
+// still runs, and the question of the removal never ran, so ask for the prune
+// as ark prune does, before anything is printed: without a terminal a missing
+// --yes exits 2 and leaves stdout empty.
+func nothingRemoved(
+	ctx context.Context,
+	cmd *cli.Command,
+	repo *ark.Repository,
+	prune bool,
+	res *ark.ForgetResult,
+) error {
+	if prune {
+		if err := printer(cmd).Confirm(ctx, "prune unreferenced data"); err != nil {
+			return err
+		}
+	}
+	if err := printForget(cmd, res); err != nil {
+		return err
+	}
+	if !prune {
+		return nil
+	}
+	return runPrune(ctx, cmd, repo, false)
 }
 
 // forgetPolicy is the profile's forget policy with every --keep-* flag given

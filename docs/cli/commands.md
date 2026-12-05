@@ -357,7 +357,15 @@ ark forget --keep-last 5 --keep-tag pinned
   mount fails the run before the question, and a backup started meanwhile fails, or waits for the
   answer with `--lock-wait`.
 - **No rule.** A policy without a keep rule and without IDs exits 2. `--all` removes every
-  matching snapshot on purpose.
+  matching snapshot on purpose; it exits 2 beside a `--keep-*` flag, and it ignores the forget
+  policy of a profile: `ark forget -P NAME --all` removes every snapshot in the profile's scope
+  after the prompt.
+- **Prune.** `--prune`, or `forget.prune` in a profile, runs the prune even when the policy
+  removes nothing. Then no removal question ran, so the prune asks `prune unreferenced data` as
+  `ark prune` does; `--yes` skips it, and without a terminal or with `--json` a missing `--yes`
+  exits 2 before anything is printed.
+- **JSON with `--prune`.** `forget --prune --json` prints two JSON documents, the forget result and
+  then the prune result.
 - **Nothing kept.** When the policy keeps no snapshot of one series, `forget` removes nothing, of
   no series, and exits 1 naming that series. `--dry-run` fails the same way. Only `--keep-tag` can
   cause this; every other rule keeps at least the newest snapshot of a series.
