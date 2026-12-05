@@ -356,8 +356,9 @@ func TestFailedOperationAndRestartJoin(t *testing.T) {
 }
 
 // TestRestartOutlivesTheStopTimeout: the restart has a budget of its own, a
-// short stop timeout does not cut it. The timeout is set past the option,
-// which keeps the test in milliseconds; 20 polls take four times as long.
+// short stop timeout does not cut it. The 50ms reach the daemon as one
+// second, the shortest stop timeout there is, and 150 polls take half as
+// long again.
 func TestRestartOutlivesTheStopTimeout(t *testing.T) {
 	fd := newFakeDaemon(t)
 	var mu sync.Mutex
@@ -365,7 +366,7 @@ func TestRestartOutlivesTheStopTimeout(t *testing.T) {
 	serveWeb(fd, func() string {
 		mu.Lock()
 		defer mu.Unlock()
-		if inspects++; inspects > 20 {
+		if inspects++; inspects > 150 {
 			return "running"
 		}
 		return "created"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -155,8 +156,14 @@ func (c *Client) stopContainers(ctx context.Context, ctrs []ContainerInfo, timeo
 
 // stopSeconds is the stop timeout the daemon takes, in whole seconds. A
 // fraction rounds up: truncating 500ms to 0 would kill the container at once.
+// The cap keeps a "no limit" duration inside what a [time.Duration] holds, here
+// and in the daemon, once the seconds are multiplied out again.
 func stopSeconds(timeout time.Duration) int {
-	return int((timeout + time.Second - 1) / time.Second)
+	secs := timeout / time.Second
+	if timeout%time.Second > 0 {
+		secs++
+	}
+	return int(min(secs, math.MaxInt32))
 }
 
 // awaitStop waits until a container whose stop request the caller's context

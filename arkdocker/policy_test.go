@@ -3,6 +3,7 @@ package arkdocker
 import (
 	"context"
 	"maps"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -166,6 +167,8 @@ func TestStopSeconds(t *testing.T) {
 		{1500 * time.Millisecond, 2},
 		{30 * time.Second, 30},
 		{0, 0},
+		{math.MaxInt64, math.MaxInt32},
+		{math.MaxInt64 - time.Second, math.MaxInt32},
 	} {
 		if got := stopSeconds(tc.in); got != tc.want {
 			t.Errorf("stopSeconds(%v) = %d, want %d", tc.in, got, tc.want)
