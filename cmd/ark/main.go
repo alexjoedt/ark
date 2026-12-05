@@ -447,16 +447,17 @@ var takesValue = func() func(string) bool {
 
 // jsonRequested scans the raw arguments so an error before or during flag
 // parsing still comes out in the requested shape. --json=false asks for text,
-// the last of several wins.
+// the last of several wins, and a value that is no boolean changes nothing.
 func jsonRequested(args []string) bool {
 	on := false
 	for _, f := range config.ScanFlags(args, takesValue) {
 		if f.Name != "json" && f.Name != "j" {
 			continue
 		}
-		on = true
-		if f.HasValue {
-			on, _ = strconv.ParseBool(f.Value)
+		if !f.HasValue {
+			on = true
+		} else if v, err := strconv.ParseBool(f.Value); err == nil {
+			on = v
 		}
 	}
 	return on

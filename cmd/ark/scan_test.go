@@ -17,6 +17,8 @@ func TestJSONRequested(t *testing.T) {
 		{[]string{"ark", "snapshots", "--json=true"}, true},
 		{[]string{"ark", "snapshots", "--json=false"}, false},
 		{[]string{"ark", "--json=true", "--json=false"}, false},
+		{[]string{"ark", "--json", "snapshots", "--json=yes"}, true},
+		{[]string{"ark", "snapshots", "--json=no"}, false},
 		{[]string{"ark", "backup", "--comment", "--json", "dir"}, false},
 		{[]string{"ark", "backup", "-c", "-j", "dir"}, false},
 		{[]string{"ark", "backup", "--comment=x", "--json"}, true},
