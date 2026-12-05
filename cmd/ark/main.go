@@ -340,7 +340,7 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 	}
 	w := out.Stderr
 	if term.IsTerminal(int(os.Stderr.Fd())) {
-		w = clearLine{w}
+		w = aboveBlock{w}
 	}
 	h := slog.NewTextHandler(w, &slog.HandlerOptions{
 		Level: lvl,
@@ -414,14 +414,15 @@ func (f changedEntryFilter) WithGroup(name string) slog.Handler {
 	return changedEntryFilter{f.Handler.WithGroup(name)}
 }
 
-// clearLine erases a spinner line before each log record.
-type clearLine struct{ w io.Writer }
+// aboveBlock prints each log record above the live progress block, so the
+// block's next redraw does not erase it.
+type aboveBlock struct{ w io.Writer }
 
-func (c clearLine) Write(b []byte) (int, error) {
-	if _, err := io.WriteString(c.w, "\r\033[K"); err != nil {
-		return 0, err
+func (a aboveBlock) Write(b []byte) (int, error) {
+	if pr := activeProgress.Load(); pr != nil {
+		return pr.Write(b)
 	}
-	return c.w.Write(b)
+	return a.w.Write(b)
 }
 
 // takesValue says whether a flag of any command takes a value, so the early

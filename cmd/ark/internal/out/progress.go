@@ -2,6 +2,7 @@ package out
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +26,8 @@ type Progress struct {
 	once  sync.Once
 	stop  chan struct{}
 	done  chan struct{}
-	drawn []int // columns of each line of the block on screen, owned by spin
+	wmu   sync.Mutex // serialises writes to the terminal, guards drawn
+	drawn []int      // columns of each line of the block on screen
 
 	mu     sync.Mutex
 	last   ark.ProgressEvent
@@ -74,6 +76,7 @@ func (p *Printer) Progress(label string) *Progress {
 		pr.live = true
 		pr.stop = make(chan struct{})
 		pr.done = make(chan struct{})
+		p.block.Store(pr)
 		go pr.spin()
 	}
 	return pr
@@ -176,20 +179,46 @@ func (pr *Progress) spin() {
 	for i := 0; ; i++ {
 		select {
 		case <-pr.stop:
+			pr.wmu.Lock()
 			fmt.Fprint(pr.p.stderr, pr.erase(pr.p.termWidth()))
+			pr.drawn = pr.drawn[:0]
+			pr.wmu.Unlock()
 			return
 		case <-t.C:
 			w := pr.p.termWidth()
 			lines := pr.lines(frames[i%len(frames)], w, time.Since(pr.start))
 			// Autowrap is off while the block is written, so a line the rune
 			// count underestimates (wide runes) is clipped, not wrapped.
+			pr.wmu.Lock()
 			fmt.Fprint(pr.p.stderr, pr.erase(w)+"\033[?7l"+strings.Join(lines, "\n")+"\033[?7h")
 			pr.drawn = pr.drawn[:0]
 			for _, l := range lines {
 				pr.drawn = append(pr.drawn, min(utf8.RuneCountInString(l), w))
 			}
+			pr.wmu.Unlock()
 		}
 	}
+}
+
+// Write prints b as lines to stderr above the block: the block is erased,
+// b stays on screen, and the next redraw draws the block below it. Without
+// a drawn block it writes plainly. A final newline is added when b lacks one.
+func (pr *Progress) Write(b []byte) (int, error) {
+	pr.wmu.Lock()
+	defer pr.wmu.Unlock()
+	if len(pr.drawn) > 0 {
+		fmt.Fprint(pr.p.stderr, pr.erase(pr.p.termWidth()))
+		pr.drawn = pr.drawn[:0]
+	}
+	if _, err := pr.p.stderr.Write(b); err != nil {
+		return 0, err
+	}
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		if _, err := io.WriteString(pr.p.stderr, "\n"); err != nil {
+			return 0, err
+		}
+	}
+	return len(b), nil
 }
 
 // erase moves the cursor to the first line of the drawn block and clears to
@@ -379,6 +408,7 @@ func (pr *Progress) stopSpinner() {
 		if pr.live {
 			close(pr.stop)
 			<-pr.done
+			pr.p.block.CompareAndSwap(pr, nil)
 		}
 	})
 }

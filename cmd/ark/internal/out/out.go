@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"text/tabwriter"
 
 	"golang.org/x/term"
@@ -34,6 +35,7 @@ type Printer struct {
 	ttyOut bool // stdout is a terminal: results carry a label, cells are escaped
 	ttyErr bool // stderr is a terminal: lines are escaped
 	width  func() int
+	block  atomic.Pointer[Progress] // the live block now drawn, if any
 }
 
 // New builds a Printer on the process streams.
@@ -130,6 +132,10 @@ func (p *Printer) errLinef(format string, args ...any) {
 	s := fmt.Sprintf(format, args...)
 	if p.ttyErr {
 		s = EscapeLines(s)
+	}
+	if pr := p.block.Load(); pr != nil {
+		_, _ = pr.Write([]byte(s + "\n"))
+		return
 	}
 	fmt.Fprintln(p.stderr, s)
 }
