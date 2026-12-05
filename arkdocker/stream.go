@@ -23,6 +23,10 @@ import (
 // runs the shell that empties a volume before a restore.
 const DefaultHelperImage = "busybox:stable"
 
+// containerTimeout bounds every daemon call around a stream: the helper
+// image pull, the container creates, the clear and probe containers and
+// their waits. The archive stream itself runs as long as the volume needs,
+// under the caller's context alone.
 const containerTimeout = 30 * time.Minute
 
 // volumeStream is the tar stream of a volume. Close removes the helper
@@ -49,10 +53,10 @@ func (c *Client) streamVolume(ctx context.Context, volume string) (io.ReadCloser
 	logger := c.logger.With("volume", volume)
 	logger.InfoContext(ctx, "starting streaming backup")
 
-	ctx, cancel := context.WithTimeout(ctx, containerTimeout)
+	setupCtx, cancelSetup := context.WithTimeout(ctx, c.timeout)
+	defer cancelSetup()
 
-	if err := c.ensureHelperImage(ctx); err != nil {
-		cancel()
+	if err := c.ensureHelperImage(setupCtx); err != nil {
 		return nil, err
 	}
 
@@ -65,14 +69,16 @@ func (c *Client) streamVolume(ctx context.Context, volume string) (io.ReadCloser
 		}},
 	}
 	resp, err := c.cli.ContainerCreate(
-		ctx,
+		setupCtx,
 		dockerclient.ContainerCreateOptions{Config: c.helperConfig("true"), HostConfig: hostConfig},
 	)
 	if err != nil {
-		cancel()
 		return nil, fmt.Errorf("arkdocker: failed to create stream container: %w", err)
 	}
 	containerID := resp.ID
+	// The body outlives this call, so the stream gets a context of its own
+	// that only the caller or Close cancels.
+	ctx, cancel := context.WithCancel(ctx)
 	cleanup := func() {
 		c.removeContainer(containerID)
 		cancel()
@@ -104,7 +110,7 @@ func (c *Client) clearVolume(ctx context.Context, volume string) error {
 	logger := c.logger.With("volume", volume)
 	logger.InfoContext(ctx, "starting streaming restore")
 
-	ctx, cancel := context.WithTimeout(ctx, containerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	if err := c.ensureHelperImage(ctx); err != nil {
@@ -125,11 +131,11 @@ func (c *Client) clearVolume(ctx context.Context, volume string) error {
 func (c *Client) extractVolume(ctx context.Context, volume string, r io.Reader) error {
 	logger := c.logger.With("volume", volume)
 
-	ctx, cancel := context.WithTimeout(ctx, containerTimeout)
-	defer cancel()
+	setupCtx, cancelSetup := context.WithTimeout(ctx, c.timeout)
+	defer cancelSetup()
 
 	resp, err := c.cli.ContainerCreate(
-		ctx,
+		setupCtx,
 		dockerclient.ContainerCreateOptions{Config: c.helperConfig("true"), HostConfig: volumeMount(volume)},
 	)
 	if err != nil {
@@ -159,7 +165,7 @@ func (c *Client) extractVolume(ctx context.Context, volume string, r io.Reader) 
 func (c *Client) specialFiles(ctx context.Context, volume string) (map[ark.FileType]bool, error) {
 	logger := c.logger.With("volume", volume)
 
-	ctx, cancel := context.WithTimeout(ctx, containerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	resp, err := c.cli.ContainerCreate(

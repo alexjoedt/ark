@@ -101,10 +101,13 @@ func (s *dockerVolumeSink) Receive(ctx context.Context, entry ark.FileInfo, r io
 	return nil
 }
 
-// Close flushes the tar footer, closes the pipe, and waits for Docker to finish.
+// Close flushes the tar footer, closes the pipe, and waits for Docker to
+// finish, also on a failed flush, so the restore container is gone when it
+// returns.
 func (s *dockerVolumeSink) Close() error {
 	if err := s.tw.Close(); err != nil {
 		_ = s.pw.CloseWithError(err)
+		<-s.done
 		return fmt.Errorf("arkdocker: sink tar close: %w", err)
 	}
 	if err := s.pw.Close(); err != nil {

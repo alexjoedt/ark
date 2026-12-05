@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	dockerclient "github.com/moby/moby/client"
 )
@@ -15,6 +16,7 @@ type Client struct {
 	logger      *slog.Logger
 	host        string
 	helperImage string
+	timeout     time.Duration // containerTimeout; tests shorten it
 }
 
 // NewClient connects to the daemon at dockerHost. Empty means DOCKER_HOST
@@ -35,6 +37,7 @@ func NewClient(dockerHost string) (*Client, error) {
 		logger:      slog.New(slog.DiscardHandler),
 		host:        dockerHost,
 		helperImage: DefaultHelperImage,
+		timeout:     containerTimeout,
 	}, nil
 }
 
