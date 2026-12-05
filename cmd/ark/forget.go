@@ -187,7 +187,7 @@ func runForget(
 		if prune {
 			question += " and prune unreferenced data"
 		}
-		if declined = p.Confirm(question); declined != nil {
+		if declined = p.Confirm(ctx, question); declined != nil {
 			return declined
 		}
 		pr = startProgress(p, "forget")
