@@ -45,6 +45,9 @@ ark init [--chunk-min SIZE] [--chunk-avg SIZE] [--chunk-max SIZE]
 Writes the repository config and a key file sealed with the password.
 
 - Fails if the repository directory, local or over SFTP, exists and isn't empty.
+- Without a password (`--insecure-no-password`, the profile key, or the variable) it creates the
+  repository and warns on stderr that anyone with access to the storage can read it. `--quiet`
+  hides the warning; `--json` output doesn't change.
 - The chunk sizes default to 256KiB, 1MiB, and 4MiB. They are stored in the repository and can't
   be changed later.
 - `--chunk-avg` must be a power of two, and `--chunk-max` can be at most 64MiB.

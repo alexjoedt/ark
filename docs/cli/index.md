@@ -78,6 +78,11 @@ The password comes from the first source that is set:
 | 5 | a prompt, on a terminal only | every command asks once, `ark init` twice |
 
 - A file or command output loses one trailing `\n` or `\r\n`.
+- A password file that group or others can read, mode `0644` for example, gets a warning on stderr
+  and is still read. `--quiet` hides it. It applies to every file source: `--password-file`,
+  `ARK_PASSWORD_FILE`, a profile's `password-file`, and `--new-password-file`. Docker and
+  Kubernetes secret files are `0444` or `0644` by default, so they trigger it; set a `mode` of
+  `0400` on the secret where you can. An `--env-file` is not checked for readability.
 - A command runs with `sh -c` and shares stdin and stderr. A non-zero exit fails the ark command.
 - A file and a command on the same level conflict. Exit 2.
 - Without a source and without a terminal, a command exits 2.

@@ -124,8 +124,10 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 	case insecure.label != "":
 		return ark.NoPassword(), nil
 	case from.layer == "profile":
+		warnReadablePasswordFile(cmd, pp.PasswordFile)
 		return profilePassword(prof)
 	case from.file != "":
+		warnReadablePasswordFile(cmd, from.file)
 		pw, err := readPasswordFile(from.file)
 		if err != nil {
 			return ark.Password{}, err
@@ -168,6 +170,20 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 		}
 	}
 	return ark.NewPassword(pw), nil
+}
+
+// warnReadablePasswordFile warns on stderr about a password file that group
+// or others can read. It still gets read: Docker and Kubernetes secret files
+// are 0444 or 0644 by default. A path that is not a regular file, such as
+// /dev/stdin, is not checked.
+func warnReadablePasswordFile(cmd *cli.Command, path string) {
+	if path == "" {
+		return
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o044 != 0 {
+		printer(cmd).Warnf("password file %s is readable by group or others (mode %04o), run chmod 600 on it",
+			path, fi.Mode().Perm())
+	}
 }
 
 // readPasswordFile reads the file as a profile's password-file is read; an

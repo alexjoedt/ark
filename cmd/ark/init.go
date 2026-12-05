@@ -84,6 +84,9 @@ func initCommand() *cli.Command {
 			}
 
 			p := printer(cmd)
+			if pw == ark.NoPassword() {
+				p.Warnf("the repository has no password, anyone with access to %s can read it", uri)
+			}
 			if p.Mode().JSON {
 				return p.JSON(map[string]any{
 					"repository": uri,
