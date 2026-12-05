@@ -513,7 +513,8 @@ func dockerRestoreCommand() *cli.Command {
 // reportVolumeRestore reports what RestoreVolume returned. A result that
 // comes with an error is a restore that succeeded while a container did not
 // come back: the result is reported, then the error fails the command with
-// exit 1.
+// exit 1. As in reportVolumeBackup it wins over a result that could not be
+// written.
 func reportVolumeRestore(
 	p *out.Printer,
 	pr *out.Progress,
@@ -530,21 +531,20 @@ func reportVolumeRestore(
 		out.R("size", "%s", out.Bytes(res.BytesRestored)))
 	skipped := warnSkipped(p, res.Skipped)
 
+	var jerr error
 	if p.Mode().JSON {
-		if jerr := p.JSON(map[string]any{
+		jerr = p.JSON(map[string]any{
 			"snapshot_id":    id,
 			"volume":         volume,
 			"files_restored": res.FilesRestored,
 			"bytes_restored": res.BytesRestored,
 			"skipped":        skipped,
-		}); jerr != nil {
-			return jerr
-		}
+		})
 	}
 	if err != nil {
 		return fmt.Errorf("docker restore %s: %w", id, err)
 	}
-	return nil
+	return jerr
 }
 
 // backupVolume is the volume docker backup works on: the argument, else the

@@ -39,7 +39,12 @@ ark does three things:
 
 If a container fails to start, or isn't running after that minute, the command prints the
 snapshot, then an error naming the container, and exits 1. The snapshot is stored, but the
-service is down. With a profile, `run-after-fail` runs instead of `run-after`.
+service is down. With a profile, `run-after-fail` runs instead of `run-after`. A container that
+exits right after the start is reported at once, with its exit code.
+
+Docker removes a container started with `docker run --rm` as soon as it stops, so ark can't start
+it again: the backup is stored, and the error says the container was removed. Start such a
+container without that flag, or use `--no-stop` if its data tolerates that.
 
 The snapshot's source name is the volume name, and its type is `docker-volume`:
 

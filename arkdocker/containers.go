@@ -28,6 +28,8 @@ type ContainerInfo struct {
 	ComposeProject string            // Compose project name, from the labels
 	ComposeService string            // Compose service name, from the labels
 	Mounts         []string          // Names of the mounted volumes
+
+	autoRemove bool // removed by Docker when it stops; set before a stop only
 }
 
 // FindContainersUsingVolume lists the containers, running or not, that

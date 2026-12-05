@@ -19,6 +19,8 @@ type Client struct {
 	timeout     time.Duration // containerTimeout; tests shorten it
 
 	restartTimeout time.Duration // restartTimeout; tests shorten it
+	restartPoll    time.Duration // restartPoll; tests shorten it
+	stopSlack      time.Duration // stopSlack; tests shorten it
 }
 
 // NewClient connects to the daemon at dockerHost. Empty means DOCKER_HOST
@@ -42,6 +44,8 @@ func NewClient(dockerHost string) (*Client, error) {
 		timeout:     containerTimeout,
 
 		restartTimeout: restartTimeout,
+		restartPoll:    restartPoll,
+		stopSlack:      stopSlack,
 	}, nil
 }
 

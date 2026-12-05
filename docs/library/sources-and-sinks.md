@@ -59,10 +59,11 @@ _, err = eng.RestoreVolume(ctx, snap.ID, "postgres_copy")
 - `RestoreVolume` replaces the contents of an existing volume. The running containers that use it
   are stopped for the restore and started again afterward. Restore into a new volume name unless
   replacing the data is the point.
-- Both wait up to a minute for the containers to run again. A container that fails to start or
-  isn't running by then is an error naming it. When the backup or restore itself succeeded, the
-  snapshot or the `RestoreResult` comes back beside that error, so check the result before the
-  error. When both failed, the result is nil and the error holds both.
+- Both wait up to a minute for the containers to run again. A container that fails to start, exits
+  again or isn't running by then is an error naming it. That includes a container started with
+  `docker run --rm`, which Docker removes when it stops. When the backup or restore itself
+  succeeded, the snapshot or the `RestoreResult` comes back beside that error, so check the result
+  before the error. When both failed, the result is nil and the error holds both.
 
 ## A byte stream
 

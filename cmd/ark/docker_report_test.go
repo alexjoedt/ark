@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,6 +85,12 @@ func TestVolumeRestoreReportsResultThenRestartError(t *testing.T) {
 			t.Errorf("stderr %q lacks the restore summary", stderr.String())
 		}
 	}
+
+	// a result that cannot be written does not hide the container that is down
+	pr, pw := io.Pipe()
+	pr.Close()
+	closed := out.NewWriter(out.Mode{JSON: true}, pw, &bytes.Buffer{}, nil)
+	checkRestartExit(t, reportVolumeRestore(closed, closed.Progress("restore"), "abc", "v", res, errRestart))
 
 	var stdout bytes.Buffer
 	p := out.NewWriter(out.Mode{JSON: true}, &stdout, &bytes.Buffer{}, nil)

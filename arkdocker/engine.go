@@ -107,10 +107,12 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 
 // BackupVolume stops the running containers that use the volume, streams
 // its contents through the repository, then starts them again and waits up
-// to a minute until they run. A container that fails to start or does not
-// run by then is an error naming it: after a stored backup BackupVolume
+// to a minute until they run. A container that fails to start, exits again
+// or does not run by then is an error naming it, also one created with --rm,
+// which Docker removes when it stops: after a stored backup BackupVolume
 // returns the snapshot and that error, after a failed one no snapshot and an
-// error holding both.
+// error holding both. A cancelled ctx still waits for a stop it cut and
+// starts the containers again.
 func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.BackupOption) (*ark.Snapshot, error) {
 	unlock := e.lockVolume(volume)
 	defer unlock()

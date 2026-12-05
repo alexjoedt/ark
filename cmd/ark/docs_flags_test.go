@@ -25,6 +25,8 @@ var docFlagAllowed = []struct{ file, flag, line, reason string }{
 	{"docs/releasing.md", "skip", "`--skip=validate`", "goreleaser flag"},
 	{"docs/cli/profiles.md", "user", "`systemctl --user enable --now", "systemctl flag in the timer example"},
 	{"docs/cli/profiles.md", "now", "`systemctl --user enable --now", "systemctl flag in the timer example"},
+	{"docs/docker.md", "rm", "`docker run --rm`", "docker flag of a container ark cannot start again"},
+	{"docs/library/sources-and-sinks.md", "rm", "`docker run --rm`", "docker flag, as in docs/docker.md"},
 }
 
 // TestDocumentedFlagsExist fails on every --flag in README.md and docs/
