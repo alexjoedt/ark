@@ -180,21 +180,25 @@ func TestProgressLinesStayAboveTheBlock(t *testing.T) {
 	p.SetTTY(true)
 	pr := p.Progress("backup")
 	pr.Func()(ark.ProgressEvent{Operation: ark.OperationBackup, Phase: ark.PhaseStore, FilesDone: 1, FilesTotal: 2})
-	time.Sleep(250 * time.Millisecond)
+	pr.wmu.Lock()
+	pr.draw("⠋")
+	pr.wmu.Unlock()
 	pr.Write([]byte("level=WARN msg=log\n"))
 	p.Warnf("note")
-	time.Sleep(250 * time.Millisecond)
 	pr.Done(R("snapshot", "x"))
-	s := se.String()
-	before, after, ok := strings.Cut(s, "level=WARN msg=log\nwarning: note\n")
-	if !ok {
-		t.Fatalf("lines not written in order: %q", s)
-	}
-	if !strings.HasSuffix(before, "\r\033[2A\033[J") {
-		t.Fatalf("block not erased before the lines: %q", before)
-	}
-	if !strings.HasPrefix(after, "\033[?7l") {
-		t.Fatalf("redraw erases the lines again: %q", after)
+	rest := se.String()
+	for _, line := range []string{"level=WARN msg=log\n", "warning: note\n"} {
+		before, after, ok := strings.Cut(rest, line)
+		if !ok {
+			t.Fatalf("line %q missing or out of order: %q", line, rest)
+		}
+		if !strings.HasSuffix(before, "\r\033[2A\033[J") {
+			t.Fatalf("block not erased before %q: %q", line, before)
+		}
+		if !strings.HasPrefix(after, "\033[?7l") {
+			t.Fatalf("block not drawn again below %q: %q", line, after)
+		}
+		rest = after
 	}
 }
 

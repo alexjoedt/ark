@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +29,7 @@ type Progress struct {
 	done  chan struct{}
 	wmu   sync.Mutex // serialises writes to the terminal, guards drawn
 	drawn []int      // columns of each line of the block on screen
+	frame string     // spinner frame of the last draw
 
 	mu     sync.Mutex
 	last   ark.ProgressEvent
@@ -48,6 +50,10 @@ type phaseSeen struct {
 	first, last int
 	at          time.Duration
 }
+
+// block is the live block now drawn, if any. A process draws one at a time,
+// and every Printer routes its lines above it.
+var block atomic.Pointer[Progress]
 
 var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -76,7 +82,7 @@ func (p *Printer) Progress(label string) *Progress {
 		pr.live = true
 		pr.stop = make(chan struct{})
 		pr.done = make(chan struct{})
-		p.block.Store(pr)
+		block.Store(pr)
 		go pr.spin()
 	}
 	return pr
@@ -185,30 +191,38 @@ func (pr *Progress) spin() {
 			pr.wmu.Unlock()
 			return
 		case <-t.C:
-			w := pr.p.termWidth()
-			lines := pr.lines(frames[i%len(frames)], w, time.Since(pr.start))
-			// Autowrap is off while the block is written, so a line the rune
-			// count underestimates (wide runes) is clipped, not wrapped.
 			pr.wmu.Lock()
-			fmt.Fprint(pr.p.stderr, pr.erase(w)+"\033[?7l"+strings.Join(lines, "\n")+"\033[?7h")
-			pr.drawn = pr.drawn[:0]
-			for _, l := range lines {
-				pr.drawn = append(pr.drawn, min(utf8.RuneCountInString(l), w))
-			}
+			pr.draw(frames[i%len(frames)])
 			pr.wmu.Unlock()
 		}
 	}
 }
 
+// draw replaces the block on screen with a fresh one; wmu is held.
+func (pr *Progress) draw(frame string) {
+	pr.frame = frame
+	w := pr.p.termWidth()
+	lines := pr.lines(frame, w, time.Since(pr.start))
+	// Autowrap is off while the block is written, so a line the rune
+	// count underestimates (wide runes) is clipped, not wrapped.
+	fmt.Fprint(pr.p.stderr, pr.erase(w)+"\033[?7l"+strings.Join(lines, "\n")+"\033[?7h")
+	pr.drawn = pr.drawn[:0]
+	for _, l := range lines {
+		pr.drawn = append(pr.drawn, min(utf8.RuneCountInString(l), w))
+	}
+}
+
 // Write prints b as lines to stderr above the block: the block is erased,
-// b stays on screen, and the next redraw draws the block below it. Without
+// b stays on screen, and the block is drawn again below it. Without
 // a drawn block it writes plainly. A final newline is added when b lacks one.
 func (pr *Progress) Write(b []byte) (int, error) {
 	pr.wmu.Lock()
 	defer pr.wmu.Unlock()
-	if len(pr.drawn) > 0 {
+	redraw := len(pr.drawn) > 0
+	if redraw {
 		fmt.Fprint(pr.p.stderr, pr.erase(pr.p.termWidth()))
 		pr.drawn = pr.drawn[:0]
+		defer pr.draw(pr.frame)
 	}
 	if _, err := pr.p.stderr.Write(b); err != nil {
 		return 0, err
@@ -408,7 +422,7 @@ func (pr *Progress) stopSpinner() {
 		if pr.live {
 			close(pr.stop)
 			<-pr.done
-			pr.p.block.CompareAndSwap(pr, nil)
+			block.CompareAndSwap(pr, nil)
 		}
 	})
 }
