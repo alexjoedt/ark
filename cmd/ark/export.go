@@ -42,10 +42,15 @@ func exportCommand() *cli.Command {
 			w := out.Stdout
 			var n countingWriter
 			var f *os.File
+			regular := false
 			if file != "" {
 				f, err = os.Create(file)
 				if err != nil {
 					return fmt.Errorf("export: %w", err)
+				}
+				// a pipe, FIFO or device takes no fsync and is not ours to remove
+				if fi, serr := f.Stat(); serr == nil {
+					regular = fi.Mode().IsRegular()
 				}
 				w = f
 			}
@@ -55,11 +60,11 @@ func exportCommand() *cli.Command {
 			pr := startProgress(p, "export "+out.ShortID(snap.ID))
 			err = repo.Export(ctx, snap.ID, &n)
 			if f != nil {
-				err = finishExport(f, err)
+				err = finishExport(f, regular, err)
 			}
 			if err != nil {
 				pr.Fail()
-				if file != "" {
+				if regular {
 					_ = os.Remove(file)
 				}
 				return fmt.Errorf("export %s: %w", snap.ID, err)
@@ -75,14 +80,15 @@ func exportCommand() *cli.Command {
 	}
 }
 
-// finishExport syncs and closes the export file after err, the export's own
-// result; a close on a local file system never reports a deferred write error,
-// only fsync does. The first error wins and the file is closed either way.
+// finishExport syncs a regular export file and closes it after err, the
+// export's own result; a close on a local file system never reports a deferred
+// write error, only fsync does. The first error wins and the file is closed
+// either way.
 func finishExport(f interface {
 	Sync() error
 	Close() error
-}, err error) error {
-	if err == nil {
+}, sync bool, err error) error {
+	if err == nil && sync {
 		if err = f.Sync(); err != nil {
 			err = fmt.Errorf("sync export file: %w", err)
 		}

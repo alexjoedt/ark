@@ -18,18 +18,20 @@ func TestFinishExport(t *testing.T) {
 	tests := []struct {
 		name       string
 		f          fakeFile
+		sync       bool
 		in         error
 		wantErr    error
 		wantSynced bool
 	}{
-		{"ok", fakeFile{}, nil, nil, true},
-		{"sync fails", fakeFile{syncErr: boom}, nil, boom, true},
-		{"close fails", fakeFile{closeErr: boom}, nil, boom, true},
-		{"export failed", fakeFile{}, boom, boom, false},
+		{"ok", fakeFile{}, true, nil, nil, true},
+		{"sync fails", fakeFile{syncErr: boom}, true, nil, boom, true},
+		{"close fails", fakeFile{closeErr: boom}, true, nil, boom, true},
+		{"export failed", fakeFile{}, true, boom, boom, false},
+		{"not a regular file", fakeFile{syncErr: boom}, false, nil, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := finishExport(&tt.f, tt.in)
+			err := finishExport(&tt.f, tt.sync, tt.in)
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}

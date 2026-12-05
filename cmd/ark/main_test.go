@@ -503,6 +503,11 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if fi, err := os.Stat(file); err != nil || fi.Size() != int64(len(tarball)) {
 		t.Fatalf("file %v, size %d, want %d", err, fi.Size(), len(tarball))
 	}
+	if _, err := os.Stat(os.DevNull); err == nil {
+		if code, out := runCapture(t, "-r", repo, "export", snap.ID, os.DevNull); code != 0 {
+			t.Fatalf("export to %s: exit %d, %q", os.DevNull, code, out)
+		}
+	}
 	if code, _ := runCapture(t, "-r", repo, "export", "nope", file); code != 4 {
 		t.Fatalf("export unknown id: exit %d, want 4", code)
 	}
