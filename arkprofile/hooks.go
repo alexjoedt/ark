@@ -23,6 +23,9 @@ type HookEnv struct {
 	Profile, Command string
 	// Output receives stdout and stderr of every hook; nil discards them.
 	Output io.Writer
+	// Secrets names further variables that hold a secret, such as the one a
+	// profile's password-env points at. A hook does not see them.
+	Secrets []string
 }
 
 // HookError is the error of a failed hook. When a step's own error and a
@@ -42,10 +45,12 @@ func (e *HookError) Unwrap() error { return e.Err }
 // a shell command run with sh -c in env.Dir, with ARK_PROFILE and
 // ARK_COMMAND set and, for run-after-fail, ARK_ERROR holding the error text.
 // The rest of the environment is passed on, except the variables that hold a
-// secret: ARK_PASSWORD, ARK_NEW_PASSWORD, ARK_SFTP_PASSWORD and
-// ARK_SFTP_KEY_PASSPHRASE. A hook that calls ark itself names the password
-// through ARK_PASSWORD_FILE, ARK_PASSWORD_COMMAND or -P $ARK_PROFILE, which
-// carry no secret.
+// secret: ARK_PASSWORD, ARK_NEW_PASSWORD, ARK_SFTP_PASSWORD,
+// ARK_SFTP_KEY_PASSPHRASE and those in env.Secrets. A hook that calls ark
+// itself names the password through ARK_PASSWORD_FILE, ARK_PASSWORD_COMMAND
+// or -P $ARK_PROFILE of a profile with password-file, which carry no secret,
+// and reaches an sftp repository through ssh-agent or a key without a
+// passphrase; the sftp secrets have no file or command form.
 //
 // The result joins the errors of fn and of the hooks, each hook as a
 // [*HookError]. A failing run-after leaves fn's work done: the error is the
@@ -83,12 +88,13 @@ func (h Hooks) Run(ctx context.Context, env HookEnv, fn func(context.Context) er
 // them, whether they came from the shell or from --env-file.
 var secretVars = []string{"ARK_PASSWORD", "ARK_NEW_PASSWORD", "ARK_SFTP_PASSWORD", "ARK_SFTP_KEY_PASSPHRASE"}
 
-// hookEnviron is the process environment without the secretVars.
-func hookEnviron() []string {
+// hookEnviron is the process environment without the secretVars and the
+// further secrets.
+func hookEnviron(secrets []string) []string {
 	env := os.Environ()
 	return slices.DeleteFunc(env, func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(secretVars, name)
+		return slices.Contains(secretVars, name) || slices.Contains(secrets, name)
 	})
 }
 
@@ -98,7 +104,7 @@ func (h Hooks) run(ctx context.Context, env HookEnv, name, script, errText strin
 	}
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	cmd.Dir = env.Dir
-	cmd.Env = append(hookEnviron(), "ARK_PROFILE="+env.Profile, "ARK_COMMAND="+env.Command)
+	cmd.Env = append(hookEnviron(env.Secrets), "ARK_PROFILE="+env.Profile, "ARK_COMMAND="+env.Command)
 	if name == "run-after-fail" {
 		cmd.Env = append(cmd.Env, "ARK_ERROR="+errText)
 	}
