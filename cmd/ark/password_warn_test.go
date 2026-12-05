@@ -50,7 +50,7 @@ func TestReadablePasswordFileWarns(t *testing.T) {
 		t.Fatalf("0600 init: exit %d, stderr %q", code, logs)
 	}
 
-	want := "warning: password file " + open + " is readable by group or others"
+	want := "warning: password file " + open + " is readable by others (mode 0644), run chmod 600 on it"
 	for _, tt := range []struct {
 		name string
 		env  [2]string
@@ -83,6 +83,18 @@ func TestReadablePasswordFileWarns(t *testing.T) {
 		"key", "passwd", "--new-password-file", open)
 	if code != 0 || !strings.Contains(logs, "warning: password file "+open) {
 		t.Fatalf("new password file: exit %d, stderr %q", code, logs)
+	}
+}
+
+func TestGroupReadablePasswordFileWarnsWithoutChmod(t *testing.T) {
+	t.Setenv("ARK_REPOSITORY", "")
+	t.Setenv("ARK_INSECURE_NO_PASSWORD", "")
+	group := passwordFile(t, 0o640)
+	repo := filepath.Join(t.TempDir(), "repo")
+	code, _, logs := runCaptureAll(t, "-r", repo, "--password-file", group, "init")
+	want := "warning: password file " + group + " is readable by its group (mode 0640)"
+	if code != 0 || !strings.Contains(logs, want) || strings.Contains(logs, "chmod") {
+		t.Fatalf("exit %d, stderr %q", code, logs)
 	}
 }
 
