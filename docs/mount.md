@@ -71,8 +71,9 @@ sends, unmount the same way.
 
 If a process still uses the mount, for example a shell whose working directory is inside it, ark
 keeps serving and tries again every second. Leave the directory, and the unmount goes through. A
-second Ctrl-C, SIGTERM or SIGHUP quits at once with exit code 1 and leaves the mount point for you to
-unmount by hand.
+second Ctrl-C, or SIGTERM, quits at once with exit code 1 and leaves the mount point for you to
+unmount by hand. A second SIGHUP doesn't: after a dropped session ark keeps trying until the mount
+is free.
 
 ## Mount and prune
 

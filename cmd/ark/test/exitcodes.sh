@@ -87,8 +87,12 @@ wait "$held" || true
 "$ark" -q -r "$repo" import - < "$tmp/fifo" > /dev/null 2>&1 &
 held=$!
 exec 3> "$tmp/fifo"
+locked_now=
 for _ in $(seq 50); do
-	if [ -n "$(ls "$repo/locks" 2>/dev/null)" ]; then break; fi
+	if [ -n "$(ls "$repo/locks" 2>/dev/null)" ]; then
+		locked_now=1
+		break
+	fi
 	sleep 0.1
 done
 kill -HUP "$held"
@@ -97,7 +101,10 @@ wait "$held"
 got=$?
 set -e
 exec 3>&-
-if [ "$got" != 1 ] || [ -n "$(ls "$repo/locks")" ]; then
+if [ -z "$locked_now" ]; then
+	echo "FAIL: import took no lock within 5 s, SIGHUP released nothing" >&2
+	fail=1
+elif [ "$got" != 1 ] || [ -n "$(ls "$repo/locks")" ]; then
 	echo "FAIL: import after SIGHUP: exit $got, want 1, locks: $(ls "$repo/locks")" >&2
 	fail=1
 else

@@ -30,30 +30,37 @@ func main() {
 	os.Exit(run(os.Args))
 }
 
-// stopSignals end a run as Ctrl-C does. SIGHUP joins only when ark did not
-// start with it ignored: Notify would undo the ignore that nohup set.
-var stopSignals = func() []os.Signal {
-	sigs := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
-	if !signal.Ignored(syscall.SIGHUP) {
-		sigs = append(sigs, syscall.SIGHUP)
-	}
-	return sigs
-}()
+// quitSignals stop a run as Ctrl-C does and, sent a second time, end the
+// process at once.
+var quitSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 
-// sigpipe is notified and never read: a write to a closed stdout or stderr
-// pipe then returns EPIPE instead of killing ark before its defers run, and
-// the commands ark starts still get the default action, which an ignore
-// would hand down to them.
-var sigpipe = make(chan os.Signal, 1)
+// hupIgnored is set when ark started with SIGHUP ignored: Notify would undo
+// the ignore that nohup set.
+var hupIgnored = signal.Ignored(syscall.SIGHUP)
+
+// unread is notified and never read. SIGPIPE: a write to a closed stdout or
+// stderr pipe then returns EPIPE instead of killing ark before its defers
+// run, and the commands ark starts still get the default action, which an
+// ignore would hand down to them. SIGHUP: see run.
+var unread = make(chan os.Signal, 1)
 
 // run executes the CLI and returns the process exit code. Errors are
 // printed here, once, as the JSON error shape or a plain line on stderr.
 func run(args []string) int {
-	signal.Notify(sigpipe, syscall.SIGPIPE)
-	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
+	signal.Notify(unread, syscall.SIGPIPE)
+	stop := quitSignals
+	if !hupIgnored {
+		// SIGHUP stops the run as well, but stays caught afterwards: a
+		// dropped ssh session sends it twice, the kernel to the foreground
+		// job and the shell to its jobs, and the second one must not kill
+		// the cleanup the first one started.
+		signal.Notify(unread, syscall.SIGHUP)
+		stop = append(slices.Clone(stop), syscall.SIGHUP)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), stop...)
 	defer cancel()
-	// After the first signal a second one ends the process, also while a
-	// cleanup hook that ignores the cancel still runs.
+	// After the first signal a second SIGINT or SIGTERM ends the process,
+	// also while a cleanup hook that ignores the cancel still runs.
 	context.AfterFunc(ctx, cancel)
 	// A closed stdout or stderr pipe cancels the run like a signal; nobody
 	// reads what ark would print about it.
@@ -71,14 +78,16 @@ func run(args []string) int {
 	if pr := activeProgress.Swap(nil); pr != nil {
 		pr.Fail()
 	}
-	if out.PipeBroken() {
+	// A closed pipe is a failure without a line, whatever the cancelled
+	// command returned. An error with a code of its own is not the pipe's.
+	code, kind := exitcode.Of(err)
+	if out.PipeBroken() && (code == exitcode.OK || code == exitcode.Failure) {
 		return exitcode.Failure
 	}
 	if err == nil {
 		return exitcode.OK
 	}
 
-	code, kind := exitcode.Of(err)
 	switch {
 	case exitcode.IsSilent(err):
 	case jsonRequested(args):
@@ -190,6 +199,9 @@ func newApp() *cli.Command {
 		Name:    "ark",
 		Usage:   "deduplicated backups for directories and Docker volumes",
 		Version: version.GetVersion(),
+		// help, the version and usage errors: their EPIPE counts like any other
+		Writer:    out.Stdout,
+		ErrWriter: out.Stderr,
 		Flags: []cli.Flag{
 			// repo, password-file, password-command and insecure-no-password read their variables
 			// in openRepo, after the profile: a flag Source would count as set.

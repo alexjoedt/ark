@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -82,24 +83,33 @@ func assertReleased(t *testing.T, repo string) {
 
 func TestSignalDuringBackup(t *testing.T) {
 	repo, src, _ := signalRepo(t)
-	if err := os.WriteFile(filepath.Join(src, "more"), []byte(randomBytes(t, 32<<20)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// the hook keeps ark in its cleanup long enough for a second signal
+	prof := writeProfile(t, t.TempDir(), "p", "repo: "+repo+"\nbackup:\n  path: "+src+"\n  run-finally: sleep 0.3\n")
 	tests := []struct {
 		name   string
 		sig    syscall.Signal
 		ignore bool // started as nohup starts it
+		again  bool // the signal keeps coming while ark cleans up
 		want   int
 	}{
-		{"SIGHUP stops it", syscall.SIGHUP, false, 1},
-		{"SIGHUP ignored under nohup", syscall.SIGHUP, true, 0},
+		{"SIGHUP stops it", syscall.SIGHUP, false, false, 1},
+		// a dropped ssh session: the kernel signals the foreground job, the
+		// shell its jobs
+		{"SIGHUP twice stops it once", syscall.SIGHUP, false, true, 1},
+		{"SIGHUP ignored under nohup", syscall.SIGHUP, true, false, 0},
 		// a SIGPIPE from a socket or a pipe other than stdout and stderr
 		// must not read as a closed output: the write error reports it
-		{"SIGPIPE alone changes nothing", syscall.SIGPIPE, false, 0},
+		{"SIGPIPE alone changes nothing", syscall.SIGPIPE, false, false, 0},
 	}
-	for _, tt := range tests {
+	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args := []string{"-q", "-r", repo, "backup", src}
+			// new data per case: a run that only deduplicates could be
+			// over before the signal goes out
+			more := filepath.Join(src, "more"+strconv.Itoa(i))
+			if err := os.WriteFile(more, []byte(randomBytes(t, 32<<20)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-q", "-f", prof, "backup"}
 			cmd := cliChild(t, args...)
 			if tt.ignore {
 				nohup := []string{"-c", `trap "" HUP; exec "$0" "$@"`, os.Args[0]}
@@ -114,6 +124,13 @@ func TestSignalDuringBackup(t *testing.T) {
 			waitLock(t, repo)
 			if err := cmd.Process.Signal(tt.sig); err != nil {
 				t.Fatal(err)
+			}
+			for range 100 {
+				if !tt.again {
+					break
+				}
+				time.Sleep(time.Millisecond)
+				_ = cmd.Process.Signal(tt.sig)
 			}
 			if got := exitCode(t, cmd); got != tt.want {
 				t.Fatalf("exit %d, want %d: %s", got, tt.want, &stderr)
@@ -135,6 +152,9 @@ func TestClosedOutputPipe(t *testing.T) {
 		{"ls | head -0", []string{"-r", repo, "ls", id}, false, 0},
 		{"snapshots --json", []string{"--json", "-r", repo, "snapshots"}, false, 0},
 		{"backup -v, stderr closed", []string{"-v", "-r", repo, "backup", src}, true, 0},
+		{"--help", []string{"--help"}, false, 0},
+		{"--version", []string{"--version"}, false, 0},
+		{"backup --help", []string{"backup", "--help"}, false, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,5 +190,39 @@ func TestClosedOutputPipe(t *testing.T) {
 			}
 			assertReleased(t, repo)
 		})
+	}
+}
+
+// A command that failed for a reason of its own keeps its exit code when the
+// reader of its output is gone.
+func TestClosedOutputPipeKeepsExitCode(t *testing.T) {
+	repo, _, _ := signalRepo(t)
+	packs, _ := filepath.Glob(filepath.Join(repo, "datapacks", "*", "*"))
+	if len(packs) == 0 {
+		t.Fatal("no data packs on disk")
+	}
+	for _, p := range packs {
+		if err := os.WriteFile(p, []byte("garbage"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	// check lists the problems on stdout at its end, then returns exit 5
+	cmd := cliChild(t, "-r", repo, "check")
+	var stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if got := exitCode(t, cmd); got != 5 {
+		t.Fatalf("exit %d, want 5: %s", got, &stderr)
+	}
+	if e, _ := os.ReadDir(filepath.Join(repo, "locks")); len(e) > 0 {
+		t.Fatalf("%d locks left", len(e))
 	}
 }
