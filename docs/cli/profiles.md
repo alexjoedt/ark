@@ -294,6 +294,10 @@ A hook is a shell command that runs around `backup` or `forget`. Each section ta
 
 - Hooks run through `sh -c` in the directory of the profile file. Their output goes to stderr.
 - They see `ARK_PROFILE` and `ARK_COMMAND`. `run-after-fail` also sees `ARK_ERROR`.
+- They see the rest of the environment of the command, except `ARK_PASSWORD`, `ARK_NEW_PASSWORD`,
+  `ARK_SFTP_PASSWORD`, and `ARK_SFTP_KEY_PASSPHRASE`, also when `--env-file` set them. A hook that
+  runs `ark` itself names the password through `ARK_PASSWORD_FILE`, `ARK_PASSWORD_COMMAND`, or
+  `-P $ARK_PROFILE`, which carry no secret.
 - The hooks of `forget` don't run with `--dry-run`.
 - A backup that stored its snapshot with warnings (exit 7) is a success for the hooks: `run-after`
   runs. When a hook fails as well, the command exits 1.
