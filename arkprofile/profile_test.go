@@ -365,8 +365,8 @@ func TestValidate(t *testing.T) {
 		{"remote docker-host without backup.host", func(p *arkprofile.Profile) {
 			p.Backup.Path, p.Backup.Volume, p.DockerHost = "", "v", "tcp://db1:2376"
 		}},
-		{"ssh docker-host without backup.host", func(p *arkprofile.Profile) {
-			p.Backup.Path, p.Backup.Volume, p.DockerHost = "", "v", "ssh://admin@db1"
+		{"ssh docker-host", func(p *arkprofile.Profile) {
+			p.Backup.Path, p.Backup.Volume, p.Backup.Host, p.DockerHost = "", "v", "db1", "ssh://admin@db1"
 		}},
 	}
 	for _, tt := range tests {
@@ -385,8 +385,11 @@ func TestValidate(t *testing.T) {
 				!strings.Contains(err.Error(), "backup.volume and "+key) {
 				t.Errorf("Validate = %v, want backup.volume and %s named", err, key)
 			}
-			if strings.Contains(tt.name, "docker-host") && !strings.Contains(err.Error(), "set backup.host") {
+			if strings.Contains(tt.name, "without backup.host") && !strings.Contains(err.Error(), "set backup.host") {
 				t.Errorf("Validate = %v, want the backup.host fix named", err)
+			}
+			if tt.name == "ssh docker-host" && !strings.Contains(err.Error(), "ssh://") {
+				t.Errorf("Validate = %v, want ssh:// named", err)
 			}
 			if strings.Contains(tt.name, "label") && !errors.Is(err, ark.ErrInvalidLabel) {
 				t.Errorf("Validate = %v, want ark.ErrInvalidLabel too", err)
@@ -400,7 +403,7 @@ func TestValidateAcceptsVolumeProfiles(t *testing.T) {
 		{Name: "db", Backup: arkprofile.Backup{Volume: "pgdata"}},
 		{Name: "db", DockerHost: "unix:///run/docker.sock", Backup: arkprofile.Backup{Volume: "pgdata"}},
 		{Name: "db", DockerHost: "npipe:////./pipe/docker_engine", Backup: arkprofile.Backup{Volume: "pgdata"}},
-		{Name: "db", DockerHost: "ssh://admin@db1", Backup: arkprofile.Backup{Volume: "pgdata", Host: "db1"}},
+		{Name: "db", DockerHost: "tcp://db1:2375", Backup: arkprofile.Backup{Volume: "pgdata", Host: "db1"}},
 		{Name: "db", Backup: arkprofile.Backup{Volume: "pgdata", NoStop: true, StopTimeout: time.Minute}},
 		// a profile naming neither may still set how a volume argument stops
 		{Name: "db", Backup: arkprofile.Backup{StopTimeout: time.Minute}},

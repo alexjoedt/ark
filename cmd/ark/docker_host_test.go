@@ -44,7 +44,7 @@ func TestRemoteDaemon(t *testing.T) {
 		"unix:///var/run/docker.sock": false,
 		"npipe:////./pipe/docker":     false,
 		"tcp://db1:2375":              true,
-		"ssh://root@db1":              true,
+		"tcp://root@db1:2375":         true,
 	} {
 		if got := remoteDaemon(addr); got != want {
 			t.Errorf("remoteDaemon(%q) = %v, want %v", addr, got, want)
@@ -162,5 +162,28 @@ func TestDockerVolumesNeedsNoRepository(t *testing.T) {
 	code, _, logs := runCaptureAll(t, "docker", "volumes", "--host", "tcp://db1:2375")
 	if code != 2 || !strings.Contains(logs, "--docker-host") {
 		t.Errorf("--host with a daemon address: exit %d: %q", code, logs)
+	}
+}
+
+func TestDockerHostRefusesSSH(t *testing.T) {
+	t.Setenv("ARK_REPOSITORY", "")
+	t.Setenv("DOCKER_HOST", "")
+	code, _, logs := runCaptureAll(t, "docker", "--docker-host", "ssh://admin@db1", "volumes")
+	if code != 1 || !strings.Contains(logs, "ssh://") || !strings.Contains(logs, "tcp://") {
+		t.Errorf("flag: exit %d: %q, want 1 naming ssh:// and tcp://", code, logs)
+	}
+
+	t.Setenv("DOCKER_HOST", "ssh://admin@db1")
+	code, _, logs = runCaptureAll(t, "docker", "volumes")
+	if code != 1 || !strings.Contains(logs, "--docker-host") {
+		t.Errorf("variable: exit %d: %q, want 1 naming --docker-host", code, logs)
+	}
+
+	t.Setenv("DOCKER_HOST", "")
+	dir := profileDirFor(t)
+	writeProfile(t, dir, "db", "docker-host: ssh://admin@db1\nbackup:\n  volume: pgdata\n  host: db1\n")
+	code, _, logs = runCaptureAll(t, "docker", "volumes", "-P", "db")
+	if code != 2 || !strings.Contains(logs, "ssh://") {
+		t.Errorf("profile: exit %d: %q, want 2 naming ssh://", code, logs)
 	}
 }

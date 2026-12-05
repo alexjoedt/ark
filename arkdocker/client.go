@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	dockerclient "github.com/moby/moby/client"
@@ -24,8 +26,17 @@ type Client struct {
 }
 
 // NewClient connects to the daemon at dockerHost. Empty means DOCKER_HOST
-// and friends, then the default socket.
+// and friends, then the default socket. An ssh:// address, given or from
+// DOCKER_HOST, is refused: use unix://, npipe:// or tcp://.
 func NewClient(dockerHost string) (*Client, error) {
+	addr := dockerHost
+	if addr == "" {
+		addr = os.Getenv("DOCKER_HOST")
+	}
+	if isSSH(addr) {
+		return nil, fmt.Errorf("arkdocker: docker host %s: ssh:// is not supported, "+
+			"use unix://, npipe:// or tcp:// in --docker-host or DOCKER_HOST", addr)
+	}
 	// API version negotiation is on by default, so Docker 20.10 and newer work.
 	opts := []dockerclient.Opt{dockerclient.FromEnv}
 	if dockerHost != "" {
@@ -47,6 +58,10 @@ func NewClient(dockerHost string) (*Client, error) {
 		restartPoll:    restartPoll,
 		stopSlack:      stopSlack,
 	}, nil
+}
+
+func isSSH(addr string) bool {
+	return len(addr) >= 6 && strings.EqualFold(addr[:6], "ssh://")
 }
 
 // Ping verifies connectivity to the Docker daemon.

@@ -253,7 +253,7 @@ func pathProfile(lp *loadedProfile) bool {
 }
 
 // remoteDaemon reports whether the daemon address is on another machine:
-// tcp:// or ssh://, not a local socket or pipe and not the default.
+// tcp://, not a local socket or pipe and not the default.
 func remoteDaemon(addr string) bool {
 	return addr != "" && !strings.HasPrefix(addr, "unix://") && !strings.HasPrefix(addr, "npipe://")
 }

@@ -458,3 +458,25 @@ func TestClearVolumeEmptiesEveryKindOfVolume(t *testing.T) {
 		})
 	}
 }
+
+func TestNewClientRefusesSSH(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	if _, err := NewClient("ssh://admin@db1"); err == nil || !strings.Contains(err.Error(), "ssh://") {
+		t.Errorf("NewClient(ssh://) = %v, want a refusal naming ssh://", err)
+	}
+	if _, err := New(nil, WithDockerHost("SSH://admin@db1")); err == nil || !strings.Contains(err.Error(), "ssh://") {
+		t.Errorf("New(WithDockerHost(ssh)) = %v, want a refusal naming ssh://", err)
+	}
+	t.Setenv("DOCKER_HOST", "ssh://admin@db1")
+	if _, err := NewClient(""); err == nil || !strings.Contains(err.Error(), "--docker-host") {
+		t.Errorf("NewClient with DOCKER_HOST=ssh:// = %v, want a refusal naming --docker-host", err)
+	}
+	for _, addr := range []string{"unix:///run/docker.sock", "tcp://127.0.0.1:2375"} {
+		c, err := NewClient(addr)
+		if err != nil {
+			t.Errorf("NewClient(%q) = %v, want it accepted", addr, err)
+			continue
+		}
+		c.Close()
+	}
+}

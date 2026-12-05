@@ -45,7 +45,7 @@
 // the volume names the snapshots:
 //
 //	repo: /srv/ark
-//	docker-host: ssh://admin@db1     # the daemon, default: DOCKER_HOST, else the local one
+//	docker-host: tcp://db1:2375      # the daemon, default: DOCKER_HOST, else the local one
 //	backup:
 //	  volume: pgdata                 # the docker volume to back up
 //	  host: db1                      # needed with a remote docker-host
@@ -183,7 +183,7 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // comma leaves one. It refuses backup.volume beside a set backup.path,
 // exclude key or backup.source, as [Decode] does, and a volume profile on a
 // remote docker-host (not unix:// or npipe://) without backup.host, since the
-// snapshots record the daemon's machine. Every error matches [ErrInvalid].
+// snapshots record the daemon's machine. An ssh:// docker-host is refused. Every error matches [ErrInvalid].
 func (p *Profile) Validate() error {
 	if !validName.MatchString(p.Name) {
 		return invalidf(
@@ -199,6 +199,9 @@ func (p *Profile) Validate() error {
 	}
 	if p.Backup.StopTimeout < 0 {
 		return invalidf("backup.stop-timeout %s: want 0 or more", p.Backup.StopTimeout)
+	}
+	if len(p.DockerHost) >= 6 && strings.EqualFold(p.DockerHost[:6], "ssh://") {
+		return invalidf("docker-host %s: ssh:// is not supported, use unix://, npipe:// or tcp://", p.DockerHost)
 	}
 	if err := p.checkVolume(); err != nil {
 		return err

@@ -255,6 +255,7 @@ The load fails for:
 - `backup.volume` next to `backup.path`, `backup.source`, `backup.exclude`, `backup.exclude-file`,
   or `backup.exclude-cloud-files`
 - `backup.no-stop` or `backup.stop-timeout` next to `backup.path` or `backup.source`
+- a `docker-host` that starts with `ssh://`; use `unix://`, `npipe://` or `tcp://`
 - a remote `docker-host` without `backup.host`; remote is every address that isn't `unix://` or
   `npipe://`
 
