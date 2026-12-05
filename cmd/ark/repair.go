@@ -66,7 +66,7 @@ func repairIndexCommand() *cli.Command {
 			}
 			p.Linef("indexed %d packs, %d blobs", res.PacksIndexed, res.BlobsIndexed)
 			for _, name := range res.UnreadablePacks {
-				p.Linef("unreadable pack %s", name)
+				p.Linef("unreadable pack %s", p.Name(name))
 			}
 			if len(res.UnreadablePacks) > 0 {
 				return exitcode.Verify(fmt.Errorf("%d unreadable packs", len(res.UnreadablePacks)))

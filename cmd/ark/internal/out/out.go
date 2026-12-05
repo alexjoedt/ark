@@ -155,7 +155,7 @@ func (p *Printer) Result(label, value string) {
 }
 
 // Table writes an aligned table to stdout, header first. An empty header
-// renders a key-value block. On a terminal every cell is escaped like a name.
+// renders a key-value block. On a terminal every cell goes through EscapeText.
 func (p *Printer) Table(header []string, rows [][]string) {
 	if p.mode.JSON {
 		return
@@ -165,7 +165,7 @@ func (p *Printer) Table(header []string, rows [][]string) {
 		if p.ttyOut {
 			cells = slices.Clone(cells)
 			for i, c := range cells {
-				cells[i] = EscapeName(c)
+				cells[i] = EscapeText(c)
 			}
 		}
 		fmt.Fprintln(w, strings.Join(cells, "\t"))

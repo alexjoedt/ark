@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/alexjoedt/ark"
@@ -102,7 +101,11 @@ func (pr *Progress) handle(ev ark.ProgressEvent) {
 		return
 	case m.Verbose:
 		if ev.CurrentPath != "" {
-			fmt.Fprintf(pr.p.stderr, "%s %s\n", ev.Phase, printable(ev.CurrentPath))
+			path := ev.CurrentPath
+			if pr.p.ttyErr {
+				path = EscapeName(path)
+			}
+			fmt.Fprintf(pr.p.stderr, "%s %s\n", ev.Phase, path)
 		} else if !seen || ev.Phase != prev.Phase {
 			fmt.Fprintln(pr.p.stderr, Line(ev))
 		}
@@ -416,11 +419,12 @@ func Line(ev ark.ProgressEvent) string {
 	return strings.Join(append([]string{string(ev.Phase)}, countParts(ev, false)...), " ")
 }
 
-// printable replaces control characters, which would move the cursor or
-// start an escape sequence, and invalid UTF-8 with a placeholder.
+// printable replaces the characters unsafeRune rejects, which would move the
+// cursor, start an escape sequence or reorder the text, and invalid UTF-8 with
+// a placeholder.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unsafeRune(r) {
 			return '?'
 		}
 		return r

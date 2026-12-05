@@ -227,7 +227,8 @@ name that isn't valid UTF-8; `link_dest_raw` does the same for a link target.
 Every other command escapes text the same way, so a repository can't steer the terminal: on a
 terminal stdout, every table cell and every line that carries source, host, tags, comment, excludes,
 labels or a lock host; on a terminal stderr, every message line, `ark: <error>` included, with the
-line breaks kept. Pipes and `--json` carry the bytes as stored.
+line breaks kept. Table cells and messages keep a backslash as one backslash. Pipes and `--json`
+carry the bytes as stored.
 
 ## find
 

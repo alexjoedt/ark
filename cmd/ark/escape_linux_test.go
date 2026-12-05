@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,6 +28,11 @@ func onTerminal(t *testing.T, args ...string) (int, string) {
 	for {
 		n, err := master.Read(buf)
 		seen.Write(buf[:n])
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("ark %v still runs after 10s: %q", args, seen.String())
+		}
 		if err != nil {
 			break
 		}

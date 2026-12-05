@@ -535,7 +535,7 @@ func dockerRestoreCommand() *cli.Command {
 						"containers_affected": nonNil(plan.ContainersAffected),
 					})
 				}
-				p.Linef("%s", p.Name(describeRestore(snap.ID, volume, plan)))
+				p.Linef("%s", p.Text(describeRestore(snap.ID, volume, plan)))
 				for _, c := range plan.ContainersAffected {
 					p.Linef("  stop and restart %s", p.Name(c))
 				}

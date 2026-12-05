@@ -34,11 +34,25 @@ func EscapeName(s string) string {
 	if !OddName(s) && !strings.Contains(s, `\`) {
 		return s
 	}
+	return escape(s, true)
+}
+
+// EscapeText is EscapeName for text that is not a bare name, such as a table
+// cell or a message that quotes names with %q: backslashes stay as they are,
+// so text that is already quoted reads the same on a terminal and in a pipe.
+func EscapeText(s string) string {
+	if !OddName(s) {
+		return s
+	}
+	return escape(s, false)
+}
+
+func escape(s string, doubleBackslash bool) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		switch {
-		case r == '\\':
+		case r == '\\' && doubleBackslash:
 			b.WriteString(`\\`)
 		case r == utf8.RuneError && n <= 1, unsafeRune(r):
 			for _, c := range []byte(s[i : i+n]) {
@@ -52,12 +66,12 @@ func EscapeName(s string) string {
 	return b.String()
 }
 
-// EscapeLines is EscapeName on every line of s: a message of several lines
+// EscapeLines is EscapeText on every line of s: a message of several lines
 // keeps its line breaks.
 func EscapeLines(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
-		lines[i] = EscapeName(l)
+		lines[i] = EscapeText(l)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -86,6 +100,15 @@ func RawName(s string) string {
 func (p *Printer) Name(s string) string {
 	if p.ttyOut {
 		return EscapeName(s)
+	}
+	return s
+}
+
+// Text is Name for a stdout line that is not a bare name, escaped with
+// EscapeLines.
+func (p *Printer) Text(s string) string {
+	if p.ttyOut {
+		return EscapeLines(s)
 	}
 	return s
 }
