@@ -430,3 +430,29 @@ func TestRestoreVolumeRejectsAFileSnapshot(t *testing.T) {
 		t.Errorf("got %v, want ErrIncompatibleSourceType", err)
 	}
 }
+
+// TestClearVolumeEmptiesEveryKindOfVolume clears an empty volume, one holding
+// only dot files and one with a file, a dot file and a name that starts with
+// two dots, and checks each ends up empty with the helper exiting 0.
+func TestClearVolumeEmptiesEveryKindOfVolume(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+	for name, setup := range map[string]string{
+		"empty":    "true",
+		"dot only": "touch /data/.a /data/.env && mkdir /data/.d && touch /data/.d/x",
+		"mixed":    "touch /data/f /data/.a /data/..b && mkdir /data/d && touch /data/d/x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			vol := testVolume(t, c)
+			if err := runInVolume(ctx, c, vol, []string{"sh", "-c", setup}); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			if err := c.clearVolume(ctx, vol); err != nil {
+				t.Fatalf("clearVolume: %v", err)
+			}
+			if got := strings.TrimSpace(runListing(t, c, vol, "ls -A /data")); got != "" {
+				t.Errorf("volume still holds %q", got)
+			}
+		})
+	}
+}

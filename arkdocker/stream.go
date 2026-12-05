@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	ark "github.com/alexjoedt/ark"
@@ -123,9 +124,11 @@ func (c *Client) clearVolume(ctx context.Context, volume string) error {
 		return err
 	}
 
-	cleanupConfig := c.helperConfig("sh", "-c", "rm -rf /data/* /data/.[!.]* /data/..?* 2>/dev/null || true")
+	// An unmatched glob reaches rm as a literal name, which -f ignores, so
+	// an empty volume still exits 0 and a failed removal does not.
+	cleanupConfig := c.helperConfig("sh", "-c", "rm -rf /data/* /data/.[!.]* /data/..?*")
 	if _, err := c.runContainer(ctx, cleanupConfig, volumeMount(volume)); err != nil {
-		return fmt.Errorf("arkdocker: failed to clear volume: %w", err)
+		return fmt.Errorf("arkdocker: could not clear volume %s, it still holds files of its previous contents: %w", volume, err)
 	}
 	logger.InfoContext(ctx, "volume cleanup completed")
 	return nil
@@ -277,7 +280,7 @@ func (c *Client) runContainer(
 }
 
 // waitContainer blocks until the container stops. A non-zero exit is an
-// error carrying the container's output in the log.
+// error carrying the container's output, which is also written to the log.
 func (c *Client) waitContainer(ctx context.Context, containerID string, logger *slog.Logger) error {
 	wait := c.cli.ContainerWait(
 		ctx,
@@ -292,8 +295,9 @@ func (c *Client) waitContainer(ctx context.Context, containerID string, logger *
 		return nil
 	case status := <-wait.Result:
 		if status.StatusCode != 0 {
-			if logs, err := c.containerLogs(ctx, containerID); err == nil && logs != "" {
+			if logs, err := c.containerLogs(ctx, containerID); err == nil && strings.TrimSpace(logs) != "" {
 				logger.ErrorContext(ctx, "container failed", "logs", logs)
+				return fmt.Errorf("exited with status %d: %s", status.StatusCode, strings.TrimSpace(logs))
 			}
 			return fmt.Errorf("exited with status %d", status.StatusCode)
 		}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,7 +243,7 @@ func TestHelperCallsKeepTheTimeout(t *testing.T) {
 			return fd.hang
 		}},
 		{"restore clear create", true, "POST /containers/create", func(fd *fakeDaemon) http.HandlerFunc {
-			return hangCreate(fd, "sh -c rm -rf /data/* /data/.[!.]* /data/..?* 2>/dev/null || true")
+			return hangCreate(fd, "sh -c rm -rf /data/* /data/.[!.]* /data/..?*")
 		}},
 		{"restore clear wait", true, "POST /containers/{id}/wait", func(fd *fakeDaemon) http.HandlerFunc {
 			return fd.hang
@@ -356,5 +357,46 @@ func TestCleanupCallsAreBounded(t *testing.T) {
 	}
 	if d := time.Since(start); d > hangLimit/2 {
 		t.Errorf("returned after %v, the stop and the removal have %v each", d, shortTimeout)
+	}
+}
+
+// TestFailedClearFailsRestore lets the clear container exit non-zero and
+// checks Open and a restore through it fail with what rm wrote, and that no
+// archive reaches the volume.
+func TestFailedClearFailsRestore(t *testing.T) {
+	repo := testRepo(t, arkmem.New())
+	snap := backupThroughFake(t, repo, []byte("x"))
+
+	fd := newFakeDaemon(t)
+	const stderr = "rm: can't remove '/data/f': Read-only file system"
+	fd.handle("POST /containers/{id}/wait", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"StatusCode": 1})
+	})
+	fd.handle("GET /containers/{id}/logs", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		hdr := []byte{2, 0, 0, 0, 0, 0, 0, byte(len(stderr))}
+		_, _ = w.Write(append(hdr, stderr...))
+	})
+	var uploads atomic.Int32
+	fd.handle("PUT /containers/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		uploads.Add(1)
+		receiveArchive(make(chan []byte, 1), 0)(w, r)
+	})
+
+	check := func(name string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "could not clear volume") || !strings.Contains(err.Error(), stderr) {
+			t.Errorf("%s returned %v, want the clear failure with rm's message", name, err)
+		}
+	}
+	sink := NewVolumeSink(fd.client, "v")
+	check("Open", sink.Open(context.Background(), ark.SourceMeta{Type: SourceTypeDockerVolume}))
+	_, err := repo.Restore(context.Background(), snap.ID, NewVolumeSink(fd.client, "v"))
+	check("Restore", err)
+	if n := uploads.Load(); n != 0 {
+		t.Errorf("%d archives uploaded after a failed clear, want none", n)
+	}
+	if left := fd.leftover(); len(left) > 0 {
+		t.Errorf("containers left behind: %v", left)
 	}
 }
