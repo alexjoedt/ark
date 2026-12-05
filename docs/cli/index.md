@@ -111,9 +111,25 @@ are the same.
 | `--json`, `-j` | machine-readable output on stdout, logs on stderr |
 | `--verbose`, `-v` | debug logs and progress per file |
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
-| `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; a file writable by the group or by others, or owned by someone other than you or root, exits 2 |
+| `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
 | `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0 |
 | `--concurrency N` | the most repository operations at a time; default twice the CPU count |
+
+### Env file
+
+An env file can set `ARK_PASSWORD_COMMAND`, so ark refuses one that someone else could have
+written. A missing file, a file that doesn't parse, and the files below exit 2 before any variable
+is set:
+
+- a file writable by the group or by others
+- a file owned by someone other than you or root
+- an entry with a NUL byte in its value
+
+Under `sudo`, you're root, so the env file must belong to root: a file of the user who ran `sudo`
+is refused. A file on a file system without Unix permissions, such as FAT, exFAT, or SMB, reports
+every file as writable by all and is refused, and so is a file mounted into a container from a host
+user other than the container's. Copy the file to a Unix file system you own instead.
+`/dev/null` and other character devices skip the check.
 
 ## Environment variables
 

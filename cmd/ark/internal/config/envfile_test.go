@@ -80,3 +80,58 @@ func TestLoadEnvFileRefusesAForeignOwner(t *testing.T) {
 		t.Fatal("foreign-owned file loaded")
 	}
 }
+
+func TestLoadEnvFileRefusesUnsettableEntryBeforeSettingAny(t *testing.T) {
+	t.Setenv("ARK_ENVFILE_TEST", "")
+	os.Unsetenv("ARK_ENVFILE_TEST")
+	p := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(p, []byte("ARK_ENVFILE_TEST=yes\nARK_ENVFILE_NUL=a\x00b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := config.LoadEnvFile(p)
+	if code, _ := exitcode.Of(err); code != exitcode.Usage {
+		t.Fatalf("err %v, exit code %d, want %d", err, code, exitcode.Usage)
+	}
+	if _, set := os.LookupEnv("ARK_ENVFILE_TEST"); set {
+		t.Fatal("variable set from a refused file")
+	}
+}
+
+func TestLoadEnvFileMissingIsUsageError(t *testing.T) {
+	err := config.LoadEnvFile(filepath.Join(t.TempDir(), "missing"))
+	if code, _ := exitcode.Of(err); code != exitcode.Usage {
+		t.Fatalf("err %v, exit code %d, want %d", err, code, exitcode.Usage)
+	}
+}
+
+func TestLoadEnvFileDevNull(t *testing.T) {
+	if err := config.LoadEnvFile(os.DevNull); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreloadEnvFileSpellings(t *testing.T) {
+	other := filepath.Join(t.TempDir(), "missing")
+	for _, args := range [][]string{
+		{"ark", "--env-file", "ENV", "snapshots"},
+		{"ark", "--env-file=ENV", "snapshots"},
+		{"ark", "-env-file", "ENV", "snapshots"},
+		{"ark", "-env-file=ENV", "snapshots"},
+		{"ark", "--env-file", other, "snapshots", "--env-file", "ENV"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Setenv("ARK_ENVFILE_TEST", "")
+			os.Unsetenv("ARK_ENVFILE_TEST")
+			p := writeEnv(t, 0o600)
+			for i, a := range args {
+				args[i] = strings.ReplaceAll(a, "ENV", p)
+			}
+			if err := config.PreloadEnvFile(args); err != nil {
+				t.Fatal(err)
+			}
+			if os.Getenv("ARK_ENVFILE_TEST") != "yes" {
+				t.Fatal("env file not loaded")
+			}
+		})
+	}
+}
