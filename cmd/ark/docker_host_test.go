@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,12 +175,19 @@ func TestDockerHostRefusesSSH(t *testing.T) {
 	}
 
 	t.Setenv("DOCKER_HOST", "ssh://admin@db1")
+	t.Setenv("ARK_REPOSITORY", filepath.Join(t.TempDir(), "missing"))
 	code, _, logs = runCaptureAll(t, "docker", "volumes")
 	if code != 1 || !strings.Contains(logs, "--docker-host") {
 		t.Errorf("variable: exit %d: %q, want 1 naming --docker-host", code, logs)
 	}
 
+	code, _, logs = runCaptureAll(t, "docker", "backup", "pgdata")
+	if code != 1 || !strings.Contains(logs, "ssh://") {
+		t.Errorf("variable before repository: exit %d: %q, want 1 naming ssh://", code, logs)
+	}
+
 	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("ARK_REPOSITORY", "")
 	dir := profileDirFor(t)
 	writeProfile(t, dir, "db", "docker-host: ssh://admin@db1\nbackup:\n  volume: pgdata\n  host: db1\n")
 	code, _, logs = runCaptureAll(t, "docker", "volumes", "-P", "db")

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
+	"github.com/alexjoedt/ark/arkprofile"
 	dockerclient "github.com/moby/moby/client"
 )
 
@@ -29,13 +29,8 @@ type Client struct {
 // and friends, then the default socket. An ssh:// address, given or from
 // DOCKER_HOST, is refused: use unix://, npipe:// or tcp://.
 func NewClient(dockerHost string) (*Client, error) {
-	addr := dockerHost
-	if addr == "" {
-		addr = os.Getenv("DOCKER_HOST")
-	}
-	if isSSH(addr) {
-		return nil, fmt.Errorf("arkdocker: docker host %s: ssh:// is not supported, "+
-			"use unix://, npipe:// or tcp:// in --docker-host or DOCKER_HOST", addr)
+	if err := CheckDockerHost(dockerHost); err != nil {
+		return nil, err
 	}
 	// API version negotiation is on by default, so Docker 20.10 and newer work.
 	opts := []dockerclient.Opt{dockerclient.FromEnv}
@@ -60,8 +55,18 @@ func NewClient(dockerHost string) (*Client, error) {
 	}, nil
 }
 
-func isSSH(addr string) bool {
-	return len(addr) >= 6 && strings.EqualFold(addr[:6], "ssh://")
+// CheckDockerHost refuses an ssh:// address: dockerHost, or DOCKER_HOST when
+// dockerHost is empty. NewClient runs it, so a caller needs it only to fail
+// before other work.
+func CheckDockerHost(dockerHost string) error {
+	addr := dockerHost
+	if addr == "" {
+		addr = os.Getenv("DOCKER_HOST")
+	}
+	if arkprofile.IsSSHDockerHost(addr) {
+		return fmt.Errorf("arkdocker: docker host %s: ssh:// is not supported, use unix://, npipe:// or tcp://", addr)
+	}
+	return nil
 }
 
 // Ping verifies connectivity to the Docker daemon.

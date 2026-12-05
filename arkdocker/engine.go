@@ -96,7 +96,7 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 
 	cli, err := NewClient(e.config.DockerHost)
 	if err != nil {
-		return nil, fmt.Errorf("arkdocker: failed to create docker client: %w", err)
+		return nil, err
 	}
 	cli.logger = e.logger
 	if e.config.HelperImage != "" {

@@ -110,8 +110,9 @@ ark picks the daemon from the first of these that is set:
 ark docker --docker-host tcp://db1:2375 backup postgres_data
 ```
 
-The address takes `unix://`, `npipe://` and `tcp://`. An `ssh://` address is refused, whether it
-comes from the flag, a profile or `DOCKER_HOST`: ark does not open an ssh connection to the daemon.
+Use `unix://`, `npipe://` or `tcp://`. An `ssh://` address is refused, whether it comes from the
+flag, a profile or `DOCKER_HOST`: ark does not open an ssh connection to the daemon. Any other
+address goes to the Docker client as given.
 
 The repository is opened from the machine that runs ark, not from the remote one. The volume data
 travels from the daemon to ark and from there into the repository.

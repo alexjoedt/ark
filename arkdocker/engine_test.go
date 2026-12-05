@@ -467,9 +467,9 @@ func TestNewClientRefusesSSH(t *testing.T) {
 	if _, err := New(nil, WithDockerHost("SSH://admin@db1")); err == nil || !strings.Contains(err.Error(), "ssh://") {
 		t.Errorf("New(WithDockerHost(ssh)) = %v, want a refusal naming ssh://", err)
 	}
-	t.Setenv("DOCKER_HOST", "ssh://admin@db1")
-	if _, err := NewClient(""); err == nil || !strings.Contains(err.Error(), "--docker-host") {
-		t.Errorf("NewClient with DOCKER_HOST=ssh:// = %v, want a refusal naming --docker-host", err)
+	t.Setenv("DOCKER_HOST", " ssh://admin@db1")
+	if _, err := NewClient(""); err == nil || !strings.Contains(err.Error(), "ssh://") {
+		t.Errorf("NewClient with DOCKER_HOST=ssh:// = %v, want a refusal naming ssh://", err)
 	}
 	for _, addr := range []string{"unix:///run/docker.sock", "tcp://127.0.0.1:2375"} {
 		c, err := NewClient(addr)

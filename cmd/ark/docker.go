@@ -82,6 +82,16 @@ func dockerHost(ctx context.Context, cmd *cli.Command) string {
 	return os.Getenv("DOCKER_HOST")
 }
 
+// checkDockerHost refuses an ssh:// daemon address before the repository is
+// opened, so a bad address is not hidden behind a password prompt or a
+// repository error.
+func checkDockerHost(ctx context.Context, cmd *cli.Command) error {
+	if err := arkdocker.CheckDockerHost(dockerHost(ctx, cmd)); err != nil {
+		return fmt.Errorf("docker: %w (set with --docker-host or DOCKER_HOST)", err)
+	}
+	return nil
+}
+
 // openDocker opens the repository and an Engine on the daemon dockerHost
 // names, stopping containers as stop says. The daemon is not contacted until
 // the first call. The caller closes both.
@@ -90,6 +100,9 @@ func openDocker(
 	cmd *cli.Command,
 	stop []arkdocker.Option,
 ) (*arkdocker.Engine, *ark.Repository, error) {
+	if err := checkDockerHost(ctx, cmd); err != nil {
+		return nil, nil, err
+	}
 	repo, err := openRepo(ctx, cmd)
 	if err != nil {
 		return nil, nil, err
@@ -128,6 +141,9 @@ func dockerVolumesCommand() *cli.Command {
 // last snapshot map and is optional: without one configured the map is nil.
 // A configured one still has to open, password included.
 func listVolumes(ctx context.Context, cmd *cli.Command) ([]arkdocker.VolumeInfo, map[string]time.Time, error) {
+	if err := checkDockerHost(ctx, cmd); err != nil {
+		return nil, nil, err
+	}
 	var repo *ark.Repository
 	if uri, _ := repoSetting(cmd.Root(), profileFrom(ctx)); uri != "" {
 		var err error

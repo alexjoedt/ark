@@ -23,7 +23,8 @@ address string.
 - Two places check it. `Profile.Validate` checks the string, so a bad profile exits 2.
   `arkdocker.NewClient` checks the argument and, when the argument is empty, `DOCKER_HOST`, which
   the Docker client would otherwise apply without telling. A bad flag or variable exits 1, as
-  `--docker-host foo` does. `cmd/ark` has no check of its own.
+  `--docker-host foo` does. `cmd/ark` calls `arkdocker.CheckDockerHost` before it opens the repository, so the address error is
+  not hidden behind a repository or password error.
 - Only `ssh://` is refused. Every other scheme still goes to the Docker client, with no allow
   list.
 - A set `DOCKER_HOST=ssh://...` fails; it never falls back to the local socket.

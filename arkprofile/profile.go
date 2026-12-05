@@ -183,7 +183,8 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // comma leaves one. It refuses backup.volume beside a set backup.path,
 // exclude key or backup.source, as [Decode] does, and a volume profile on a
 // remote docker-host (not unix:// or npipe://) without backup.host, since the
-// snapshots record the daemon's machine. An ssh:// docker-host is refused. Every error matches [ErrInvalid].
+// snapshots record the daemon's machine. An ssh:// docker-host is refused.
+// Every error matches [ErrInvalid].
 func (p *Profile) Validate() error {
 	if !validName.MatchString(p.Name) {
 		return invalidf(
@@ -200,7 +201,7 @@ func (p *Profile) Validate() error {
 	if p.Backup.StopTimeout < 0 {
 		return invalidf("backup.stop-timeout %s: want 0 or more", p.Backup.StopTimeout)
 	}
-	if len(p.DockerHost) >= 6 && strings.EqualFold(p.DockerHost[:6], "ssh://") {
+	if IsSSHDockerHost(p.DockerHost) {
 		return invalidf("docker-host %s: ssh:// is not supported, use unix://, npipe:// or tcp://", p.DockerHost)
 	}
 	if err := p.checkVolume(); err != nil {
@@ -277,6 +278,13 @@ func (p *Profile) checkVolume() error {
 			"the host its snapshots record", p.DockerHost)
 	}
 	return nil
+}
+
+// IsSSHDockerHost reports whether the daemon address uses ssh://, which ark
+// refuses. Case and surrounding space are ignored.
+func IsSSHDockerHost(addr string) bool {
+	addr = strings.TrimSpace(addr)
+	return len(addr) >= 6 && strings.EqualFold(addr[:6], "ssh://")
 }
 
 // remoteDockerHost reports whether the daemon address is on another machine:
