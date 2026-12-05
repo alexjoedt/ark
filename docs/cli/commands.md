@@ -357,7 +357,7 @@ ark forget --keep-last 5 --keep-tag pinned
   mount fails the run before the question, and a backup started meanwhile fails, or waits for the
   answer with `--lock-wait`.
 - **No rule.** A policy without a keep rule and without IDs exits 2. `--all` removes every
-  matching snapshot on purpose; it exits 2 beside a `--keep-*` flag, and it ignores the forget
+  matching snapshot on purpose; it exits 2 beside a keep flag, and it ignores the forget
   policy of a profile: `ark forget -P NAME --all` removes every snapshot in the profile's scope
   after the prompt.
 - **Prune.** `--prune`, or `forget.prune` in a profile, runs the prune even when the policy
