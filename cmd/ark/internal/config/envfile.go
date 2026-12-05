@@ -5,8 +5,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
+	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/joho/godotenv"
 )
 
@@ -14,10 +17,33 @@ import (
 // variable. Existing env vars are NOT overwritten — real env vars always win.
 // Uses godotenv, which handles KEY=value, quoted values, export prefixes, and
 // comment/blank lines. Never logs values to protect secrets.
+//
+// A file that someone else could have written is refused before any variable
+// is set, like a profile file (usage error, exit 2): the file can carry
+// ARK_PASSWORD_COMMAND.
 func LoadEnvFile(path string) error {
-	// godotenv.Load does not overwrite existing env vars.
-	if err := godotenv.Load(path); err != nil {
+	f, err := os.Open(path)
+	if err != nil {
 		return fmt.Errorf("env-file: %w", err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("env-file: %w", err)
+	}
+	if err := arkprofile.CheckFile(fi); err != nil {
+		return exitcode.Usagef("env-file %s: %w", path, err)
+	}
+	env, err := godotenv.Parse(f)
+	if err != nil {
+		return fmt.Errorf("env-file: %w", err)
+	}
+	for k, v := range env {
+		if _, set := os.LookupEnv(k); !set {
+			if err := os.Setenv(k, v); err != nil {
+				return fmt.Errorf("env-file: %w", err)
+			}
+		}
 	}
 	return nil
 }

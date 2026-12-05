@@ -111,7 +111,7 @@ are the same.
 | `--json`, `-j` | machine-readable output on stdout, logs on stderr |
 | `--verbose`, `-v` | debug logs and progress per file |
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
-| `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins |
+| `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; a file writable by the group or by others, or owned by someone other than you or root, exits 2 |
 | `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0 |
 | `--concurrency N` | the most repository operations at a time; default twice the CPU count |
 
