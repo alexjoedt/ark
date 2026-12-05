@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,8 +21,9 @@ import (
 const (
 	// shortTimeout stands in for containerTimeout; the slow daemon below
 	// takes several times as long to move a volume.
-	shortTimeout = 50 * time.Millisecond
-	pieceDelay   = 30 * time.Millisecond
+	// The setup calls must fit into it on a loaded machine too.
+	shortTimeout = 250 * time.Millisecond
+	pieceDelay   = 100 * time.Millisecond
 	pieceSize    = 4 << 10
 )
 
@@ -191,10 +193,9 @@ func TestCancelAbortsVolumeStream(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		go func() { <-started; cancel() }()
 
-		// The transport closes the request body on cancel, so the sink
-		// sees a closed pipe rather than the cancellation.
-		if _, err := repo.Restore(ctx, snap.ID, NewVolumeSink(fd.client, "v")); err == nil {
-			t.Fatal("Restore succeeded although its context was cancelled mid-stream")
+		_, err := repo.Restore(ctx, snap.ID, NewVolumeSink(fd.client, "v"))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Restore returned %v, want context.Canceled", err)
 		}
 		if left := fd.leftover(); len(left) > 0 {
 			t.Errorf("containers left behind: %v", left)
@@ -279,5 +280,81 @@ func TestHelperCallsKeepTheTimeout(t *testing.T) {
 				t.Errorf("containers left behind: %v", left)
 			}
 		})
+	}
+}
+
+// TestRestoreReportsWhatEndedTheExtraction lets the daemon refuse the archive
+// midway and checks the restore names the daemon's reason, not the closed
+// pipe the aborted request leaves behind.
+func TestRestoreReportsWhatEndedTheExtraction(t *testing.T) {
+	// More than the server reads of an unread body before it answers, so
+	// the answer arrives while the sink still writes.
+	content := make([]byte, 1<<20)
+	_, _ = rand.Read(content)
+	repo := testRepo(t, arkmem.New())
+	snap := backupThroughFake(t, repo, content)
+
+	fd := newFakeDaemon(t)
+	fd.handle("PUT /containers/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = r.Body.Read(make([]byte, pieceSize))
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"message": "no space left on device"})
+	})
+
+	_, err := repo.Restore(context.Background(), snap.ID, NewVolumeSink(fd.client, "v"))
+	if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Fatalf("Restore returned %v, want the daemon's message", err)
+	}
+	if left := fd.leftover(); len(left) > 0 {
+		t.Errorf("containers left behind: %v", left)
+	}
+}
+
+// TestFailedRestoreContainerFailsReceive hangs the create of the restore
+// container and checks the first entry already fails, so a restore does not
+// fetch the whole snapshot before it reports the failure.
+func TestFailedRestoreContainerFailsReceive(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.client.timeout = shortTimeout
+	fd.handle("POST /containers/create", func(w http.ResponseWriter, r *http.Request) {
+		if cmd, err := createCmd(r); err != nil || cmd == "true" {
+			fd.hang(w, r)
+			return
+		}
+		fd.create(w, r)
+	})
+
+	ctx := context.Background()
+	sink := NewVolumeSink(fd.client, "v")
+	if err := sink.Open(ctx, ark.SourceMeta{Type: SourceTypeDockerVolume}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	entry := ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644, Size: 1}
+	if err := sink.Receive(ctx, entry, strings.NewReader("x")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Receive returned %v, want context.DeadlineExceeded", err)
+	}
+	if err := sink.Close(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Close returned %v, want context.DeadlineExceeded", err)
+	}
+}
+
+// TestCleanupCallsAreBounded hangs the stop and the removal of a helper
+// container whose wait timed out and checks the restore still returns.
+func TestCleanupCallsAreBounded(t *testing.T) {
+	repo := testRepo(t, arkmem.New())
+	snap := backupThroughFake(t, repo, []byte("x"))
+
+	fd := newFakeDaemon(t)
+	fd.client.timeout = shortTimeout
+	fd.handle("POST /containers/{id}/wait", fd.hang)
+	fd.handle("POST /containers/{id}/stop", fd.hang)
+	fd.handle("DELETE /containers/{id}", fd.hang)
+
+	start := time.Now()
+	_, err := repo.Restore(context.Background(), snap.ID, NewVolumeSink(fd.client, "v"))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want context.DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > hangLimit/2 {
+		t.Errorf("returned after %v, the stop and the removal have %v each", d, shortTimeout)
 	}
 }

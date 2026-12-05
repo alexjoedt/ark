@@ -53,10 +53,17 @@ func (s *dockerVolumeSink) Open(ctx context.Context, meta ark.SourceMeta) error 
 	done := make(chan error, 1)
 
 	go func() {
-		err := s.client.extractVolume(ctx, s.volume, pr)
-		// Drain the reader in case the pipeline stopped early.
+		// The reader goes in without its Close: the transport closes a
+		// request body when the request ends, and Receive would then report
+		// a closed pipe instead of what ended the extraction.
+		err := s.client.extractVolume(ctx, s.volume, struct{ io.Reader }{pr})
+		if err != nil {
+			// The next Receive fails with the cause. Draining instead would
+			// fetch the rest of the snapshot for nothing.
+			_ = pr.CloseWithError(err)
+		}
+		// A daemon that answers before the stream ends must not block Receive.
 		_, _ = io.Copy(io.Discard, pr)
-		_ = pr.CloseWithError(err)
 		done <- err
 	}()
 

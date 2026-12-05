@@ -29,6 +29,12 @@ const DefaultHelperImage = "busybox:stable"
 // under the caller's context alone.
 const containerTimeout = 30 * time.Minute
 
+// cleanupTimeout bounds a container stop or removal after the work is over.
+// They run off the caller's context, which may be cancelled by then, so
+// without a bound a daemon that stopped answering would keep a cancelled
+// call from returning.
+const cleanupTimeout = time.Minute
+
 // volumeStream is the tar stream of a volume. Close removes the helper
 // container behind it, so a caller that returns after Close leaves nothing
 // behind.
@@ -293,22 +299,24 @@ func (c *Client) waitContainer(ctx context.Context, containerID string, logger *
 		}
 		return nil
 	case <-ctx.Done():
-		_, _ = c.cli.ContainerStop(
-			context.Background(),
-			containerID,
-			dockerclient.ContainerStopOptions{},
-		)
+		stopCtx, cancel := c.cleanupContext()
+		defer cancel()
+		_, _ = c.cli.ContainerStop(stopCtx, containerID, dockerclient.ContainerStopOptions{})
 		return fmt.Errorf("timed out: %w", ctx.Err())
 	}
 }
 
 // removeContainer force removes a container, best effort, off the caller's context.
 func (c *Client) removeContainer(containerID string) {
-	_, _ = c.cli.ContainerRemove(
-		context.Background(),
-		containerID,
-		dockerclient.ContainerRemoveOptions{Force: true},
-	)
+	ctx, cancel := c.cleanupContext()
+	defer cancel()
+	_, _ = c.cli.ContainerRemove(ctx, containerID, dockerclient.ContainerRemoveOptions{Force: true})
+}
+
+// cleanupContext is the context of a cleanup call. A shortened container
+// timeout shortens it too.
+func (c *Client) cleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), min(c.timeout, cleanupTimeout))
 }
 
 // containerLogs returns the combined stdout and stderr of a container.
