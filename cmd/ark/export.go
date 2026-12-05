@@ -39,7 +39,7 @@ func exportCommand() *cli.Command {
 				return fmt.Errorf("export %s: %w", id, err)
 			}
 
-			var w io.Writer = os.Stdout
+			w := out.Stdout
 			var n countingWriter
 			if file != "" {
 				f, err := os.Create(file)

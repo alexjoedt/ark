@@ -30,14 +30,36 @@ func main() {
 	os.Exit(run(os.Args))
 }
 
+// stopSignals end a run as Ctrl-C does. SIGHUP joins only when ark did not
+// start with it ignored: Notify would undo the ignore that nohup set.
+var stopSignals = func() []os.Signal {
+	sigs := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return sigs
+}()
+
+// sigpipe is notified and never read: a write to a closed stdout or stderr
+// pipe then returns EPIPE instead of killing ark before its defers run, and
+// the commands ark starts still get the default action, which an ignore
+// would hand down to them.
+var sigpipe = make(chan os.Signal, 1)
+
 // run executes the CLI and returns the process exit code. Errors are
 // printed here, once, as the JSON error shape or a plain line on stderr.
 func run(args []string) int {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigpipe, syscall.SIGPIPE)
+	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals...)
 	defer cancel()
 	// After the first signal a second one ends the process, also while a
 	// cleanup hook that ignores the cancel still runs.
 	context.AfterFunc(ctx, cancel)
+	// A closed stdout or stderr pipe cancels the run like a signal; nobody
+	// reads what ark would print about it.
+	ctx, cancelPipe := context.WithCancel(ctx)
+	defer cancelPipe()
+	out.WatchPipe(cancelPipe)
 
 	// Load --env-file before app.Run so the flag env sources see the values.
 	err := config.PreloadEnvFile(args)
@@ -48,6 +70,9 @@ func run(args []string) int {
 	// block drawing over its results or the error line.
 	if pr := activeProgress.Swap(nil); pr != nil {
 		pr.Fail()
+	}
+	if out.PipeBroken() {
+		return exitcode.Failure
 	}
 	if err == nil {
 		return exitcode.OK
@@ -61,7 +86,7 @@ func run(args []string) int {
 			"error": map[string]string{"code": kind, "message": err.Error()},
 		})
 	default:
-		fmt.Fprintf(os.Stderr, "ark: %s\n", err.Error())
+		fmt.Fprintf(out.Stderr, "ark: %s\n", err.Error())
 	}
 	return code
 }
@@ -79,7 +104,7 @@ func runProfiled(ctx context.Context, args []string) error {
 		if err == nil {
 			return stopErr
 		}
-		fmt.Fprintf(os.Stderr, "ark: %s\n", stopErr)
+		fmt.Fprintf(out.Stderr, "ark: %s\n", stopErr)
 	}
 	return err
 }
@@ -300,7 +325,7 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 	case cmd.Bool("quiet"):
 		lvl = slog.LevelError
 	}
-	var w io.Writer = os.Stderr
+	w := out.Stderr
 	if term.IsTerminal(int(os.Stderr.Fd())) {
 		w = clearLine{w}
 	}
@@ -489,7 +514,7 @@ func printer(cmd *cli.Command) *out.Printer {
 
 // outputJSON writes data as indented JSON to stdout.
 func outputJSON(data any) {
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(out.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(data)
 }

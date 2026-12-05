@@ -36,7 +36,7 @@ type Printer struct {
 
 // New builds a Printer on the process streams.
 func New(mode Mode) *Printer {
-	p := NewWriter(mode, os.Stdout, os.Stderr, os.Stdin)
+	p := NewWriter(mode, Stdout, Stderr, os.Stdin)
 	p.tty = term.IsTerminal(int(os.Stderr.Fd())) && term.IsTerminal(int(os.Stdin.Fd()))
 	p.ttyOut = term.IsTerminal(int(os.Stdout.Fd()))
 	p.live = p.ttyOut && term.IsTerminal(int(os.Stderr.Fd()))

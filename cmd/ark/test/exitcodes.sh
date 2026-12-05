@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Drives the built binary against a temp local repository and checks the
 # exit codes ark promises: 2 usage, 3 locked, 4 not found, 5 verify failed,
-# 6 wrong password.
+# 6 wrong password; SIGHUP and a closed output pipe exit 1 and release the
+# lock.
 # Each case runs twice, plain and with --json, where stdout must carry the
 # error shape with the matching code; verify, check and repair index report
 # exit 5 through their result object instead. Run from anywhere; needs go and
@@ -81,6 +82,47 @@ sleep 0.5 # past the lock settle delay of the import
 expect 3 "$locked" -r "$repo" prune --yes
 exec 3>&-
 wait "$held" || true
+
+# a dropped ssh session (SIGHUP) cancels the run like ^C: exit 1, lock gone
+"$ark" -q -r "$repo" import - < "$tmp/fifo" > /dev/null 2>&1 &
+held=$!
+exec 3> "$tmp/fifo"
+for _ in $(seq 50); do
+	if [ -n "$(ls "$repo/locks" 2>/dev/null)" ]; then break; fi
+	sleep 0.1
+done
+kill -HUP "$held"
+set +e
+wait "$held"
+got=$?
+set -e
+exec 3>&-
+if [ "$got" != 1 ] || [ -n "$(ls "$repo/locks")" ]; then
+	echo "FAIL: import after SIGHUP: exit $got, want 1, locks: $(ls "$repo/locks")" >&2
+	fail=1
+else
+	echo "ok: SIGHUP -> 1, lock released"
+fi
+
+# a reader that goes away (SIGPIPE): exit 1, nothing on stderr, lock gone;
+# the archive is far larger than the pipe buffer, so the write hits it
+head -c 4194304 /dev/urandom > "$src/big"
+big=$("$ark" --json -r "$repo" backup "$src" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+{
+	set +e
+	"$ark" -r "$repo" export "$big" 2> "$tmp/export.err"
+	echo $? > "$tmp/export.code"
+} | head -c 100 > /dev/null
+got=$(cat "$tmp/export.code")
+if [ "$got" != 1 ] || [ -s "$tmp/export.err" ] || [ -n "$(ls "$repo/locks")" ]; then
+	echo "FAIL: export | head: exit $got, want 1, stderr: $(cat "$tmp/export.err")" >&2
+	fail=1
+else
+	echo "ok: export | head -> 1, silent, lock released"
+fi
+"$ark" -q -r "$repo" forget --yes "$big"
+rm "$src/big"
+expect 0 "j['packs_deleted'] >= 0" -r "$repo" prune --yes
 
 # a healthy repository repairs its index and exits 0; it indexes every stored
 # pack, whatever the cases above left

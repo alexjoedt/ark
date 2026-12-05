@@ -129,13 +129,13 @@ func mountCommand() *cli.Command {
 
 // unmount ends the mount after Ctrl-C. A busy mount keeps serving and the
 // unmount is retried until it succeeds or someone else unmounts: exiting
-// would leave a dead mountpoint behind. A second Ctrl-C or SIGTERM gives up
+// would leave a dead mountpoint behind. A second stop signal gives up
 // and returns an error. It is caught here rather than left to the runtime:
 // a process started with SIGINT ignored, as a background job of a script is,
 // gets SIG_IGN back once main's NotifyContext stops.
 func unmount(srv *fuse.Server, served <-chan struct{}, notef func(string, ...any), dir string) error {
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sig, stopSignals...)
 	defer signal.Stop(sig)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

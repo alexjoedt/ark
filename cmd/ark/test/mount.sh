@@ -2,8 +2,8 @@
 # Mounts a local repository with two snapshots and checks the mount against
 # ark restore: every snapshot's tree, mode, size and mtime, a read of a large
 # file at a random offset, the sources/ and tags/ layout with latest,
-# that SIGINT unmounts and leaves no lock behind, and that a second SIGINT
-# quits a busy mount. Linux only; needs go, fuse3 (fusermount3) and
+# that SIGINT and SIGHUP unmount and leave no lock behind, and that a second
+# SIGINT quits a busy mount. Linux only; needs go, fuse3 (fusermount3) and
 # /dev/fuse. Run from anywhere.
 set -eu
 
@@ -168,4 +168,14 @@ fusermount3 -u "$mnt" 2>/dev/null || true
 locks=$(ls -A "$repo/locks")
 [ -z "$locks" ] || bad "locks left after quitting a busy mount: $locks"
 if [ "$fail" = "$before" ]; then echo "ok: a second SIGINT quits a busy mount"; fi
+
+# A dropped ssh session sends SIGHUP: it unmounts like SIGINT.
+before=$fail
+start
+stop HUP
+[ "$code" = 0 ] || bad "ark mount exited $code after SIGHUP, want 0"
+if mountpoint -q "$mnt"; then bad "$mnt is still mounted after SIGHUP"; fi
+locks=$(ls -A "$repo/locks")
+[ -z "$locks" ] || bad "locks left after SIGHUP: $locks"
+if [ "$fail" = "$before" ]; then echo "ok: SIGHUP unmounts and leaves no lock"; fi
 [ "$fail" = 0 ]

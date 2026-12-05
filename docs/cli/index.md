@@ -202,4 +202,10 @@ it was read, or was swapped before it was opened, is left out or stored as far a
 and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it saw such
 entries prints the same lines before its error. `restore` with skipped entries still exits 0.
 
+Ctrl-C, SIGTERM and SIGHUP, which a dropped ssh session sends, stop the command the same way: it
+releases its lock, `docker` restarts the containers it stopped, and ark exits 1. `mount` unmounts
+and exits 0. A second signal quits at once. Started with SIGHUP ignored, as `nohup` does, ark keeps running
+through it. When the reader of stdout or stderr goes away, as in `ark export ID | head`, the
+command stops the same way and exits 1 without an error line.
+
 [Troubleshooting](../troubleshooting.md) lists the common errors by message.

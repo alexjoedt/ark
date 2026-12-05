@@ -66,11 +66,12 @@ sources/
 
 ## Unmount
 
-Press Ctrl-C in the shell that runs `ark mount`.
+Press Ctrl-C in the shell that runs `ark mount`. SIGTERM and SIGHUP, which a dropped ssh session
+sends, unmount the same way.
 
 If a process still uses the mount, for example a shell whose working directory is inside it, ark
 keeps serving and tries again every second. Leave the directory, and the unmount goes through. A
-second Ctrl-C, or SIGTERM, quits at once with exit code 1 and leaves the mount point for you to
+second Ctrl-C, SIGTERM or SIGHUP quits at once with exit code 1 and leaves the mount point for you to
 unmount by hand.
 
 ## Mount and prune
