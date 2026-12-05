@@ -43,7 +43,7 @@ type Backend struct {
 func New(dir string) (*Backend, error) {
 	root, err := os.Open(dir)
 	if err != nil {
-		return nil, fmt.Errorf("arklocal: open backend directory %s: %w", dir, err)
+		return nil, fmt.Errorf("arklocal: open backend directory: %w", err)
 	}
 	if fi, err := root.Stat(); err != nil || !fi.IsDir() {
 		_ = root.Close()

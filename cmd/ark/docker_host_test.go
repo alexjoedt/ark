@@ -166,6 +166,20 @@ func TestDockerVolumesNeedsNoRepository(t *testing.T) {
 	}
 }
 
+func TestDockerVolumesWithoutRepositoryYet(t *testing.T) {
+	// a configured location that holds no repository only costs the column:
+	// the command gets as far as the daemon, which is unreachable here
+	empty := t.TempDir()
+	t.Setenv("ARK_PASSWORD", "")
+	for _, repo := range []string{filepath.Join(empty, "missing"), empty} {
+		t.Setenv("ARK_REPOSITORY", repo)
+		code, _, logs := runCaptureAll(t, "docker", "--docker-host", "tcp://127.0.0.1:2", "volumes")
+		if code != 1 || !strings.Contains(logs, "holds no repository") || !strings.Contains(logs, "docker volumes:") {
+			t.Errorf("%s: exit %d: %q, want the warning and the daemon error", repo, code, logs)
+		}
+	}
+}
+
 func TestDockerHostRefusesSSH(t *testing.T) {
 	t.Setenv("ARK_REPOSITORY", "")
 	t.Setenv("DOCKER_HOST", "")

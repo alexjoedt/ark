@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	"github.com/urfave/cli/v3"
@@ -142,8 +145,9 @@ func dockerVolumesCommand() *cli.Command {
 }
 
 // listVolumes asks the daemon for the volumes. The repository feeds only the
-// last snapshot map and is optional: without one configured the map is nil.
-// A configured one still has to open, password included.
+// last snapshot map and is optional: without one configured, or with none at
+// the configured location yet, the map is nil. One that exists still has to
+// open, password included.
 func listVolumes(ctx context.Context, cmd *cli.Command) ([]arkdocker.VolumeInfo, map[string]time.Time, error) {
 	if err := checkDockerHost(ctx, cmd); err != nil {
 		return nil, nil, err
@@ -151,10 +155,15 @@ func listVolumes(ctx context.Context, cmd *cli.Command) ([]arkdocker.VolumeInfo,
 	var repo *ark.Repository
 	if uri, _ := repoSetting(cmd.Root(), profileFrom(ctx)); uri != "" {
 		var err error
-		if repo, err = openRepo(ctx, cmd); err != nil {
+		repo, err = openRepo(ctx, cmd)
+		switch {
+		case err != nil && noRepository(uri, err):
+			printer(cmd).Warnf("%s holds no repository, the last snapshots are left out", uri)
+		case err != nil:
 			return nil, nil, err
+		default:
+			defer repo.Close()
 		}
-		defer repo.Close()
 	}
 	c, err := arkdocker.NewClient(dockerHost(ctx, cmd))
 	if err != nil {
@@ -178,6 +187,21 @@ func listVolumes(ctx context.Context, cmd *cli.Command) ([]arkdocker.VolumeInfo,
 		return nil, nil, fmt.Errorf("docker volumes: %w", err)
 	}
 	return vols, lastVolumeSnapshots(snaps, host), nil
+}
+
+// noRepository reports whether err, from opening the repository at uri, says
+// that there is none yet: never initialized, or a local directory that is
+// missing.
+func noRepository(uri string, err error) bool {
+	if errors.Is(err, ark.ErrNotInitialized) {
+		return true
+	}
+	dir, ok := arkuri.LocalPath(uri)
+	if !ok {
+		return false
+	}
+	_, err = os.Stat(dir)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // printVolumes lists vols. last is nil without a repository: the LAST

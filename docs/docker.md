@@ -167,7 +167,8 @@ A profile with a remote `docker-host` must set `backup.host`. See
   library can write it, is never picked as a parent. `ark docker volumes` shows it as the last
   snapshot only while the host has no snapshot of its own.
 - **`ark docker volumes --json`.** `last_snapshot` is `null` for a volume that was never backed
-  up. The field is absent when no repository is configured. A repository that is configured must
-  open, or the command fails.
+  up. The field is absent when no repository is configured, or when the configured location
+  holds none yet; the second case prints a warning. A repository that exists must open, or the
+  command fails.
 - **Restoring another type.** `ark docker restore` refuses a snapshot whose source type isn't
   `docker-volume`.

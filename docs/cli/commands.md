@@ -498,7 +498,8 @@ The daemon comes from `--docker-host`, else a profile's `docker-host`, else `DOC
 ### docker volumes
 
 Lists the volumes with driver and mount point. When a repository is configured, it adds the last
-snapshot of each volume. `--host NAME` names the host whose snapshots count.
+snapshot of each volume. A configured location that holds no repository yet prints a warning and
+the list without that column. `--host NAME` names the host whose snapshots count.
 
 ### docker backup
 
