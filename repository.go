@@ -198,6 +198,10 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 // It takes the exclusive lock. The new key file is written before the old
 // one is deleted: when the write fails the old password still opens the
 // repository, when the delete fails both do and the error says so.
+//
+// It refuses, and writes nothing, when the new key file could be one that
+// Open does not reach: with 1000 key files in the repository, or for a
+// password with 20 key files sealed under a password.
 func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 	if err := pw.validate(); err != nil {
 		return err
@@ -213,13 +217,28 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 	}
 	// The new key file stands beside the old one until the delete, and Open
 	// refuses more than maxKeyObjects.
-	var keys int
-	if err := r.backend.List(ctx, KeyFile, func(BlobInfo) error { keys++; return nil }); err != nil {
+	var names []string
+	err = r.backend.List(ctx, KeyFile, func(info BlobInfo) error { names = append(names, info.Name); return nil })
+	if err != nil {
 		return fmt.Errorf("ark: failed to list key files: %w", err)
 	}
-	if keys >= maxKeyObjects {
-		return fmt.Errorf("ark: the repository holds %d key files and no reader takes more than %d: "+
-			"delete the ones no password opens first", keys, maxKeyObjects)
+	if len(names) >= maxKeyObjects {
+		return fmt.Errorf("ark: the repository holds %d key files and one more would exceed the %d a reader "+
+			"takes: delete the ones no password opens first", len(names), maxKeyObjects)
+	}
+	// The name of the new key file is random and Open runs argon2id for the
+	// first maxKDFRuns in listing order only: one more than that, and the new
+	// password may open nothing once the old key file is gone.
+	if !pw.none {
+		runs, err := kdfKeyFiles(ctx, r.backend, names)
+		if err != nil {
+			return err
+		}
+		if runs >= maxKDFRuns {
+			return fmt.Errorf("ark: the repository holds %d key files sealed under a password and Open tries "+
+				"only the first %d, so the new one might not be tried: delete the ones no password opens first",
+				runs, maxKDFRuns)
+		}
 	}
 	name, err := putKeyFile(ctx, r.backend, r.codec, r.key, pw)
 	if err != nil {

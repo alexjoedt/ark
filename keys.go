@@ -188,8 +188,9 @@ var errStopList = errors.New("stop listing")
 // repository that holds more. A key file this build does not read is passed
 // over, so a later kind of key file beside one of this build locks nobody
 // out. argon2id runs for at most maxKDFRuns key files; the ones after that
-// are not tried. When nothing opens, the error says how many were passed over
-// or left untried.
+// are not tried, and nothing behind the first of them is read. When nothing
+// opens for a reason another key file could change, the error says how many
+// were passed over and how many were left out.
 //
 // A key that opens but is bound to other bytes is ErrCorruptConfig: the config
 // was changed, or the key file belongs to another repository. The config's
@@ -231,9 +232,9 @@ func loadMasterKey(
 	// foreign key, then a password or no-password mismatch, then an
 	// unreadable header.
 	var failed, untried bool
-	var runs, skipped int
+	var runs, skipped, left int
 	var changed, unbound, unknown, foreign, mismatch, unsupported error
-	for _, name := range names {
+	for i, name := range names {
 		kf, err := readKeyFile(ctx, b, name)
 		if errors.Is(err, ErrNotFound) {
 			continue // replaced by ChangePassword since the listing
@@ -258,7 +259,7 @@ func loadMasterKey(
 			// Past the cap nothing more can open: pw is a password here,
 			// and every key file left either needs a run or is not for it.
 			if runs == maxKDFRuns {
-				untried = true
+				untried, left = true, len(names)-i
 				break
 			}
 			runs++
@@ -299,13 +300,37 @@ func loadMasterKey(
 	default:
 		return nil, "", fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
+	// A changed config or a key without a binding is the whole cause: the
+	// password opened that key file, and no other key file changes it.
+	if changed != nil || unbound != nil {
+		return nil, "", err
+	}
 	if untried {
-		err = fmt.Errorf("%w; only the first %d key files were tried", err, maxKDFRuns)
+		err = fmt.Errorf("%w; only the first %d key files were tried, key files left out: %d",
+			err, maxKDFRuns, left)
 	}
 	if skipped > 0 {
 		err = fmt.Errorf("%w; key files that this build does not read were passed over: %d", err, skipped)
 	}
 	return nil, "", err
+}
+
+// kdfKeyFiles returns how many of the key files names Open runs argon2id
+// for when it is given a password: the ones this build reads that are sealed
+// under one.
+func kdfKeyFiles(ctx context.Context, b Backend, names []string) (int, error) {
+	var n int
+	for _, name := range names {
+		kf, err := readKeyFile(ctx, b, name)
+		switch {
+		case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnsupportedFormat):
+		case err != nil:
+			return 0, err
+		case kf.KDF != kdfNone:
+			n++
+		}
+	}
+	return n, nil
 }
 
 // readKeyFile reads and validates the header of the key file name. A header

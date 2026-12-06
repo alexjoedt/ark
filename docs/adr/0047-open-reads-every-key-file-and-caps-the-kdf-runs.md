@@ -30,10 +30,13 @@ file's header costs one `Get` of at most 64 KiB.
   the format a reader passes over when it refuses it, because another key file may open the
   repository, and a later kind of key file must not lock out the build that cannot read it.
 - argon2id runs for at most 20 key files, in listing order. The ones after that are not tried.
-  A key file with `none` costs no run and does not count.
+  A key file with `none` costs no run and does not count. A change to a password refuses to add
+  a key file to a repository that holds 20 sealed under a password: its name is random, so it
+  could be the 21st, and the new password would open nothing once the old key file is deleted.
 - `Open` logs nothing and warns of nothing. When no key file opens, the error keeps its class
-  and adds how many key files were passed over, and that only the first 20 were tried when the
-  runs were used up.
+  and adds how many key files were passed over, and when the runs were used up that only the
+  first 20 were tried and how many were left out. An error about a changed config or a key file
+  without a binding gets no such note: no other key file changes it.
 - The order of the errors when nothing opens stays as it was.
 
 - Not 20 objects in `keys/` as a rule for every writer, because a build of version 1 cannot hold
@@ -46,11 +49,13 @@ file's header costs one `Get` of at most 64 KiB.
 
 A password whose key file is the 21st that asks for a run still does not open the repository;
 the error says that only 20 were tried. ark writes one key file and replaces it on a password
-change, so a repository reaches that only through files someone else stored.
+change, so a repository reaches that only through files someone else stored, or through old key
+files that a failed delete left behind. A password change then refuses until they are deleted.
 
 A storage attacker can still make `Open` read 1000 small objects and run argon2id 20 times, and
 can still delete every key file. Neither is new.
 
 `docs/format.md` states both numbers under "Key file". `TestOpenPassesOverKeyFilesItDoesNotRead`,
 `TestOpenRunsTheKDFForAtMostTwentyKeyFiles` and `TestOpenReadsAtMostAThousandKeyFiles` pin them,
-`TestOpenRejectsUnknownKeyFiles` what `Open` returns when no key file can be tried.
+`TestOpenRejectsUnknownKeyFiles` what `Open` returns when no key file can be tried,
+`TestChangePasswordStoresNoKeyFileOpenMightNotTry` the refusal of a 21st.

@@ -392,10 +392,12 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   file beside one this build reads locks nobody out.
 - argon2id runs for at most 20 key files. The ones after that aren't tried, so a password whose
   key file comes later in the listing doesn't open the repository. A key file with `none` costs
-  no run and doesn't count.
+  no run and doesn't count. A writer stores no key file sealed under a password in a repository
+  that holds 20 of them: the name is random, so the new one could be the 21st.
 - The first key file that opens and is bound to the config wins.
-- When none opens, the error names how many key files were passed over, and says so when the
-  20 runs were used up. Only when no key file was tried at all is the error the
+- When none opens, the error names how many key files were passed over and, when the 20 runs
+  were used up, how many were left out behind them. An error about a changed config or a key
+  file without a binding names neither. Only when no key file was tried at all is the error the
   `ErrUnsupportedFormat` of a passed-over key file.
 
 | Key | Type | Optional | Content |

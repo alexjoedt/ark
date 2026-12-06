@@ -464,10 +464,17 @@ func TestOpenRunsTheKDFForAtMostTwentyKeyFiles(t *testing.T) {
 		repo.Close()
 	})
 	t.Run("the twenty-first is not tried", func(t *testing.T) {
-		b := &readBackend{Backend: place(t, 20)}
+		keys := place(t, 20)
+		// Nothing behind the cap is read, so the error counts what is left
+		// there and does not call it passed over.
+		for _, body := range unreadKeyFiles {
+			keys.put(t, []byte(body))
+		}
+		b := &readBackend{Backend: keys}
 		_, err := ark.Open(ctx, b, pw)
-		if !errors.Is(err, ark.ErrWrongPassword) || !strings.Contains(err.Error(), "first 20 key files") {
-			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap", err)
+		if !errors.Is(err, ark.ErrWrongPassword) || !strings.Contains(err.Error(), "first 20 key files") ||
+			!strings.Contains(err.Error(), "left out: 4") || !strings.Contains(err.Error(), "passed over: 20") {
+			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap, 4 left out and 20 passed over", err)
 		}
 		var keyReads int
 		for _, h := range b.reads {
@@ -478,6 +485,18 @@ func TestOpenRunsTheKDFForAtMostTwentyKeyFiles(t *testing.T) {
 		// 20 tried, the 20 between them, and the one that met the cap.
 		if keyReads != 41 {
 			t.Errorf("Open read %d key files, want 41", keyReads)
+		}
+	})
+	t.Run("a changed config is the whole error", func(t *testing.T) {
+		b, own, foreign := keyRepo(t, pw)
+		b.order = append(b.order, own)
+		for range 20 {
+			b.put(t, foreign)
+		}
+		putObject(t, b, ark.ConfigFile, "config", append(readObject(t, b, ark.ConfigFile, "config"), '\n'))
+		_, err := ark.Open(ctx, b, pw)
+		if !errors.Is(err, ark.ErrCorruptConfig) || strings.Contains(err.Error(), "key files") {
+			t.Errorf("Open = %v, want ErrCorruptConfig without a note on the key files", err)
 		}
 	})
 	t.Run("no password runs no KDF", func(t *testing.T) {
@@ -523,6 +542,44 @@ func TestOpenReadsAtMostAThousandKeyFiles(t *testing.T) {
 	}
 	if n := len(keyFiles(t, b.Backend)); n != 1000 {
 		t.Errorf("the repository holds %d key files after the refusal, want 1000", n)
+	}
+}
+
+// TestChangePasswordStoresNoKeyFileOpenMightNotTry: the new key file gets a
+// random name, so with 20 that ask for a run it could be the 21st in the
+// listing, and the new password would open nothing once the old one is gone.
+func TestChangePasswordStoresNoKeyFileOpenMightNotTry(t *testing.T) {
+	ctx := context.Background()
+	pw := ark.NewPassword("secret")
+	b, own, foreign := keyRepo(t, pw)
+	for range 19 {
+		b.put(t, foreign)
+	}
+	b.order = append(b.order, own)
+	repo, err := ark.Open(ctx, b, pw)
+	if err != nil {
+		t.Fatalf("Open with 20 key files: %v", err)
+	}
+	defer repo.Close()
+
+	if err := repo.ChangePassword(ctx, ark.NewPassword("next")); err == nil ||
+		!strings.Contains(err.Error(), "20 key files sealed under a password") {
+		t.Errorf("ChangePassword with 20 key files that ask for a run = %v, want a refusal", err)
+	}
+	if n := len(keyFiles(t, b.Backend)); n != 20 {
+		t.Errorf("the repository holds %d key files after the refusal, want 20", n)
+	}
+	if _, ok := keyFiles(t, b.Backend)[own]; !ok {
+		t.Error("the refusal deleted the key file the repository was opened with")
+	}
+	// A key file without a password costs no run and is always reached.
+	if err := repo.ChangePassword(ctx, ark.NoPassword()); err != nil {
+		t.Errorf("ChangePassword to no password with 20 key files: %v", err)
+	}
+	if again, err := ark.Open(ctx, b.Backend, ark.NoPassword()); err != nil {
+		t.Errorf("Open with no password after the change: %v", err)
+	} else {
+		again.Close()
 	}
 }
 
