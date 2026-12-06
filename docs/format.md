@@ -18,8 +18,9 @@ The `config` object carries `version`.
 - Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
   1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
   unless the user turns it on.
-- A later release changes version 1 only in ways an earlier build refuses or never reads, see
-  [How version 1 grows](#how-version-1-grows). Anything else is another format version.
+- A later release changes version 1 only in ways an earlier build refuses, never reads, or
+  carries without giving it a meaning, see [How version 1 grows](#how-version-1-grows). Anything
+  else is another format version.
 - ark doesn't migrate an older format. Create a new repository with `ark init` and back up again.
 
 ## Errors
@@ -584,8 +585,9 @@ in `required_to_write` leaves it to an earlier build to read.
   `required` needs no entry in `required_to_write`.
 - The object has no other key, and no object of the format has a place for keys that a reader
   passes over: a reader refuses every key it has no field for, see
-  [What a reader refuses](#what-a-reader-refuses). What an earlier build can ignore goes into a
-  label under `ark/`, an extended attribute, or a namespace of its own.
+  [What a reader refuses](#what-a-reader-refuses). What an earlier build need not understand goes
+  into a label under `ark/`, an extended attribute, or a namespace of its own.
+  [How version 1 grows](#how-version-1-grows) says what an earlier build does with each.
 - `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
   only, since it can't know what the handle is used for.
 - Every operation that takes a lock reads it again with one `Get`, once it holds the lock (see
@@ -991,9 +993,10 @@ repository beside a `v1.1.0` build. Such a release keeps four rules:
 - The self-timeout only goes down. A `v1.1.0` build counts a lock as stale once its `time` is
   30m0s old, so a later holder aborts once its lock has gone 22m30s without a write, or sooner,
   as [Refreshing](#refreshing) says.
-- The margin is never relaxed. A higher stale age or a lower self-timeout widens the margin
-  between later builds only. Beside a `v1.1.0` build it stays 7m30s, and so does what the clocks
-  of the hosts may differ by.
+- The margin is never relaxed. Between two builds it is the stale age of the one less the
+  self-timeout of the other, so the two rules above keep it at 7m30s or more in every pair,
+  beside a `v1.1.0` build too. The smallest margin among the builds that share a repository sets
+  what the clocks of the hosts may differ by.
 - An operation's lock only gets stricter. One that takes the shared lock may take the exclusive
   lock in a later build, and one that takes none may take one, never the other way round: a
   `v1.1.0` operation relies on what the classes under
@@ -1116,14 +1119,17 @@ repository beside every other.
 | a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type |
 | a type byte, a flag bit, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
 | a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
-| a label under `ark/`, an extended attribute | keeps it with the snapshot and gives it no meaning |
+| a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
+| an extended attribute | keeps it with the entry and gives it no meaning, but hands it on like any other: a restore sets it on the restored file, an export writes it as a `SCHILY.xattr.` record |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
 | a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
 
 - A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
   added only where earlier builds have to stop. What they may ignore goes into the three places
   of the table that they never read or give no meaning: a namespace, a label under `ark/`, an
-  extended attribute.
+  extended attribute. An extended attribute doesn't stay in the repository: an earlier build sets
+  it on every file it restores and writes it into every tar it exports, so it holds only what may
+  leave with the file.
 - A later format byte keeps the envelope of a [sealed object](#sealed-objects): one byte, the
   nonce, XChaCha20-Poly1305 under the same key, and the same associated data. Only then does the
   tag verify for an earlier build, which tells a later codec from damage by nothing else. `0x01`

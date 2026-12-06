@@ -17,9 +17,9 @@ There are no migrations. A repository that an older format wrote has to be creat
 `ark init` on a new location and back up again. A build refuses a repository of another format
 version with a clear error instead of misreading it.
 
-The format version changes only when it has to: when an older build would misread a repository,
-or when a newer build needs a field unconditionally. A key added to a stored object keeps the
-number, and an older build refuses that object.
+The format version changes only when it has to: when no move in
+[How version 1 grows](format.md#how-version-1-grows) can carry the change. A key added to a
+stored object keeps the number, and an older build refuses that object.
 
 ## From v1.1.0
 
