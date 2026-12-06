@@ -182,6 +182,12 @@ Every entry gets its stored mtime, a symlink its own and not that of its target.
 that can't set the time of a symlink leaves the link at the time of the restore, and the restore
 succeeds.
 
+A snapshot stores the content of a sparse file, zeros included, and not where its holes were. The
+restore finds them again: it doesn't write a run of zeros that fills a block of 4096 bytes, so the
+file system leaves a hole there. The content is the same; the holes can lie elsewhere than in the
+source, and a file of zeros that had no hole comes back with one. `ark docker restore` writes
+through tar in a container and restores such a file dense.
+
 The directory the snapshot was taken of comes back too, with its mode, owner, mtime and extended
 attributes, when the restore creates `<dest>`. A `<dest>` that already exists keeps its own, `/`
 included, and so does every `<dest>` of a restore with `--path`. Parent directories that the

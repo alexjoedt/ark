@@ -1,6 +1,8 @@
 package arkfs
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -64,6 +66,10 @@ type dirMeta struct {
 // attributes, is restored onto root only when Open made root: a directory
 // that was there before, "/" included, keeps its own. Parents that Open makes
 // on the way get the mode 0755 under the umask.
+//
+// A run of zeros that fills a block of 4096 bytes is not written, so the file
+// system leaves a hole there: a snapshot stores the content of a sparse file,
+// not where its holes were.
 //
 // Times are restored best effort, a symlink's own included. A filesystem
 // that cannot set the time of a symlink leaves it at the time of the restore.
@@ -272,7 +278,9 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 		}
 	}()
 	if r != nil {
-		if _, err := io.Copy(f, r); err != nil {
+		w := sparseWriter{f: f}
+		_, err := io.Copy(&w, r)
+		if err = cmp.Or(err, w.finish()); err != nil {
 			_ = f.Close()
 			return fmt.Errorf("arkfs: write %s: %w", path, err)
 		}
@@ -290,6 +298,62 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 		return fmt.Errorf("arkfs: rename %s: %w", path, err)
 	}
 	return nil
+}
+
+// holeBlock is the unit a write is checked in for zeros, the block size of
+// most file systems: a shorter run of zeros takes up its block anyway.
+const holeBlock = 4096
+
+var zeroBlock [holeBlock]byte
+
+// sparseWriter writes the content of a new, empty file and leaves a hole
+// where the content has a block of zeros: it writes none of them, only what
+// lies between, at its offset. What a file was never given reads as zeros, so
+// the content is the same, and a file system without holes stores the zeros
+// itself. A snapshot stores no holes; this finds them again.
+type sparseWriter struct {
+	f    *os.File
+	off  int64 // where the next byte of the content goes
+	hole bool  // the content so far ends in zeros that were not written
+}
+
+func (w *sparseWriter) Write(p []byte) (int, error) {
+	data := 0 // start of the blocks seen and not yet written
+	flush := func(end int) error {
+		if end == data {
+			return nil
+		}
+		_, err := w.f.WriteAt(p[data:end], w.off+int64(data))
+		return err
+	}
+	for i := 0; i < len(p); i += holeBlock {
+		b := p[i:min(i+holeBlock, len(p))]
+		if b[0] != 0 || !bytes.Equal(b, zeroBlock[:len(b)]) {
+			continue
+		}
+		if err := flush(i); err != nil {
+			return data, err
+		}
+		data = i + len(b)
+	}
+	if err := flush(len(p)); err != nil {
+		return data, err
+	}
+	if len(p) > 0 {
+		w.hole = data == len(p)
+	}
+	w.off += int64(len(p))
+	return len(p), nil
+}
+
+// finish gives the file its size when the content ends in a hole, with the
+// last zero written: a write past the end extends a file on every system.
+func (w *sparseWriter) finish() error {
+	if !w.hole {
+		return nil
+	}
+	_, err := w.f.WriteAt([]byte{0}, w.off-1)
+	return err
 }
 
 // renameOnto gives the file tmp of the directory dirfd the name name and
