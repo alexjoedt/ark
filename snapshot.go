@@ -31,13 +31,15 @@ type Snapshot struct {
 	Writer string
 
 	// Warnings lists the entries the backup dropped or stored as read because
-	// they changed while it ran, one error per entry in walk order, naming
-	// its path and wrapping ErrEntryChanged. The backup also logs each one
-	// when it sees it. Before them come the entries stored without an
-	// extended attribute under ReservedXattrPrefix, one error per entry in
-	// walk order, wrapping ErrReservedXattr; Import lists only these. Only
-	// the snapshot Backup or Import returns carries it; the repository
-	// stores the count in Stats.Warnings, so Snapshots returns it nil.
+	// they changed while it ran, wrapping ErrEntryChanged, and the entries
+	// stored without an extended attribute under ReservedXattrPrefix,
+	// wrapping ErrReservedXattr: one error per entry in walk order, naming
+	// its path. An entry stored as read and without such an attribute has one
+	// error that wraps both; a dropped entry has the first only. Import lists
+	// the second kind only. The backup also logs each changed entry when it
+	// sees it. Only the snapshot Backup or Import returns carries it; the
+	// repository stores the count in Stats.Warnings, so Snapshots returns it
+	// nil.
 	Warnings []error
 }
 
@@ -60,7 +62,8 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // backup dropped or stored as read because they changed while it ran
 // (ErrEntryChanged); a dropped one counts nowhere else. It also counts the
 // entries stored without an extended attribute the source yielded under
-// ReservedXattrPrefix (ErrReservedXattr).
+// ReservedXattrPrefix (ErrReservedXattr). An entry counts once, also when
+// both hold for it.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
 // bytes of the regular files, so the content of a hardlinked file counts once.

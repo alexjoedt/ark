@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"strings"
@@ -71,6 +72,47 @@ func TestBackupDropsAReservedXattrWithAWarning(t *testing.T) {
 	wantReservedDropped(t, repo, snap, 2)
 	if w := snap.Warnings[1].Error(); !strings.Contains(w, `a: `) || !strings.Contains(w, `["ark/" "ark/later"]`) {
 		t.Errorf("the warning for a is %q, want its path and both names", w)
+	}
+}
+
+// An entry with a reserved xattr that also changed gets one warning: a dropped
+// one is not stored, so nothing says it was stored without the attribute, and
+// a torn one wraps both reasons.
+func TestBackupWarnsOnceForAChangedEntryWithAReservedXattr(t *testing.T) {
+	reserved := map[string][]byte{ark.ReservedXattrPrefix + "later": {1}}
+	gone := changeFile("gone", "outside bytes")
+	gone.info.Xattrs = reserved
+	gone.openErr = fmt.Errorf("swapped for a symlink: %w", ark.ErrEntryChanged)
+	torn := changeFile("torn", "half")
+	torn.info.Xattrs = reserved
+	torn.closeErr = fmt.Errorf("rewritten while read: %w", ark.ErrEntryChanged)
+	whole := changeFile("whole", "full")
+	whole.info.Xattrs = reserved
+
+	for _, concurrent := range []bool{false, true} {
+		repo := openRepo(t, arkmem.New())
+		src := &changeSource{concurrent: concurrent, entries: []changeEntry{gone, torn, whole}}
+		snap, err := repo.Backup(context.Background(), src)
+		if err != nil {
+			t.Fatalf("Backup: %v", err)
+		}
+		if len(snap.Warnings) != 3 || snap.Stats.Warnings != 3 {
+			t.Fatalf("concurrent=%v: %d warnings, %d counted, want one per entry: %v",
+				concurrent, len(snap.Warnings), snap.Stats.Warnings, snap.Warnings)
+		}
+		for i, want := range []struct {
+			path              string
+			changed, reserved bool
+		}{{"gone", true, false}, {"torn", true, true}, {"whole", false, true}} {
+			w := snap.Warnings[i]
+			if !strings.HasPrefix(w.Error(), want.path+": ") || errors.Is(w, ark.ErrEntryChanged) != want.changed ||
+				errors.Is(w, ark.ErrReservedXattr) != want.reserved {
+				t.Errorf("concurrent=%v: warning %d = %v, want %+v", concurrent, i, w, want)
+			}
+		}
+		if _, stored := snapshotPaths(t, repo, snap.ID)["gone"]; stored {
+			t.Errorf("concurrent=%v: the dropped entry is stored", concurrent)
+		}
 	}
 }
 

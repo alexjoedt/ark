@@ -64,7 +64,8 @@ var (
 	// yielded with an extended attribute under [ReservedXattrPrefix]. The
 	// backup or import goes on and stores the entry without that attribute
 	// and with every other one, lists the entry in Snapshot.Warnings and
-	// counts it in SnapshotStats.Warnings.
+	// counts it in SnapshotStats.Warnings. An entry the backup leaves out
+	// because it changed is listed for ErrEntryChanged only.
 	ErrReservedXattr = errors.New("ark: extended attribute name is reserved")
 
 	// ErrCorruptManifest is returned when a snapshot manifest does not

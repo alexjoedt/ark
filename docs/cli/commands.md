@@ -541,7 +541,7 @@ Reads a tar archive written by `ark export` from `file` or stdin and stores it a
 
 An entry with a `SCHILY.xattr.` record whose name starts with `ark/` is stored without that xattr:
 the name is reserved. `import` prints one `warning: <path>: <reason>` line per such entry on
-stderr and still exits 0.
+stderr and still exits 0. `--quiet` hides the lines. `--json` lists them under `warnings`.
 
 ## unlock
 

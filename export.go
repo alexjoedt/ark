@@ -305,9 +305,9 @@ func (r *Repository) runImport(
 			if fe.FileInfo, err = taken.add(fe.FileInfo); err != nil {
 				return nil, nil, fmt.Errorf("import: %w", err)
 			}
-			var warning error
-			if fe.FileInfo, warning = dropReservedXattrs(ctx, fe.FileInfo); warning != nil {
-				warnings = append(warnings, warning)
+			var reserved error
+			if fe.FileInfo, reserved = dropReservedXattrs(ctx, fe.FileInfo); reserved != nil {
+				warnings = append(warnings, fmt.Errorf("%s: %w", fe.Path, reserved))
 			}
 			switch fe.Type {
 			case FileTypeRegular:

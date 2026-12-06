@@ -121,17 +121,18 @@ func (r *Repository) runBackup(
 	defer scan.stop()
 
 	taken := sourcePaths{}
-	// reserved holds one warning per entry stored without an xattr the source
-	// yielded under ReservedXattrPrefix, in walk order.
-	var reserved []error
+	// reserved holds the reason of every entry the source yielded with an
+	// xattr under ReservedXattrPrefix, by its number in scannedEntries.
+	reserved := map[int]error{}
 	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
 		entry, err := taken.add(entry)
 		if err != nil {
 			return err
 		}
-		entry, warning := dropReservedXattrs(ctx, entry)
-		if warning != nil {
-			reserved = append(reserved, warning)
+		// Every entry of a stored type is appended below, at this number.
+		entry, reason := dropReservedXattrs(ctx, entry)
+		if reason != nil {
+			reserved[len(scannedEntries)] = reason
 		}
 		fe := fileEntry{FileInfo: entry}
 
@@ -250,8 +251,7 @@ func (r *Repository) runBackup(
 		return nil, nil, fmt.Errorf("backup: %w", err)
 	}
 	// After checkReused, which numbers the entries as the walk appended them.
-	scannedEntries, warnings := dropChanged(scannedEntries, changes)
-	warnings = append(reserved, warnings...)
+	scannedEntries, warnings := dropChanged(scannedEntries, changes, reserved)
 	stats.Warnings = int64(len(warnings))
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]
@@ -308,13 +308,17 @@ func (r *Repository) runBackup(
 }
 
 // dropChanged takes the entries that changed out of what the walk appended and
-// returns the rest with one warning per changed entry, in walk order. An entry
-// dropped at open goes, and with it every hardlink that names it or a dropped
-// hardlink, whichever of them the source yielded first; each gets a warning
-// of its own. An entry whose Close reported the change stays, without its
-// ModTime: a later backup then never takes its torn chunks unread (unchanged).
-func dropChanged(entries []fileEntry, changes map[int]fileRead) ([]fileEntry, []error) {
-	if len(changes) == 0 {
+// returns the rest with one warning per changed entry and per entry of
+// reserved, in walk order. An entry dropped at open goes, and with it every
+// hardlink that names it or a dropped hardlink, whichever of them the source
+// yielded first; each gets a warning of its own. An entry whose Close
+// reported the change stays, without its ModTime: a later backup then never
+// takes its torn chunks unread (unchanged). reserved holds the reason of each
+// entry stored without an xattr, by its number: an entry that goes is not
+// stored, so its reason goes with it, and one that stays changed gets a
+// single warning that wraps both.
+func dropChanged(entries []fileEntry, changes map[int]fileRead, reserved map[int]error) ([]fileEntry, []error) {
+	if len(changes) == 0 && len(reserved) == 0 {
 		return entries, nil
 	}
 	var queue []string
@@ -345,14 +349,24 @@ func dropChanged(entries []fileEntry, changes map[int]fileRead) ([]fileEntry, []
 	kept := entries[:0]
 	for i, fe := range entries {
 		read, changed := changes[i]
-		gone := dropped[normEntryPath(fe.Path)]
+		gone := len(dropped) > 0 && dropped[normEntryPath(fe.Path)]
+		var reason error
 		switch {
 		case changed:
-			warnings = append(warnings, fmt.Errorf("%s: %w", fe.Path, read.changed))
+			reason = read.changed
 			fe.ModTime = time.Time{}
 		case gone:
-			warnings = append(warnings, fmt.Errorf("%s: hardlink to %s, which was dropped: %w",
-				fe.Path, fe.LinkDest, ErrEntryChanged))
+			reason = fmt.Errorf("hardlink to %s, which was dropped: %w", fe.LinkDest, ErrEntryChanged)
+		}
+		if without := reserved[i]; without != nil && !gone {
+			if reason == nil {
+				reason = without
+			} else {
+				reason = fmt.Errorf("%w; %w", reason, without)
+			}
+		}
+		if reason != nil {
+			warnings = append(warnings, fmt.Errorf("%s: %w", fe.Path, reason))
 		}
 		if !gone {
 			kept = append(kept, fe)

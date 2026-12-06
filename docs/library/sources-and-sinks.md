@@ -160,7 +160,8 @@ The complete program is
 - **Reserved xattr names.** A name in `Xattrs` that starts with `ark.ReservedXattrPrefix`, `ark/`,
   is never stored: the entry is stored without it and with its other xattrs, listed in
   `Snapshot.Warnings` with an error that wraps `ark.ErrReservedXattr`, and counted in
-  `SnapshotStats.Warnings`.
+  `SnapshotStats.Warnings`. An entry that also changed still has one error and counts once: the
+  error wraps both when the entry is stored, and `ark.ErrEntryChanged` alone when it is left out.
 - **The open function.** Pass `nil` for everything but a regular file. For a regular file, the
   function yields at most `Size` bytes and does no work until it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the

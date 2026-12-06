@@ -55,6 +55,8 @@ func importCommand() *cli.Command {
 				out.R("files", "%s", out.Count(snap.Stats.FileCount)),
 				out.R("size", "%s", out.Bytes(snap.Stats.TotalSize)))
 
+			// The command still exits 0, so --quiet hides these lines, as it
+			// does a restore's skipped entries; --json carries them.
 			for _, w := range snap.Warnings {
 				p.Warnf("%v", w)
 			}
@@ -63,7 +65,7 @@ func importCommand() *cli.Command {
 			}
 
 			if p.Mode().JSON {
-				return p.JSON(out.NewSnapshot(snap))
+				return p.JSON(out.NewBackup(snap))
 			}
 			p.Result("snapshot", string(snap.ID))
 			return nil

@@ -223,9 +223,11 @@ Exit 7 is for `backup` only: the snapshot is stored and restorable, and a file t
 it was read, or was swapped before it was opened, is left out or stored as far as it was read.
 An entry with an xattr whose name starts with `ark/`, which is reserved, is stored without that
 xattr and counts the same way. `backup` prints one `warning: <path>: <reason>` line per entry on
-stderr, also with `--json` and `--quiet`, and `--json` carries them in `warnings`. A backup that
-fails after it saw a changed entry prints the lines of the changed entries before its error.
-`restore` with skipped entries still exits 0.
+stderr, also with `--json` and `--quiet`, and `--json` carries them in `warnings`. An entry that
+changed and has a reserved xattr gets one line: it names both reasons when the entry is stored,
+and only the change when the entry is left out. A backup that fails after it saw a changed entry
+prints the lines of the changed entries before its error. `restore` with skipped entries still
+exits 0.
 
 Ctrl-C, SIGTERM and SIGHUP, which a dropped ssh session sends, stop the command the same way: it
 releases its lock, `docker` restarts the containers it stopped, and ark exits 1. `mount` unmounts

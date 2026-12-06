@@ -144,11 +144,21 @@ func TestImportWarnsAboutAReservedXattr(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("import exit %d, stderr %q", code, logs)
 	}
-	var snap struct{ Stats struct{ Warnings int } }
-	if err := json.Unmarshal([]byte(out), &snap); err != nil || snap.Stats.Warnings != 1 {
-		t.Errorf("stdout %q (%v), want a snapshot with one warning", out, err)
+	var snap struct {
+		Stats    struct{ Warnings int }
+		Warnings []string
 	}
-	if want := `warning: a.txt: stored without the extended attributes ["ark/later"]`; !strings.Contains(logs, want) {
+	reason := `a.txt: stored without the extended attributes ["ark/later"]`
+	if err := json.Unmarshal([]byte(out), &snap); err != nil || snap.Stats.Warnings != 1 ||
+		len(snap.Warnings) != 1 || !strings.HasPrefix(snap.Warnings[0], reason) {
+		t.Errorf("stdout %q (%v), want a snapshot with one warning that names a.txt", out, err)
+	}
+	if want := "warning: " + reason; !strings.Contains(logs, want) {
 		t.Errorf("stderr %q, want %q", logs, want)
+	}
+
+	code, _, logs = runCaptureAll(t, "--quiet", "-r", initRepo(t), "import", archive)
+	if code != 0 || logs != "" {
+		t.Errorf("import --quiet: exit %d, stderr %q, want 0 and nothing", code, logs)
 	}
 }

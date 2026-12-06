@@ -258,20 +258,21 @@ func splitReservedXattrs(xattrs map[string][]byte) (kept map[string][]byte, rese
 
 // dropReservedXattrs is fi as a backup or an import stores it, after
 // sourcePaths.add: without the extended attributes under ReservedXattrPrefix.
-// warning names them, wraps ErrReservedXattr and is nil for an entry without
-// one, and for an entry of a type that is not stored. Reads strip the same
-// names in treeEntry.fileInfo. Under a context of laterbuild nothing is
-// dropped: the fixture writer stores what a later build would.
-func dropReservedXattrs(ctx context.Context, fi FileInfo) (stored FileInfo, warning error) {
-	if !storedType(fi.Type) || laterbuild.StoresReservedXattrs(ctx) {
+// reason names them, wraps ErrReservedXattr and is nil for an entry without
+// one, and for an entry of a type that is not stored; the caller puts the path
+// before it. Reads strip the same names in treeEntry.fileInfo. Under a context
+// of laterbuild nothing is dropped: the fixture writer stores what a later
+// build would. The context is asked only for an entry with such a name.
+func dropReservedXattrs(ctx context.Context, fi FileInfo) (stored FileInfo, reason error) {
+	if !storedType(fi.Type) {
 		return fi, nil
 	}
 	kept, reserved := splitReservedXattrs(fi.Xattrs)
-	if reserved == nil {
+	if reserved == nil || laterbuild.StoresReservedXattrs(ctx) {
 		return fi, nil
 	}
 	fi.Xattrs = kept
-	return fi, fmt.Errorf("%s: stored without the extended attributes %q: %w", fi.Path, reserved, ErrReservedXattr)
+	return fi, fmt.Errorf("stored without the extended attributes %q: %w", reserved, ErrReservedXattr)
 }
 
 // storedType reports whether a tree stores an entry of type t; a backup drops
