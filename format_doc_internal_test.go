@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"regexp"
@@ -135,7 +136,7 @@ func TestJSONObjectsStoreTimesInUTC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	_, lock, err := repo.acquire(ctx, false)
+	_, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -380,5 +381,17 @@ func TestFormatPagePinsTheLockName(t *testing.T) {
 	}
 	if next := generateID(at.Add(time.Millisecond)); next <= id {
 		t.Errorf("a lock taken a millisecond later is named %q, not after %q", next, id)
+	}
+}
+
+// No object of the format has a place for keys a reader passes over: a key
+// without a field refuses in every one. What an earlier build may ignore goes
+// into a label, an extended attribute or a namespace of its own.
+func TestEveryJSONObjectRefusesAKeyWithoutAField(t *testing.T) {
+	for section, v := range documentedObjects {
+		err := decodeStrict(section, []byte(`{"later":{}}`), reflect.New(reflect.TypeOf(v)).Interface())
+		if !errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), `"later"`) {
+			t.Errorf("%s: decodeStrict = %v, want ErrUnsupportedFormat naming the key", section, err)
+		}
 	}
 }

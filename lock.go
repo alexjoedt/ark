@@ -314,18 +314,26 @@ type repoLock struct {
 	// steps back.
 	stored, started time.Time
 	gaveUp          bool // release stopped waiting for a hung refresh
+
+	// noWrite is set on the lock of an operation that only reads, in a
+	// repository that names a feature this build would need to write.
+	noWrite error
 }
 
 // acquire takes a lock of the requested class and returns it together with a
 // context that is cancelled when refreshing fails for lockRefreshTimeout.
+// writes says whether the operation stores, replaces or removes anything but
+// this lock: one that does is refused in a repository whose features object
+// names a feature to write that this build does not know, one that does not
+// runs there, and checkLock refuses what it tries to store after all.
 //
 // The protocol is list, put, wait, list again: the second listing catches a
 // writer whose Put was not yet visible during the first, and both sides then
 // back off, so no pair of conflicting locks survives.
-func (r *Repository) acquire(ctx context.Context, exclusive bool) (context.Context, *repoLock, error) {
+func (r *Repository) acquire(ctx context.Context, exclusive, writes bool) (context.Context, *repoLock, error) {
 	deadline := r.now().Add(r.lockWait)
 	for attempt := 0; ; attempt++ {
-		lockCtx, l, err := r.tryAcquire(ctx, exclusive)
+		lockCtx, l, err := r.tryAcquire(ctx, exclusive, writes)
 		if err == nil {
 			return lockCtx, l, nil
 		}
@@ -372,7 +380,9 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // would not count the time a suspended host slept.
 func (r *Repository) lockNow() time.Time { return r.now().Round(0) }
 
-func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Context, *repoLock, error) {
+func (r *Repository) tryAcquire(
+	ctx context.Context, exclusive, writes bool,
+) (context.Context, *repoLock, error) {
 	now := r.lockNow()
 
 	locks, unreadable, refused, err := r.loadLocks(ctx)
@@ -420,7 +430,11 @@ func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Co
 	// A build that turns a feature on stores the features object under the
 	// exclusive lock, so a read after the second listing sees it: a handle
 	// that stays open learns of it here, not only in Open.
-	if err := checkFeatures(ctx, r.backend, r.codec, r.key); err != nil {
+	noWrite, err := checkFeatures(ctx, r.backend, r.codec, r.key)
+	if err == nil && writes {
+		err = noWrite
+	}
+	if err != nil {
 		r.dropLock(ctx, name, exclusive)
 		return nil, nil, err
 	}
@@ -434,7 +448,7 @@ func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Co
 	l := &repoLock{
 		repo: r, name: name, exclusive: exclusive, obj: obj, timeout: lockRefreshTimeout,
 		ctx: lockCtx, cancel: cancel, done: make(chan struct{}), expired: make(chan struct{}),
-		stored: stored, started: started,
+		stored: stored, started: started, noWrite: noWrite,
 	}
 	go l.keepAlive(lockCtx)
 	go l.watch(lockCheckInterval)
@@ -455,11 +469,19 @@ var errLockExpired = errors.New("ark: the lock went unrefreshed past its timeout
 // prune may have taken over the stale lock. It reads the lock's own clock,
 // never the backend. Pack writes go unchecked: an orphan pack is what the
 // next prune collects. A request already in flight it cannot stop.
+//
+// It also fails under the lock of an operation that only reads, in a
+// repository that requires a feature to write: the lost-pack marker is the
+// one object such an operation would store.
 func checkLock(ctx context.Context) error {
-	if l, ok := ctx.Value(heldLockKey{}).(*repoLock); ok && l.expire() {
+	l, ok := ctx.Value(heldLockKey{}).(*repoLock)
+	if !ok {
+		return nil
+	}
+	if l.expire() {
 		return errLockExpired
 	}
-	return nil
+	return l.noWrite
 }
 
 // keepAlive rewrites the lock object every lockRefreshInterval. It never
@@ -629,10 +651,18 @@ func WithForce() UnlockOption { return func(c *unlockConfig) { c.force = true } 
 // Pass WithForce to remove every lock by its listed name without reading it,
 // so one that fails to read goes too. Without it a lock this build does not
 // read stays, like a held one, and is no error here: Locks returns it.
+//
+// It removes the locks of others, so it reads the features object first and
+// removes nothing when the repository requires a feature this build does not
+// know, to write or at all.
 func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {
 		o(cfg)
+	}
+	noWrite, err := checkFeatures(ctx, r.backend, r.codec, r.key)
+	if err = cmp.Or(err, noWrite); err != nil {
+		return 0, err
 	}
 
 	var names []string

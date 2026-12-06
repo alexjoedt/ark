@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"math/rand/v2"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -495,12 +496,15 @@ func TestOpenReadsTheFeaturesObject(t *testing.T) {
 	})
 	t.Run("unknown key", func(t *testing.T) {
 		b := newRepo(t)
-		putFeatures(t, b, `{"required":[],"optional":[]}`)
+		putFeatures(t, b, `{"required":[],"required_to_write":[],"optional":[]}`)
 		if err := open(t, b); !errors.Is(err, ErrUnsupportedFormat) {
 			t.Fatalf("Open = %v, want ErrUnsupportedFormat", err)
 		}
 	})
-	for _, body := range []string{`{"required":"packv2"}`, `{"required":{"packv2":1}}`, `[]`, `{"required":[]} {}`} {
+	for _, body := range []string{
+		`{"required":"packv2"}`, `{"required":{"packv2":1}}`, `[]`, `{"required":[]} {}`,
+		`{"required":[],"required_to_write":"packv2"}`,
+	} {
 		t.Run("undecodable "+body, func(t *testing.T) {
 			b := newRepo(t)
 			putFeatures(t, b, body)
@@ -733,5 +737,253 @@ func TestALockReadsTheFeaturesObject(t *testing.T) {
 		if !same {
 			t.Fatalf("%s changed the repository, its lock included", op.name)
 		}
+	}
+}
+
+type nopSink struct{}
+
+func (nopSink) Open(context.Context, SourceMeta) error { return nil }
+
+func (nopSink) Receive(_ context.Context, _ FileInfo, r io.Reader) error {
+	if r == nil {
+		return nil
+	}
+	_, err := io.Copy(io.Discard, r)
+	return err
+}
+
+func (nopSink) Close() error { return nil }
+
+// A name in required_to_write leaves the repository open to every operation
+// that stores nothing but its own lock and refuses every other. The table
+// names every exported method of Repository.
+func TestAFeatureRequiredToWrite(t *testing.T) {
+	ctx := context.Background()
+	stub := newStubBackend()
+	if err := Init(ctx, stub, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, stub, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	content := make([]byte, 1<<20)
+	rng := rand.NewChaCha8([32]byte{2})
+	_, _ = rng.Read(content)
+	snap, err := repo.Backup(ctx, NewStreamSource("f", bytes.NewReader(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := repo.Export(ctx, snap.ID, &archive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Forget(ctx, ForgetPolicy{}, SnapshotFilter{IDs: []SnapshotID{snap.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if snap, err = repo.Backup(ctx, NewStreamSource("g", bytes.NewReader(content[:1<<19]))); err != nil {
+		t.Fatal(err)
+	}
+	// A lock of another process, old enough for Unlock to remove it.
+	stale := newLockObject(repo.lockNow().Add(-2*lockStaleAge), false)
+	if err := repo.putLock(ctx, generateID(stale.Time), stale); err != nil {
+		t.Fatal(err)
+	}
+
+	h := Handle{Type: ConfigFile, Name: featuresName}
+	if err := repo.putSealed(ctx, h, []byte(`{"required":[],"required_to_write":["packv2"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Open(ctx, stub, NoPassword()); err != nil {
+		t.Fatalf("Open = %v, want the repository open to read", err)
+	} else {
+		again.Close()
+	}
+
+	one := SnapshotFilter{IDs: []SnapshotID{snap.ID}}
+	ops := []struct {
+		name   string
+		writes bool
+		run    func() error
+	}{
+		{"ID", false, func() error { _ = repo.ID(); return nil }},
+		{"Snapshots", false, func() error { _, err := repo.Snapshots(ctx, SnapshotFilter{}); return err }},
+		{"Snapshot", false, func() error { _, err := repo.Snapshot(ctx, snap.ID); return err }},
+		{"Locks", false, func() error { _, err := repo.Locks(ctx); return err }},
+		{"Info", false, func() error { _, err := repo.Info(ctx); return err }},
+		{"Info exact", false, func() error { _, err := repo.Info(ctx, WithInfoExact()); return err }},
+		{"Restore", false, func() error { _, err := repo.Restore(ctx, snap.ID, nopSink{}); return err }},
+		{"Export", false, func() error { return repo.Export(ctx, snap.ID, io.Discard) }},
+		{"Verify", false, func() error { _, err := repo.Verify(ctx, snap.ID); return err }},
+		{"Check", false, func() error { _, err := repo.Check(ctx); return err }},
+		{"Walk", false, func() error { return repo.Walk(ctx, snap.ID, func(FileInfo) error { return nil }) }},
+		{"OpenReader", false, func() error {
+			rd, err := repo.OpenReader(ctx)
+			if err == nil {
+				err = rd.Close()
+			}
+			return err
+		}},
+		{"Forget dry run", false, func() error {
+			_, err := repo.Forget(ctx, ForgetPolicy{}, one, WithForgetDryRun())
+			return err
+		}},
+		{"Prune dry run", false, func() error { _, err := repo.Prune(ctx, WithPruneDryRun()); return err }},
+		{"Backup", true, func() error {
+			_, err := repo.Backup(ctx, NewStreamSource("f", bytes.NewReader(content)))
+			return err
+		}},
+		{"Import", true, func() error { _, err := repo.Import(ctx, bytes.NewReader(archive.Bytes())); return err }},
+		{"Forget", true, func() error { _, err := repo.Forget(ctx, ForgetPolicy{}, one); return err }},
+		{"Prune", true, func() error { _, err := repo.Prune(ctx); return err }},
+		{"RebuildIndex", true, func() error { _, err := repo.RebuildIndex(ctx); return err }},
+		{"ChangePassword", true, func() error { return repo.ChangePassword(ctx, NewPassword("pw")) }},
+		{"Unlock", true, func() error { _, err := repo.Unlock(ctx); return err }},
+		{"Unlock force", true, func() error { _, err := repo.Unlock(ctx, WithForce()); return err }},
+	}
+
+	listed := map[string]bool{"Close": true}
+	for _, op := range ops {
+		method, _, _ := strings.Cut(op.name, " ")
+		listed[method] = true
+	}
+	for typ, i := reflect.TypeFor[*Repository](), 0; i < typ.NumMethod(); i++ {
+		if name := typ.Method(i).Name; !listed[name] {
+			t.Errorf("Repository.%s is not in the table: say whether it writes", name)
+		}
+	}
+
+	objects := func() map[string][]byte {
+		stub.mu.Lock()
+		defer stub.mu.Unlock()
+		return maps.Clone(stub.objects)
+	}
+	want := objects()
+	run := func(t *testing.T) {
+		t.Helper()
+		for _, op := range ops {
+			err := op.run()
+			switch {
+			case !op.writes && err != nil:
+				t.Errorf("%s = %v, want it to run", op.name, err)
+			case op.writes && (!errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), "packv2") ||
+				!strings.Contains(err.Error(), "writing")):
+				t.Errorf("%s = %v, want ErrUnsupportedFormat naming the feature", op.name, err)
+			}
+			if !maps.EqualFunc(want, objects(), bytes.Equal) {
+				t.Fatalf("%s changed the repository, or left its lock", op.name)
+			}
+		}
+	}
+	run(t)
+
+	// With a data pack gone, an operation that loads the data index would
+	// store the lost-pack marker. It is none of the locks, so it stays out.
+	stub.mu.Lock()
+	lost := 0
+	for name := range stub.objects {
+		if strings.HasPrefix(name, DataPackFile.String()+"/") {
+			delete(stub.objects, name)
+			lost++
+		}
+	}
+	stub.mu.Unlock()
+	if lost == 0 {
+		t.Fatal("the repository holds no data pack")
+	}
+	want = objects()
+	for _, name := range []string{"Info exact", "Prune dry run", "Check", "Verify"} {
+		for _, op := range ops {
+			if op.name != name {
+				continue
+			}
+			// What the operation reports about the loss is its own matter.
+			_ = op.run()
+			if !maps.EqualFunc(want, objects(), bytes.Equal) {
+				t.Fatalf("%s stored something in a repository it may not write to", name)
+			}
+		}
+	}
+
+	// The same operations store the marker once the repository asks for nothing.
+	if err := stub.Delete(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Check(ctx); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !repo.lostPacksMarked(ctx) {
+		t.Fatal("Check stored no lost-pack marker, so the test above proves nothing")
+	}
+}
+
+// A manifest names the build that stored it: a backup and an import set the
+// build that runs, whatever the archive says, and a manifest without the key
+// loads.
+func TestManifestNamesItsWriter(t *testing.T) {
+	if version, ok := strings.CutPrefix(writer, "ark "); !ok || version == "" {
+		t.Fatalf("writer = %q, want ark and a version", writer)
+	}
+	ctx := context.Background()
+	b := newStubBackend()
+	if err := Init(ctx, b, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, b, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	this := writer
+	writer = "ark v0.0.1"
+	snap, err := repo.Backup(ctx, NewStreamSource("f", strings.NewReader("content")))
+	writer = this
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Writer != "ark v0.0.1" {
+		t.Fatalf("Backup: writer %q, want the build that ran", snap.Writer)
+	}
+	var archive bytes.Buffer
+	if err := repo.Export(ctx, snap.ID, &archive); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(archive.Bytes(), []byte(`"writer": "ark v0.0.1"`)) {
+		t.Fatal("the archive metadata does not name the writer of the snapshot")
+	}
+	if _, err := repo.Forget(ctx, ForgetPolicy{}, SnapshotFilter{IDs: []SnapshotID{snap.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := repo.Import(ctx, &archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Writer != this {
+		t.Fatalf("Import: writer %q, want the importing build %q", imported.Writer, this)
+	}
+
+	m, err := repo.loadManifest(ctx, imported.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Writer != this {
+		t.Fatalf("stored writer %q, want %q", m.Writer, this)
+	}
+	m.Writer = ""
+	data, err := json.Marshal(m.stored())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("writer")) {
+		t.Fatalf("a manifest without a writer stores the key: %s", data)
+	}
+	if err := repo.putSealed(ctx, Handle{Type: SnapshotFile, Name: string(m.ID)}, data); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.Snapshot(ctx, m.ID); err != nil || got.Writer != "" {
+		t.Fatalf("Snapshot = %+v, %v, want one without a writer", got, err)
 	}
 }

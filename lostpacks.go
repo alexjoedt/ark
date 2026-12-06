@@ -16,7 +16,9 @@ import (
 // under the exclusive lock, once every chunk a snapshot references is listed
 // in a stored pack. Nothing else deletes it, so storing it under a shared lock
 // is safe. A marker that is there for no reason costs a load of the data index
-// per backup, nothing more.
+// per backup, nothing more. In a repository that requires a feature to write
+// that this build does not know, checkLock refuses the store: the operations
+// that run there log it and go on.
 
 // lostPacksMarker returns the handle of the marker: one object, named by the
 // keyed hash of its namespace name like a content-named object.

@@ -70,7 +70,7 @@ func (r *Repository) Info(ctx context.Context, opts ...InfoOption) (*RepositoryI
 		progress(ProgressEvent{Phase: PhaseLoad})
 		var lock *repoLock
 		var err error
-		ctx, lock, err = r.acquire(ctx, true)
+		ctx, lock, err = r.acquire(ctx, true, false)
 		if err != nil {
 			return nil, err
 		}

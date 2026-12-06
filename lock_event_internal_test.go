@@ -75,7 +75,7 @@ func TestLockEventSharedAcquiredThenReleased(t *testing.T) {
 	rec := &lockEvents{}
 	repo, b, _ := lockRepo(t, WithLockEvent(rec.add))
 
-	_, held, err := repo.acquire(ctx, false)
+	_, held, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("shared lock: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestLockEventRejectedExclusiveListsEveryHolder(t *testing.T) {
 	repo, b, _ := lockRepo(t, WithLockEvent(rec.add))
 
 	for range 2 {
-		_, held, err := repo.acquire(ctx, false)
+		_, held, err := repo.acquire(ctx, false, true)
 		if err != nil {
 			t.Fatalf("shared lock: %v", err)
 		}
@@ -112,7 +112,7 @@ func TestLockEventRejectedExclusiveListsEveryHolder(t *testing.T) {
 	holders := lockNames(t, b)
 	slices.Sort(holders)
 
-	if _, _, err := repo.acquire(ctx, true); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, true, true); !errors.Is(err, ErrRepoLocked) {
 		t.Fatalf("exclusive under shared locks: %v, want ErrRepoLocked", err)
 	}
 
@@ -140,7 +140,7 @@ func TestLockEventLeftOverAfterAFailedDelete(t *testing.T) {
 	repo, b, _ := lockRepo(t, WithLockEvent(rec.add))
 	repo.backend = noLockDeletes{b}
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("exclusive lock: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestLockEventLeftOverAfterAnAbortedAttempt(t *testing.T) {
 	repo, b, _ := lockRepo(t, WithLockEvent(rec.add))
 	repo.backend = cancelOnLockPut{noLockDeletes{b}, cancel}
 
-	if _, _, err := repo.acquire(ctx, true); !errors.Is(err, context.Canceled) {
+	if _, _, err := repo.acquire(ctx, true, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("acquire cancelled while settling: %v, want context.Canceled", err)
 	}
 	got := rec.take()
@@ -175,7 +175,7 @@ func TestLockEventEveryWaitAttemptIsRejected(t *testing.T) {
 	rec := &lockEvents{}
 	repo, b, clock := lockRepo(t, WithLockEvent(rec.add))
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("exclusive lock: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestLockEventEveryWaitAttemptIsRejected(t *testing.T) {
 	clock.setStep(time.Second)
 	repo.lockWait = 3*time.Second + time.Millisecond
 
-	if _, _, err := repo.acquire(ctx, false); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, false, true); !errors.Is(err, ErrRepoLocked) {
 		t.Fatalf("acquire under an exclusive lock: %v, want ErrRepoLocked", err)
 	}
 	got := rec.take()

@@ -31,8 +31,12 @@ const featuresName = "features"
 // knownFeatures are the feature names this build supports. Version 1 has none.
 var knownFeatures = map[string]struct{}{}
 
+// repositoryFeatures is the features object. Required names what a build must
+// know to open the repository, RequiredToWrite what it must know to store,
+// replace or remove anything but its own lock. The second key is optional.
 type repositoryFeatures struct {
-	Required []string `json:"required"`
+	Required        []string `json:"required"`
+	RequiredToWrite []string `json:"required_to_write,omitempty"`
 }
 
 // checkFeatures reads the features object, when there is one, and refuses a
@@ -40,41 +44,51 @@ type repositoryFeatures struct {
 // does not verify is ErrCorruptConfig. An object that authenticates but does
 // not decode was written by a holder of the data key, so a later build, and
 // is ErrUnsupportedFormat like the config.
-func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) error {
+//
+// noWrite is set when the repository opens but names a feature this build
+// would have to know to write: the error of every operation that stores,
+// replaces or removes anything but its own lock.
+func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) (noWrite, err error) {
 	h := Handle{Type: ConfigFile, Name: featuresName}
 	rc, err := b.Get(ctx, h)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
+		return nil, fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
 	}
 	defer rc.Close()
 	obj, err := readPlain(rc, "the features object")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := codec.open((*[32]byte)(&key.DataKey), objectAAD(h), obj)
 	if errors.Is(err, errSealBroken) {
-		return fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
+		return nil, fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
 	}
 	if err != nil {
-		return fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
+		return nil, fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
 	}
 	var f repositoryFeatures
 	if err := decodeStrict("features", data, &f); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
-			return err
+			return nil, err
 		}
-		return fmt.Errorf("%w: features: %w", ErrUnsupportedFormat, err)
+		return nil, fmt.Errorf("%w: features: %w", ErrUnsupportedFormat, err)
 	}
 	for _, name := range f.Required {
 		if _, ok := knownFeatures[name]; !ok {
-			return fmt.Errorf("%w: the repository requires the feature %q, a newer ark is needed",
+			return nil, fmt.Errorf("%w: the repository requires the feature %q, a newer ark is needed",
 				ErrUnsupportedFormat, name)
 		}
 	}
-	return nil
+	for _, name := range f.RequiredToWrite {
+		if _, ok := knownFeatures[name]; !ok {
+			return fmt.Errorf("%w: writing to the repository requires the feature %q, a newer ark is needed",
+				ErrUnsupportedFormat, name), nil
+		}
+	}
+	return nil, nil
 }
 
 // repoIDBytes is the length of the random repository id before hex encoding.

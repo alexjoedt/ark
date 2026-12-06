@@ -23,6 +23,7 @@ type Snapshot struct {
 	Labels     map[string]string `json:"labels"`
 	ParentID   ark.SnapshotID    `json:"parent_id"`
 	Stats      ark.SnapshotStats `json:"stats"`
+	Writer     string            `json:"writer"`
 }
 
 // NewSnapshot maps s. Tags, Excludes and Labels are never null.
@@ -39,6 +40,7 @@ func NewSnapshot(s *ark.Snapshot) Snapshot {
 		Labels:     Labels(s.Labels),
 		ParentID:   s.ParentID,
 		Stats:      s.Stats,
+		Writer:     s.Writer,
 	}
 }
 

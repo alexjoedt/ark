@@ -51,7 +51,7 @@ type Reader struct {
 // until Close. The lock blocks Prune for the session's lifetime; see Reader.
 // Canceling ctx ends the session's reads, Close still has to be called.
 func (r *Repository) OpenReader(ctx context.Context) (*Reader, error) {
-	lockCtx, lock, err := r.acquire(ctx, false)
+	lockCtx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}

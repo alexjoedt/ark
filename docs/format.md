@@ -234,6 +234,7 @@ such an object and never reports it as damaged.
 | more than 1000 objects in `keys/` | repository |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
+| a name in `required_to_write`, in an operation that writes | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
 | both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
@@ -459,6 +460,7 @@ that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorrup
 | `root` | string, 64 lowercase hex | yes | the name of the [root node](format/tree-node.md#root-node), in a snapshot that stores the metadata of its root directory |
 | `root_tree` | string, 64 lowercase hex | yes | the name of the node of the top-level entries, in a snapshot that stores no root directory |
 | `stats` | object | no | the counters, see [Statistics](#statistics) |
+| `writer` | string | yes | the build that stored the manifest |
 
 - A reader takes the snapshot ID from the object's name, which the associated data binds. ark
   doesn't compare `id` with it and reports the name; a writer writes the same ID in both.
@@ -470,6 +472,12 @@ that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorrup
   manifest. A `root` or `root_tree` that isn't 64 lowercase hex fails the first read of the
   snapshot's entries, in ark with an error of none of the classes above. Another reader may report
   it as a damaged manifest.
+- `writer` is `ark`, a space, and the version of the ark module in the build, as Go's build
+  information gives it: `ark v1.1.0` for a release, `ark (devel)` for a build without one. ark
+  sets it on every manifest it stores, and an import stores the importing build, not what the
+  archive says. Another writer puts its own name and version there. A reader gives the string no
+  meaning and refuses no manifest over it, also not one without the key. It isn't in the
+  [stored form](#stored-form-of-a-string).
 
 ### Statistics
 
@@ -531,19 +539,36 @@ When a lock is stale, and how locks are taken, refreshed, and released, is in
 
 `config/features` is a sealed JSON object. It's optional, and a repository without it requires
 nothing. No build of version 1 writes it. A later release writes it when it changes what a whole
-repository means, so every earlier build refuses that repository.
+repository means: a name in `required` makes every earlier build refuse that repository, a name
+in `required_to_write` leaves it to an earlier build to read.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `required` | array of strings | no | the features a reader must know to open the repository |
+| `required` | array of strings | no | the features a build must know to open the repository |
+| `required_to_write` | array of strings | yes | the features a build must know to write to the repository |
 
-- `Open` reads it with one `Get` after the master key is unsealed.
+- A name in `required` that the build doesn't know refuses the repository with
+  `ErrUnsupportedFormat`. Version 1 knows no name, so any name refuses.
+- A build that doesn't know a name in `required_to_write` stores, replaces, and removes no object
+  but its own lock. It refuses every operation that does more with `ErrUnsupportedFormat`:
+  backup, import, forget, prune, repair index, key passwd, and unlock, which removes the locks of
+  others. It still runs restore, export, verify, check, ls, find, mount, snapshots, inspect, info,
+  and a dry run of forget or prune, and it leaves the [lost-pack marker](#lost-pack-marker)
+  unstored when one of them finds data lost. The column "Writes" under
+  [Which lock an operation takes](#which-lock-an-operation-takes) lists every operation.
+- A name counts the same in both lists: a build knows a feature or it doesn't. A name in
+  `required` needs no entry in `required_to_write`.
+- The object has no other key, and no object of the format has a place for keys that a reader
+  passes over: a reader refuses every key it has no field for, see
+  [What a reader refuses](#what-a-reader-refuses). What an earlier build can ignore goes into a
+  label under `ark/`, an extended attribute, or a namespace of its own.
+- `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
+  only, since it can't know what the handle is used for.
 - Every operation that takes a lock reads it again with one `Get`, once it holds the lock (see
   [Taking a lock](#taking-a-lock)), so a handle that stays open refuses a requirement stored
   after its `Open`. A writer that turns a feature on stores the object under the exclusive lock.
-- An operation that takes no lock is checked at `Open` only.
-- A name the build doesn't know refuses the repository with `ErrUnsupportedFormat`. Version 1
-  knows no name, so any name refuses.
+- Unlock takes no lock and reads it with one `Get` before it removes anything. Every other
+  operation that takes no lock writes nothing and is checked at `Open` only.
 - A tag that doesn't verify is `ErrCorruptConfig`.
 - `Init` refuses a backend that holds a `features` object with `ErrAlreadyInitialized`.
 
@@ -695,6 +720,8 @@ object that doesn't open.
 - Backup and import fail when they can't store it. Restore, export, verify, check, prune, and an
   index rebuild log the failure and go on.
 - A prune dry run stores it too, and writes nothing else.
+- No operation stores it in a repository that requires a feature to write that the build
+  doesn't know, see [Features](#features). The ones that still run there go on without it.
 
 ### What a backup does with it
 
@@ -764,24 +791,31 @@ Durations are spelled as in [Config](#config).
 
 ### Which lock an operation takes
 
-| Operation | Lock |
-|---|---|
-| backup, import, docker backup, profile backup | shared |
-| restore, export, docker restore | shared |
-| check, verify | shared |
-| ls, find | shared, one per snapshot walked |
-| forget with `--dry-run` | shared |
-| mount | shared, until it's unmounted |
-| debug node | shared |
-| forget | exclusive |
-| prune | exclusive |
-| repair index | exclusive |
-| key passwd | exclusive |
-| info with `--exact` | exclusive |
+| Operation | Lock | Writes |
+|---|---|---|
+| backup, import, docker backup, profile backup | shared | yes |
+| restore, export, docker restore | shared | no |
+| check, verify | shared | no |
+| ls, find | shared, one per snapshot walked | no |
+| forget with `--dry-run` | shared | no |
+| mount | shared, until it's unmounted | no |
+| debug node | shared | no |
+| forget | exclusive | yes |
+| prune | exclusive | yes |
+| prune with `--dry-run` | exclusive | no |
+| repair index | exclusive | yes |
+| key passwd | exclusive | yes |
+| info with `--exact` | exclusive | no |
 
 `init`, `snapshots`, `inspect`, `unlock`, `info` without `--exact`, `docker volumes`,
 `docker host`, `profile list`, `profile show`, and `version` take no lock. `forget --prune` takes
 the exclusive lock for the forget, releases it, and takes it again for the prune.
+
+"Writes" says whether the operation stores, replaces, or removes an object other than its own
+lock, which decides whether a feature in `required_to_write` stops it, see
+[Features](#features). The lost-pack marker doesn't count: an operation with "no" stores it when
+it finds data lost, and leaves it out where it may not write. Of the operations without a lock,
+`init` and `unlock` write.
 
 Prune needs the exclusive lock because it deletes every pack that no index lists and every blob
 that no snapshot references. A backup that runs has both: packs it has stored before the index
@@ -813,7 +847,8 @@ lock. What a forget leaves unreferenced is deleted by the next prune.
    off if another one conflicts.
 5. Read [`config/features`](#features), which may have been stored since the repository was
    opened. Delete your lock and stop if it requires a feature you don't know, doesn't open, or
-   can't be read. An object that isn't there requires nothing.
+   can't be read. A feature it requires only to write stops you only if the operation writes.
+   An object that isn't there requires nothing.
 6. Delete your lock and stop if the self-timeout has passed since the `time` it carries: others
    may already count it as stale.
 7. You hold the lock. Refresh it until the operation ends, then release it.

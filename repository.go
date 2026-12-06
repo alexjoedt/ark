@@ -137,8 +137,11 @@ func (r *Repository) now() time.Time {
 // takes a lock reads the features object again and fails the same way, so a
 // Repository that stays open refuses a requirement stored after Open; a call
 // that takes no lock, such as Snapshots or Info without WithInfoExact, is checked
-// here only. Unsealing a password protected key file runs argon2id with
-// 64 MiB of memory.
+// here only. A feature the object requires only to write leaves the
+// repository open: Backup, Import, Forget, Prune, RebuildIndex, ChangePassword
+// and Unlock then return ErrUnsupportedFormat, a dry run of Forget or Prune and
+// every other call run and store nothing but their lock. Unsealing a password
+// protected key file runs argon2id with 64 MiB of memory.
 func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Repository, error) {
 	if err := pw.validate(); err != nil {
 		return nil, err
@@ -167,7 +170,9 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		codec.Close()
 		return nil, err
 	}
-	if err := checkFeatures(ctx, b, codec, key); err != nil {
+	// A feature only writers need leaves the repository open to read: the
+	// lock of an operation that writes refuses it, see acquire.
+	if _, err := checkFeatures(ctx, b, codec, key); err != nil {
 		codec.Close()
 		return nil, err
 	}
@@ -206,7 +211,7 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 	if err := pw.validate(); err != nil {
 		return err
 	}
-	ctx, lock, err := r.acquire(ctx, true)
+	ctx, lock, err := r.acquire(ctx, true, true)
 	if err != nil {
 		return err
 	}
@@ -290,7 +295,7 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		return nil, err
 	}
 
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +325,7 @@ func (r *Repository) Restore(
 	sink Sink,
 	opts ...RestoreOption,
 ) (*RestoreResult, error) {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +506,7 @@ func (r *Repository) Forget(
 	progress := r.observer(OperationForget, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, !cfg.dryRun)
+	ctx, lock, err := r.acquire(ctx, !cfg.dryRun, !cfg.dryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +638,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 	progress := r.observer(OperationPrune, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, true)
+	ctx, lock, err := r.acquire(ctx, true, !cfg.dryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -662,7 +667,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 // index could locate, except for the blobs a pack that opens holds as well:
 // those are read from there.
 func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, error) {
-	ctx, lock, err := r.acquire(ctx, true)
+	ctx, lock, err := r.acquire(ctx, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -675,7 +680,7 @@ func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, err
 // format, which carries each mtime to the nanosecond. snapshotID
 // is a full snapshot ID or a unique prefix.
 func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer) error {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return err
 	}
@@ -692,7 +697,7 @@ func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Wri
 // It fails when the snapshot the archive names is already in the
 // repository, so an import never replaces a snapshot.
 func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, error) {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -711,7 +716,7 @@ func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*Verify
 	progress := r.observer(OperationVerify, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -739,7 +744,7 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 	progress := r.observer(OperationCheck, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -844,7 +849,7 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 // entry carries the plain path a Source yielded. A snapshot whose source
 // yielded its root directory starts with that entry, under the path "./".
 func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error) error {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return err
 	}

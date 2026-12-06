@@ -16,7 +16,7 @@ func TestReplayedLockIsHonouredUntilItIsStale(t *testing.T) {
 	ctx := context.Background()
 	repo, b, clock := lockRepo(t)
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestReplayedLockIsHonouredUntilItIsStale(t *testing.T) {
 	if err := b.Put(ctx, h, bytes.NewReader(old)); err != nil {
 		t.Fatalf("replay lock: %v", err)
 	}
-	if _, _, err := repo.acquire(ctx, false); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, false, true); !errors.Is(err, ErrRepoLocked) {
 		t.Fatalf("acquire beside the replayed lock: %v, want ErrRepoLocked", err)
 	}
 
@@ -40,7 +40,7 @@ func TestReplayedLockIsHonouredUntilItIsStale(t *testing.T) {
 	if err != nil || len(locks) != 1 || !locks[0].Stale {
 		t.Fatalf("Locks = %+v, %v; want the replayed lock stale", locks, err)
 	}
-	_, lock, err := repo.acquire(ctx, true)
+	_, lock, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("acquire over the stale replayed lock: %v", err)
 	}

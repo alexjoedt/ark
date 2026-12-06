@@ -248,6 +248,9 @@ func inspectCommand() *cli.Command {
 			if s.Comment != "" {
 				rows = append(rows, []string{"Comment:", s.Comment})
 			}
+			if s.Writer != "" {
+				rows = append(rows, []string{"Writer:", s.Writer})
+			}
 			for _, e := range s.Excludes {
 				rows = append(rows, []string{"Excludes:", e})
 			}

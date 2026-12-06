@@ -25,6 +25,10 @@ type Snapshot struct {
 	CreatedAt  time.Time
 	ParentID   SnapshotID
 	Stats      SnapshotStats
+	// Writer names the build that stored the snapshot, "ark v1.1.0" for
+	// one. Every Backup and Import sets it to the build that runs; it is
+	// empty for a snapshot whose writer recorded none.
+	Writer string
 
 	// Warnings lists the entries the backup dropped or stored as read because
 	// they changed while it ran, one error per entry in walk order, naming

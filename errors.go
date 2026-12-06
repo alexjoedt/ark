@@ -119,6 +119,8 @@ var (
 	// file, manifest or lock with a JSON key the build does not know or
 	// whose JSON does not decode once its tag verified. Such an object is
 	// never skipped and never reported as corrupt; a later build wrote it.
+	// An operation that writes also returns it in a repository that requires
+	// a feature to write that this build does not know.
 	ErrUnsupportedFormat = errors.New("ark: unsupported repository format")
 
 	// ErrWrongPassword is returned by Open when no key file of the

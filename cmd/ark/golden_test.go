@@ -18,7 +18,7 @@ import (
 // ARK_UPDATE_GOLDEN=1 regenerates testdata/golden.
 
 var (
-	volatileKey = regexp.MustCompile(`^(\s*"(id|parent_id|created_at|duration|source_name)": )"(.*)"(,?)$`)
+	volatileKey = regexp.MustCompile(`^(\s*"(id|parent_id|created_at|duration|source_name|writer)": )"(.*)"(,?)$`)
 	clockTime   = regexp.MustCompile(`\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?`)
 	// Stored sizes of ark info: tree nodes, manifests, key files and locks
 	// hold times, so their length changes from run to run.

@@ -271,6 +271,7 @@ func TestBackupDirectory(t *testing.T) {
 		Stats      struct {
 			TotalFiles int `json:"total_files"`
 		} `json:"stats"`
+		Writer string `json:"writer"`
 	}
 	backup := func(args ...string) snapshot {
 		t.Helper()
@@ -289,6 +290,25 @@ func TestBackupDirectory(t *testing.T) {
 	if first.SourceName != src || first.SourceType != "file" || first.Host != "web1" ||
 		first.Comment != "note" || len(first.Tags) != 2 || first.ParentID != "" || first.Stats.TotalFiles != 1 {
 		t.Fatalf("got %+v", first)
+	}
+
+	// the build that stored the snapshot shows wherever the snapshot does
+	if !strings.HasPrefix(first.Writer, "ark ") {
+		t.Fatalf("writer %q, want ark and a version", first.Writer)
+	}
+	var listed []snapshot
+	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 ||
+		json.Unmarshal([]byte(out), &listed) != nil || len(listed) != 1 || listed[0].Writer != first.Writer {
+		t.Fatalf("snapshots: exit %d, %q, want the writer %q", code, out, first.Writer)
+	}
+	var inspected snapshot
+	if code, out := runCapture(t, "--json", "-r", repo, "inspect", first.ID); code != 0 ||
+		json.Unmarshal([]byte(out), &inspected) != nil || inspected.Writer != first.Writer {
+		t.Fatalf("inspect --json: exit %d, %q, want the writer %q", code, out, first.Writer)
+	}
+	if code, out := runCapture(t, "-r", repo, "inspect", first.ID); code != 0 ||
+		!strings.Contains(out, "Writer:") || !strings.Contains(out, first.Writer) {
+		t.Fatalf("inspect: exit %d, %q, want the writer %q", code, out, first.Writer)
 	}
 
 	// the parent is resolved by source type, name and host, --source changes it

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,28 @@ type manifest struct {
 	Root     string        `json:"root,omitempty"`
 	RootTree string        `json:"root_tree,omitempty"`
 	Stats    manifestStats `json:"stats"`
+	// Writer names the build that stored the manifest. saveManifest sets it;
+	// a reader gives it no meaning, and a manifest without it is legal.
+	Writer string `json:"writer,omitempty"`
+}
+
+// writer is what this build stores as a manifest's writer: "ark" and the
+// version of this module as the binary's build info has it, "(devel)" for a
+// build that has none or runs the module from a directory.
+var writer = "ark " + moduleVersion()
+
+func moduleVersion() string {
+	const path, devel = "github.com/alexjoedt/ark", "(devel)"
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return devel
+	}
+	for _, m := range append([]*debug.Module{&bi.Main}, bi.Deps...) {
+		if m.Path == path && m.Replace == nil && m.Version != "" {
+			return m.Version
+		}
+	}
+	return devel
 }
 
 // storedPrefix starts a stored string that holds the hex of its bytes.
@@ -293,6 +316,7 @@ type chunkRef struct {
 // manifest itself durable before the caller reports the snapshot.
 func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 	m.CreatedAt = m.CreatedAt.UTC()
+	m.Writer = writer
 	if err := m.Stats.validate(); err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
@@ -435,6 +459,7 @@ func manifestToSnapshot(m *manifest) *Snapshot {
 		CreatedAt:  m.CreatedAt,
 		ParentID:   m.ParentID,
 		Stats:      m.Stats.snapshotStats(),
+		Writer:     m.Writer,
 	}
 }
 
