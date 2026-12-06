@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStoredStringIsDistinctAndReadsBack(t *testing.T) {
@@ -277,6 +279,30 @@ func TestLockStringsAreStoredWithoutLoss(t *testing.T) {
 			if _, err := repo.loadLock(ctx, "crafted"); !errors.Is(err, ErrUnsupportedFormat) {
 				t.Errorf("%s %q: loadLock = %v, want ErrUnsupportedFormat", key, bad, err)
 			}
+		}
+	}
+}
+
+// A keep reason is printed as JSON, so two tags that differ in a byte that is
+// not valid UTF-8 give two reasons.
+func TestKeepReasonNamesATagInItsStoredForm(t *testing.T) {
+	snap := &Snapshot{ID: "s0", CreatedAt: afterAll.AddDate(-1, 0, 0), Tags: []string{"\xe9", "\xe8", "hex:a"}}
+	policy := ForgetPolicy{KeepTags: [][]string{{"\xe9"}, {"\xe8", "hex:a"}}}
+	want := []string{"has tags [hex:e9]", "has tags [hex:e8, hex:6865783a61]"}
+	got := applyForgetPolicy([]*Snapshot{snap}, policy, time.UTC, afterAll).KeepReasons["s0"]
+	if !slices.Equal(got, want) {
+		t.Errorf("reasons %q, want %q", got, want)
+	}
+}
+
+// The error of a refused label value names the label, and of two the first in
+// key order.
+func TestRefusedLabelValueIsNamedByItsKey(t *testing.T) {
+	m := &manifest{Labels: map[string]string{"b": "hex:0", "a": "hex:zz", "c": "v"}}
+	for range 20 {
+		_, err := m.withStrings(loadedString)
+		if err == nil || !strings.HasPrefix(err.Error(), `labels["a"]: `) {
+			t.Fatalf("withStrings = %v, want an error that starts with labels[\"a\"]", err)
 		}
 	}
 }

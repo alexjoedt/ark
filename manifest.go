@@ -74,7 +74,8 @@ func loadedString(s string) (string, error) {
 }
 
 // withStrings returns a copy of m with conv applied to every string the
-// stored form covers. Its error names the key of the first one conv refuses.
+// stored form covers. Its error names the key of the first one conv refuses,
+// a label by its own key, the first in key order.
 // Strings in memory are the caller's bytes: saveManifest and the archive
 // metadata of an export pass [StoredString], the readers loadedString.
 func (m *manifest) withStrings(conv func(string) (string, error)) (*manifest, error) {
@@ -98,8 +99,9 @@ func (m *manifest) withStrings(conv func(string) (string, error)) (*manifest, er
 	for i := range c.Excludes {
 		do("excludes", &c.Excludes[i])
 	}
-	for k, v := range c.Labels {
-		do("labels", &v)
+	for _, k := range slices.Sorted(maps.Keys(c.Labels)) {
+		v := c.Labels[k]
+		do(fmt.Sprintf("labels[%q]", k), &v)
 		c.Labels[k] = v
 	}
 	return &c, refused

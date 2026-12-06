@@ -245,8 +245,9 @@ bytes unchanged.
 
 JSON holds only UTF-8. So `--json` prints source name, source type, host, tags, comment, excludes,
 label values, and a lock host in the form the repository stores: a string that isn't valid UTF-8,
-or that begins with `hex:`, prints as `hex:` followed by the lowercase hex of its bytes. A flag
-takes the bytes as they are and never reads that form. See
+or that begins with `hex:`, prints as `hex:` followed by the lowercase hex of its bytes. A tag in
+a keep reason of `forget` and the volume of `docker restore` print in that form too. A flag takes
+the bytes as they are and never reads that form. See
 [Names outside UTF-8](../series.md#names-outside-utf-8).
 
 ## find

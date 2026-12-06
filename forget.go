@@ -416,8 +416,9 @@ type ForgetResult struct {
 	// KeepReasons names, per kept snapshot ID, every rule that selected it,
 	// in the order the rules are applied and in restic's wording, such as
 	// "has tags [a, b]", "within 30d", "last snapshot", "daily snapshot" or
-	// "daily within 30d". A snapshot in Future has the one reason "in the
-	// future". A snapshot that is not kept has no entry; when nothing is
+	// "daily within 30d". A tag is named in its stored form ([StoredString]),
+	// so a reason is valid UTF-8. A snapshot in Future has the one reason "in
+	// the future". A snapshot that is not kept has no entry; when nothing is
 	// kept the map may be nil or empty.
 	KeepReasons map[SnapshotID][]string
 

@@ -140,7 +140,12 @@ func applyForgetPolicyToGroup(
 	for nr, s := range snapshots {
 		for _, list := range policy.KeepTags {
 			if hasTags(s.Tags, list) {
-				reasons[s.ID] = append(reasons[s.ID], "has tags ["+strings.Join(list, ", ")+"]")
+				// A reason is text to print, so it names a tag in its stored form.
+				stored := slices.Clone(list)
+				for i, tag := range stored {
+					stored[i] = StoredString(tag)
+				}
+				reasons[s.ID] = append(reasons[s.ID], "has tags ["+strings.Join(stored, ", ")+"]")
 			}
 		}
 		t := s.CreatedAt.In(loc)
