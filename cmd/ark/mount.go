@@ -692,6 +692,10 @@ func fillAttr(a *fuse.Attr, info fs.FileInfo, ino uint64) {
 	a.Mode = fileMode(info.Mode())
 	a.Size = uint64(max(info.Size(), 0))
 	a.Nlink = 1
+	if info.Mode().IsRegular() {
+		a.Blksize = 4096
+		a.Blocks = (a.Size + 511) / 512
+	}
 	mtime := info.ModTime()
 	a.SetTimes(&mtime, &mtime, &mtime)
 	if fi, ok := info.Sys().(ark.FileInfo); ok {

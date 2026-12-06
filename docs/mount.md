@@ -98,6 +98,13 @@ reaches the device of your machine. Opening a fifo blocks: the kernel opens it a
 nothing writes to. A tool that reads every file, such as `diff -r` or `sha256sum`, hangs on one;
 leave fifos out, for example with `find -type f`.
 
+## Details: link counts and sizes
+
+Every entry shows a link count of 1, also a file with hardlinks in the snapshot. A hardlink shares
+the inode of its target, but nothing in the mount says the file has several links. `cp -a` out of
+the mount therefore makes independent copies. To keep hardlinks, restore with `ark restore`. A
+regular file reports its size in 512-byte blocks, so `du` shows what `ls -l` shows rather than 0.
+
 ## Details: directory names
 
 Hosts and source names are free text, and not every one of them works as a directory name. ark

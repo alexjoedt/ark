@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,14 +15,31 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
+	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
 )
+
+func TestFillAttrBlocksFollowSize(t *testing.T) {
+	fsys := fstest.MapFS{"f": {Data: make([]byte, 1000)}, "e": {}}
+	for name, want := range map[string]uint64{"f": 2, "e": 0} {
+		info, err := fs.Stat(fsys, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a fuse.Attr
+		fillAttr(&a, info, 1)
+		if a.Blocks != want || a.Nlink != 1 {
+			t.Errorf("%s: blocks %d nlink %d, want %d and 1", name, a.Blocks, a.Nlink, want)
+		}
+	}
+}
 
 func TestBuildLayout(t *testing.T) {
 	at := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
