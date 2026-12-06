@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // manifestVersion is the only supported manifest format.
@@ -37,6 +39,76 @@ type manifest struct {
 	Root     string        `json:"root,omitempty"`
 	RootTree string        `json:"root_tree,omitempty"`
 	Stats    manifestStats `json:"stats"`
+}
+
+// storedPrefix starts a stored string that holds the hex of its bytes.
+const storedPrefix = "hex:"
+
+// StoredString returns s as a manifest or a lock stores it, which is also the
+// form to print as JSON: s itself, or "hex:" and the lowercase hex of its
+// bytes when s is not valid UTF-8 or begins with "hex:". JSON holds no other
+// bytes, and so two strings never share a stored form. It applies to a
+// snapshot's source name, source type, host, tags, comment, label values and
+// excludes, and to a lock's host and user name.
+func StoredString(s string) string {
+	if utf8.ValidString(s) && !strings.HasPrefix(s, storedPrefix) {
+		return s
+	}
+	return storedPrefix + hex.EncodeToString([]byte(s))
+}
+
+// loadedString returns the string that s is the stored form of. It refuses a
+// "hex:" string that [StoredString] does not write: odd or upper case hex, or
+// the hex of bytes that are stored as they are. The caller names the object
+// and the class, ErrUnsupportedFormat.
+func loadedString(s string) (string, error) {
+	digits, ok := strings.CutPrefix(s, storedPrefix)
+	if !ok {
+		return s, nil
+	}
+	raw, err := hex.DecodeString(digits)
+	if err != nil || StoredString(string(raw)) != s {
+		return "", fmt.Errorf("the string %q is not the lowercase hex of bytes that need it", s)
+	}
+	return string(raw), nil
+}
+
+// withStrings returns a copy of m with conv applied to every string the
+// stored form covers. Its error names the key of the first one conv refuses.
+// Strings in memory are the caller's bytes: saveManifest and the archive
+// metadata of an export pass [StoredString], the readers loadedString.
+func (m *manifest) withStrings(conv func(string) (string, error)) (*manifest, error) {
+	c := *m
+	c.Tags, c.Excludes, c.Labels = slices.Clone(m.Tags), slices.Clone(m.Excludes), maps.Clone(m.Labels)
+	var refused error
+	do := func(key string, s *string) {
+		v, err := conv(*s)
+		if err != nil && refused == nil {
+			refused = fmt.Errorf("%s: %w", key, err)
+		}
+		*s = v
+	}
+	do("source_name", &c.SourceName)
+	do("source_type", (*string)(&c.SourceType))
+	do("host", &c.Host)
+	do("comment", &c.Comment)
+	for i := range c.Tags {
+		do("tags", &c.Tags[i])
+	}
+	for i := range c.Excludes {
+		do("excludes", &c.Excludes[i])
+	}
+	for k, v := range c.Labels {
+		do("labels", &v)
+		c.Labels[k] = v
+	}
+	return &c, refused
+}
+
+// stored returns m as it is marshalled.
+func (m *manifest) stored() *manifest {
+	c, _ := m.withStrings(func(s string) (string, error) { return StoredString(s), nil })
+	return c
 }
 
 // fileEntry is the internal representation of a file inside a snapshot.
@@ -222,7 +294,7 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 	if err := m.Stats.validate(); err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
-	data, err := json.Marshal(m)
+	data, err := json.Marshal(m.stored())
 	if err != nil {
 		return fmt.Errorf("manifest: failed to marshal: %w", err)
 	}
@@ -292,10 +364,16 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 		}
 		return nil, undecodableManifest(id, err)
 	}
-	// A number outside its range fails like one that does not decode.
+	// A number outside its range fails like one that does not decode, and so
+	// does a string in a hex form no writer stores.
 	if err := m.Stats.validate(); err != nil {
 		return nil, undecodableManifest(id, err)
 	}
+	loaded, err := m.withStrings(loadedString)
+	if err != nil {
+		return nil, undecodableManifest(id, err)
+	}
+	m = *loaded
 	if (m.Root == "") == (m.RootTree == "") {
 		return nil, fmt.Errorf("snapshot %s: %w: the manifest has both or neither of root and root_tree",
 			id, ErrUnsupportedFormat)

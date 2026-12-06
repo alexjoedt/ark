@@ -55,7 +55,8 @@ func unlockCommand() *cli.Command {
 			if p.Mode().JSON {
 				list := make([]lockJSON, 0, len(locks))
 				for _, l := range locks {
-					list = append(list, lockJSON{l.ID, l.Time, l.Exclusive, l.Hostname, l.PID, l.Stale})
+					host := ark.StoredString(l.Hostname)
+					list = append(list, lockJSON{l.ID, l.Time, l.Exclusive, host, l.PID, l.Stale})
 				}
 				return p.JSON(map[string]any{"removed": removed, "locks": list})
 			}

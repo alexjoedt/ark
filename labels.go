@@ -82,9 +82,15 @@ func ValidateBackupOptions(opts ...BackupOption) error {
 }
 
 // checkBackupLabels validates the caller's labels and refuses a key the
-// source set as well. The source's own labels are not validated: a
-// third-party source may record any key.
+// source set as well. The source's own labels are not validated, a
+// third-party source may record any key, but for one thing: a key that is
+// not valid UTF-8 has no stored form, and a value has one.
 func checkBackupLabels(source, caller map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(source)) {
+		if !utf8.ValidString(k) {
+			return fmt.Errorf("%w: key %q of the source is not valid UTF-8", ErrInvalidLabel, k)
+		}
+	}
 	for _, k := range slices.Sorted(maps.Keys(caller)) {
 		if err := validateLabel(k, caller[k]); err != nil {
 			return err

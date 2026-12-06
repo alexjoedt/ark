@@ -9,7 +9,8 @@ import (
 
 // Snapshot is the JSON shape of a snapshot, frozen for 1.x. The
 // library struct is mapped here so its field names can move without
-// breaking scripts.
+// breaking scripts. Its strings are in the form the repository stores
+// ([ark.StoredString]): JSON holds no bytes that are not UTF-8.
 type Snapshot struct {
 	ID         ark.SnapshotID    `json:"id"`
 	CreatedAt  time.Time         `json:"created_at"`
@@ -29,12 +30,12 @@ func NewSnapshot(s *ark.Snapshot) Snapshot {
 	return Snapshot{
 		ID:         s.ID,
 		CreatedAt:  s.CreatedAt,
-		SourceName: s.SourceName,
-		SourceType: string(s.SourceType),
-		Host:       s.Host,
-		Tags:       orEmpty(s.Tags),
-		Comment:    s.Comment,
-		Excludes:   orEmpty(s.Excludes),
+		SourceName: ark.StoredString(s.SourceName),
+		SourceType: ark.StoredString(string(s.SourceType)),
+		Host:       ark.StoredString(s.Host),
+		Tags:       stored(s.Tags),
+		Comment:    ark.StoredString(s.Comment),
+		Excludes:   stored(s.Excludes),
 		Labels:     Labels(s.Labels),
 		ParentID:   s.ParentID,
 		Stats:      s.Stats,
@@ -64,12 +65,22 @@ func orEmpty(s []string) []string {
 	return s
 }
 
-// Labels is l, or an empty map for nil, so JSON never carries null.
-func Labels(l map[string]string) map[string]string {
-	if l == nil {
-		return map[string]string{}
+// stored is the stored form of each string of list, never null.
+func stored(list []string) []string {
+	res := make([]string, 0, len(list))
+	for _, s := range list {
+		res = append(res, ark.StoredString(s))
 	}
-	return l
+	return res
+}
+
+// Labels is l with each value in its stored form, and never null in JSON.
+func Labels(l map[string]string) map[string]string {
+	res := make(map[string]string, len(l))
+	for k, v := range l {
+		res[k] = ark.StoredString(v)
+	}
+	return res
 }
 
 // Snapshots maps a list. The result is never null.

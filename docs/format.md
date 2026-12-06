@@ -162,11 +162,11 @@ A writer writes:
   zero value of its type
 - every number as a decimal integer, with no fraction and no exponent
 - hex in lower case
+- a string that a person or a system gives in its [stored form](#stored-form-of-a-string)
 
 A string may escape any character. ark escapes what Go's `encoding/json` escapes by default:
 besides `"`, `\` and control characters, `<`, `>`, `&`, U+2028, and U+2029 as `\u003c`, `\u003e`,
-`\u0026`, `\u2028`, and `\u2029`. It writes invalid UTF-8 in a string as U+FFFD. Whitespace
-between tokens is allowed.
+`\u0026`, `\u2028`, and `\u2029`. Whitespace between tokens is allowed.
 
 ark reads more than that, because it decodes with Go's `encoding/json`:
 
@@ -182,6 +182,40 @@ ark reads more than that, because it decodes with Go's `encoding/json`:
 
 No writer of version 1 writes any of these. Another reader may refuse them with
 `ErrUnsupportedFormat`.
+
+### Stored form of a string
+
+A manifest and a lock hold strings that a person or a system gives: a path, a host name, a tag.
+Such a string is any run of bytes, and JSON holds only UTF-8. A writer stores it in one of two
+ways:
+
+- A string that isn't valid UTF-8, or that begins with `hex:`, is stored as `hex:` followed by
+  the lowercase hex of its bytes.
+- Every other string is stored as it is.
+
+| String | Stored form |
+|---|---|
+| `/srv/data` | `/srv/data` |
+| `d` and the byte `0xe9` | `hex:64e9` |
+| `hex:beef` | `hex:6865783a62656566` |
+
+The rule covers the strings whose rows say "string, stored form":
+
+- in a [manifest](#manifest): `source_name`, `source_type`, `host`, `comment`, every string in
+  `tags` and `excludes`, and every value in `labels`
+- in a [lock](#lock): `hostname` and `username`
+
+It covers no key and no string that has a form of its own, such as an ID or a time. A key in
+`labels` is always valid UTF-8: a writer refuses any other key.
+
+- Two different strings never have the same stored form.
+- No writer of version 1 stores U+FFFD in place of a byte that isn't valid UTF-8.
+- A reader that finds `hex:` at the start of such a string takes the bytes from the hex. It
+  refuses a `hex:` string that no writer stores: hex of odd length, hex in upper case, anything
+  that isn't hex, and the hex of bytes that a writer stores as they are, as `hex:64` for `d`.
+  See [What a reader refuses](#what-a-reader-refuses).
+- ark holds such a string as its bytes: it compares, filters, and groups snapshots by the bytes,
+  never by the stored form.
 
 ### What a reader refuses
 
@@ -203,7 +237,8 @@ such an object and never reports it as damaged.
 | both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
 - An object can also fail to decode: it isn't valid JSON, a value has another type, a number has
-  a fraction or an exponent or lies outside the range its row gives, or data follows its JSON
+  a fraction or an exponent or lies outside the range its row gives, a string begins with `hex:`
+  in a way its [stored form](#stored-form-of-a-string) doesn't allow, or data follows its JSON
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
@@ -394,13 +429,13 @@ that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorrup
 | `id` | string, 32 lowercase hex | no | the snapshot ID, the object's name |
 | `parent_id` | string, 32 lowercase hex | yes | the snapshot the backup compared its files against |
 | `created_at` | string, time | no | the snapshot time |
-| `source_name` | string | no | the source name, see [Series](series.md) |
-| `source_type` | string | no | the source type: `file`, `stream`, `docker-volume`, or the name a custom source gives |
-| `labels` | object of strings | yes | the labels, see [Labels](labels.md) |
-| `excludes` | array of strings | yes | the exclude patterns of the source |
-| `tags` | array of strings | yes | the tags |
-| `host` | string | no | the host name |
-| `comment` | string | yes | the comment |
+| `source_name` | string, stored form | no | the source name, see [Series](series.md) |
+| `source_type` | string, stored form | no | the source type: `file`, `stream`, `docker-volume`, or the name a custom source gives |
+| `labels` | object of strings, each value a string, stored form | yes | the labels, see [Labels](labels.md) |
+| `excludes` | array of strings, stored form | yes | the exclude patterns of the source |
+| `tags` | array of strings, stored form | yes | the tags |
+| `host` | string, stored form | no | the host name |
+| `comment` | string, stored form | yes | the comment |
 | `root` | string, 64 lowercase hex | yes | the name of the [root node](format/tree-node.md#root-node), in a snapshot that stores the metadata of its root directory |
 | `root_tree` | string, 64 lowercase hex | yes | the name of the node of the top-level entries, in a snapshot that stores no root directory |
 | `stats` | object | no | the counters, see [Statistics](#statistics) |
@@ -459,8 +494,8 @@ says when it was taken and `time` when it was last written.
 |---|---|---|---|
 | `time` | string, time | no | when the lock was taken or last refreshed |
 | `exclusive` | boolean | no | true for an exclusive lock, false for a shared one |
-| `hostname` | string | no | the host of the holder |
-| `username` | string | no | the user of the holder, empty when unknown |
+| `hostname` | string, stored form | no | the host of the holder |
+| `username` | string, stored form | no | the user of the holder, empty when unknown |
 | `pid` | number, 0 to 4294967295 | no | the process ID of the holder |
 | `uid` | number, 0 to 4294967295 | no | the user ID of the holder |
 | `gid` | number, 0 to 4294967295 | no | the group ID of the holder |

@@ -151,6 +151,7 @@ func (l lockObject) info(id string, now time.Time) LockInfo {
 
 // putLock seals a lock object and writes it under name.
 func (r *Repository) putLock(ctx context.Context, name string, l lockObject) error {
+	l.Hostname, l.Username = StoredString(l.Hostname), StoredString(l.Username)
 	data, err := json.Marshal(l)
 	if err != nil {
 		return fmt.Errorf("lock: failed to marshal: %w", err)
@@ -237,6 +238,12 @@ func (r *Repository) loadLock(ctx context.Context, name string) (lockObject, err
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return lockObject{}, err
 		}
+		return lockObject{}, fmt.Errorf("%w: lock %s does not decode: %w", ErrUnsupportedFormat, name, err)
+	}
+	if l.Hostname, err = loadedString(l.Hostname); err == nil {
+		l.Username, err = loadedString(l.Username)
+	}
+	if err != nil {
 		return lockObject{}, fmt.Errorf("%w: lock %s does not decode: %w", ErrUnsupportedFormat, name, err)
 	}
 	l.Time = l.Time.UTC()

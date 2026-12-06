@@ -240,8 +240,14 @@ name that isn't valid UTF-8; `link_dest_raw` does the same for a link target.
 Every other command escapes text the same way, so a repository can't steer the terminal: on a
 terminal stdout, every table cell and every line that carries source, host, tags, comment, excludes,
 labels or a lock host; on a terminal stderr, every message line, `ark: <error>` included, with the
-line breaks kept. Table cells and messages keep a backslash as one backslash. Pipes and `--json`
-carry the bytes as stored.
+line breaks kept. Table cells and messages keep a backslash as one backslash. A pipe carries the
+bytes unchanged.
+
+JSON holds only UTF-8. So `--json` prints source name, source type, host, tags, comment, excludes,
+label values, and a lock host in the form the repository stores: a string that isn't valid UTF-8,
+or that begins with `hex:`, prints as `hex:` followed by the lowercase hex of its bytes. A flag
+takes the bytes as they are and never reads that form. See
+[Names outside UTF-8](../series.md#names-outside-utf-8).
 
 ## find
 

@@ -132,7 +132,7 @@ func (r *Repository) runExport(ctx context.Context, snapshotID SnapshotID, w io.
 
 	tw := tar.NewWriter(w)
 
-	manifestData, err := json.MarshalIndent(m, "", "  ")
+	manifestData, err := json.MarshalIndent(m.stored(), "", "  ")
 	if err != nil {
 		return fmt.Errorf("export: failed to marshal manifest: %w", err)
 	}
@@ -389,5 +389,9 @@ func parseArchiveMetadata(data []byte) (*manifest, error) {
 	if err := m.Stats.validate(); err != nil {
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
-	return &m, nil
+	loaded, err := m.withStrings(loadedString)
+	if err != nil {
+		return nil, fmt.Errorf("import: %w: the archive metadata: %w", ErrUnsupportedFormat, err)
+	}
+	return loaded, nil
 }
