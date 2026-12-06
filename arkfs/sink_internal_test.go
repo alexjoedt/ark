@@ -213,6 +213,23 @@ func allocated(t *testing.T, path string) int64 {
 	return st.Blocks * 512
 }
 
+// skipWithoutHoles skips the test where the file system of the temp dir
+// stores a hole as zeros.
+func skipWithoutHoles(t *testing.T) {
+	t.Helper()
+	const size = 1 << 20
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(probe, size); err != nil {
+		t.Fatal(err)
+	}
+	if allocated(t, probe) >= size {
+		t.Skip("the file system of the temp dir has no holes")
+	}
+}
+
 // receiveFile restores content as the file f below a new root and returns
 // its path.
 func receiveFile(t *testing.T, size int64, content io.Reader) string {
@@ -240,16 +257,7 @@ func receiveFile(t *testing.T, size int64, content io.Reader) string {
 // so a sparse file does not come back dense.
 func TestSinkRestoresAHoleAsAHole(t *testing.T) {
 	const size = 60 << 20
-	probe := filepath.Join(t.TempDir(), "probe")
-	if err := os.WriteFile(probe, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Truncate(probe, size); err != nil {
-		t.Fatal(err)
-	}
-	if allocated(t, probe) >= size {
-		t.Skip("the file system of the temp dir has no holes")
-	}
+	skipWithoutHoles(t)
 
 	path := receiveFile(t, size, io.LimitReader(zeros{}, size))
 	if got := allocated(t, path); got >= 1<<20 {
@@ -273,6 +281,45 @@ func TestSinkRestoresAHoleAsAHole(t *testing.T) {
 	}
 	if n != size {
 		t.Errorf("the restored file has %d bytes, want %d", n, size)
+	}
+}
+
+// TestSparseWriterFindsTheBlocksOfTheFile: a block of zeros is one of the
+// file, wherever the writes that carry it start and end. Every second block
+// is zeros here and no write lines up with one.
+func TestSparseWriterFindsTheBlocksOfTheFile(t *testing.T) {
+	skipWithoutHoles(t)
+	var want []byte
+	for range 256 {
+		want = append(want, bytes.Repeat([]byte{1}, holeBlock)...)
+		want = append(want, zeroBlock[:]...)
+	}
+	path := filepath.Join(t.TempDir(), "f")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := sparseWriter{f: f}
+	for rest := want; len(rest) > 0; {
+		n := min(6000, len(rest))
+		if _, err := w.Write(rest[:n]); err != nil {
+			t.Fatal(err)
+		}
+		rest = rest[n:]
+	}
+	if err := w.finish(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the file has %d bytes and differs, want %d", len(got), len(want))
+	}
+	if got, most := allocated(t, path), int64(len(want)/2+64<<10); got > most {
+		t.Errorf("%d bytes allocated for %d of data, want at most %d", got, len(want)/2, most)
 	}
 }
 

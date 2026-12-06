@@ -188,6 +188,10 @@ file system leaves a hole there. The content is the same; the holes can lie else
 source, and a file of zeros that had no hole comes back with one. `ark docker restore` writes
 through tar in a container and restores such a file dense.
 
+No option turns this off. A file that must hold all its blocks, such as a swap file (`swapon`
+refuses one with holes) or a preallocated disk image, has to be made dense again after the
+restore, for example by copying it with `dd`, which writes every block.
+
 The directory the snapshot was taken of comes back too, with its mode, owner, mtime and extended
 attributes, when the restore creates `<dest>`. A `<dest>` that already exists keeps its own, `/`
 included, and so does every `<dest>` of a restore with `--path`. Parent directories that the

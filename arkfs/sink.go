@@ -69,7 +69,8 @@ type dirMeta struct {
 //
 // A run of zeros that fills a block of 4096 bytes is not written, so the file
 // system leaves a hole there: a snapshot stores the content of a sparse file,
-// not where its holes were.
+// not where its holes were. A file that had none and holds such zeros, a swap
+// file or a preallocated image, comes back with holes too.
 //
 // Times are restored best effort, a symlink's own included. A filesystem
 // that cannot set the time of a symlink leaves it at the time of the restore.
@@ -300,8 +301,8 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 	return nil
 }
 
-// holeBlock is the unit a write is checked in for zeros, the block size of
-// most file systems: a shorter run of zeros takes up its block anyway.
+// holeBlock is the unit the content is checked in for zeros, the block size
+// of most file systems: a shorter run of zeros takes up its block anyway.
 const holeBlock = 4096
 
 var zeroBlock [holeBlock]byte
@@ -326,15 +327,17 @@ func (w *sparseWriter) Write(p []byte) (int, error) {
 		_, err := w.f.WriteAt(p[data:end], w.off+int64(data))
 		return err
 	}
-	for i := 0; i < len(p); i += holeBlock {
-		b := p[i:min(i+holeBlock, len(p))]
-		if b[0] != 0 || !bytes.Equal(b, zeroBlock[:len(b)]) {
-			continue
+	// The blocks are those of the file, not of p: a write may start and end
+	// anywhere in one, and a hole is only where a whole block stays unwritten.
+	for i := 0; i < len(p); {
+		n := min(holeBlock-int((w.off+int64(i))%holeBlock), len(p)-i)
+		if b := p[i : i+n]; b[0] == 0 && bytes.Equal(b, zeroBlock[:n]) {
+			if err := flush(i); err != nil {
+				return data, err
+			}
+			data = i + n
 		}
-		if err := flush(i); err != nil {
-			return data, err
-		}
-		data = i + len(b)
+		i += n
 	}
 	if err := flush(len(p)); err != nil {
 		return data, err
