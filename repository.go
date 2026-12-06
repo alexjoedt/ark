@@ -119,10 +119,14 @@ func (r *Repository) now() time.Time {
 //
 // It reads the config object first and returns ErrNotInitialized when the
 // backend holds none, so Open never creates a repository; use Init for that.
-// A config or key file naming a format this build does not read returns
+// A config naming a format this build does not read returns
 // ErrUnsupportedFormat.
 //
-// Then it unseals the master key with pw before any other object is read. It
+// Then it unseals the master key with pw before any other object is read. A
+// key file this build does not read is passed over while another may open,
+// and returns ErrUnsupportedFormat when no key file could be tried. argon2id
+// runs for at most 20 key files, and more than 1000 objects in the keys
+// namespace return ErrUnsupportedFormat. It
 // returns ErrWrongPassword when no key file opens, ErrPasswordRequired for
 // NoPassword on a protected repository and ErrNotPasswordProtected for a
 // password on a repository created with NoPassword, and ErrCorruptConfig
@@ -206,6 +210,16 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 
 	if err := checkLock(ctx); err != nil {
 		return err
+	}
+	// The new key file stands beside the old one until the delete, and Open
+	// refuses more than maxKeyObjects.
+	var keys int
+	if err := r.backend.List(ctx, KeyFile, func(BlobInfo) error { keys++; return nil }); err != nil {
+		return fmt.Errorf("ark: failed to list key files: %w", err)
+	}
+	if keys >= maxKeyObjects {
+		return fmt.Errorf("ark: the repository holds %d key files and no reader takes more than %d: "+
+			"delete the ones no password opens first", keys, maxKeyObjects)
 	}
 	name, err := putKeyFile(ctx, r.backend, r.codec, r.key, pw)
 	if err != nil {

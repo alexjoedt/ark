@@ -231,6 +231,7 @@ such an object and never reports it as damaged.
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config or key file above 65536 bytes | config, key file |
+| more than 1000 objects in `keys/` | repository |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
@@ -243,6 +244,8 @@ such an object and never reports it as damaged.
   tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
   namespace, for example `ErrCorruptManifest`.
+- A key file is the one object a reader passes over when it refuses it: another key file may
+  open the repository, see [Key file](#key-file).
 - A lock that a reader refuses stops every operation that would take a lock, and it's never
   stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
 - A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
@@ -377,8 +380,23 @@ lengths 65536 65536 65536 3392
 
 ### Key file
 
-A key file is plain JSON, named by 16 random bytes as 32 lowercase hex characters. `Open` tries at
-most 20 of them. A reader reads at most 65536 bytes of one; ark writes well under 1 KiB.
+A key file is plain JSON, named by 16 random bytes as 32 lowercase hex characters. A reader reads
+at most 65536 bytes of one; ark writes well under 1 KiB.
+
+`Open` lists `keys/` and goes through the key files in listing order:
+
+- `keys/` holds at most 1000 objects. `Open` refuses a repository with more with
+  `ErrUnsupportedFormat` before it reads one, and a writer stores no key file beyond that.
+- A key file the reader refuses (see [What a reader refuses](#what-a-reader-refuses)) is passed
+  over, and so is one that vanished since the listing. No KDF runs for it. A later kind of key
+  file beside one this build reads locks nobody out.
+- argon2id runs for at most 20 key files. The ones after that aren't tried, so a password whose
+  key file comes later in the listing doesn't open the repository. A key file with `none` costs
+  no run and doesn't count.
+- The first key file that opens and is bound to the config wins.
+- When none opens, the error names how many key files were passed over, and says so when the
+  20 runs were used up. Only when no key file was tried at all is the error the
+  `ErrUnsupportedFormat` of a passed-over key file.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|

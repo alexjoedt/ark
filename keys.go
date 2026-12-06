@@ -83,8 +83,12 @@ const (
 	kdfNone          = "none"
 	keyFileNameBytes = 16
 	saltBytes        = 16
-	// maxKeyFiles is how many key files Open tries before giving up.
-	maxKeyFiles = 20
+	// maxKeyObjects is how many objects the keys namespace may hold. Open
+	// reads the header of each and refuses a repository with more.
+	maxKeyObjects = 1000
+	// maxKDFRuns is how many key files Open runs argon2id for before giving
+	// up. A key file this build does not read costs no run.
+	maxKDFRuns = 20
 )
 
 // keyFile is the JSON body of an object in the keys namespace. Only the kdf
@@ -176,10 +180,16 @@ func randomHex(n int) string {
 // errStopList ends a List walk early.
 var errStopList = errors.New("stop listing")
 
-// loadMasterKey tries the first maxKeyFiles key files in listing order and
-// returns the master key of the first that opens under pw and is bound to the
-// config bytes data, with the name of that key file. Nothing but the key files
-// is read.
+// loadMasterKey tries the key files in listing order and returns the master
+// key of the first that opens under pw and is bound to the config bytes data,
+// with the name of that key file. Nothing but the key files is read.
+//
+// It reads the header of up to maxKeyObjects key files and refuses a
+// repository that holds more. A key file this build does not read is passed
+// over, so a later kind of key file beside one of this build locks nobody
+// out. argon2id runs for at most maxKDFRuns key files; the ones after that
+// are not tried. When nothing opens, the error says how many were passed over
+// or left untried.
 //
 // A key that opens but is bound to other bytes is ErrCorruptConfig: the config
 // was changed, or the key file belongs to another repository. The config's
@@ -196,13 +206,17 @@ func loadMasterKey(
 	var names []string
 	err := b.List(ctx, KeyFile, func(info BlobInfo) error {
 		names = append(names, info.Name)
-		if len(names) == maxKeyFiles {
+		if len(names) > maxKeyObjects {
 			return errStopList
 		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStopList) {
 		return nil, "", fmt.Errorf("ark: failed to list key files: %w", err)
+	}
+	if len(names) > maxKeyObjects {
+		return nil, "", fmt.Errorf("%w: the repository holds more than %d key files",
+			ErrUnsupportedFormat, maxKeyObjects)
 	}
 
 	hash := configHash(data)
@@ -216,7 +230,8 @@ func loadMasterKey(
 	// matching kind of passphrase, a
 	// foreign key, then a password or no-password mismatch, then an
 	// unreadable header.
-	var failed bool
+	var failed, untried bool
+	var runs, skipped int
 	var changed, unbound, unknown, foreign, mismatch, unsupported error
 	for _, name := range names {
 		kf, err := readKeyFile(ctx, b, name)
@@ -225,6 +240,7 @@ func loadMasterKey(
 		}
 		if errors.Is(err, ErrUnsupportedFormat) {
 			unsupported = err
+			skipped++
 			continue
 		}
 		if err != nil {
@@ -237,6 +253,15 @@ func loadMasterKey(
 		case kf.KDF != kdfNone && pw.none:
 			mismatch = ErrPasswordRequired
 			continue
+		}
+		if kf.KDF != kdfNone {
+			// Past the cap nothing more can open: pw is a password here,
+			// and every key file left either needs a run or is not for it.
+			if runs == maxKDFRuns {
+				untried = true
+				break
+			}
+			runs++
 		}
 		mk, err := kf.open(codec, name, pw)
 		switch {
@@ -258,22 +283,29 @@ func loadMasterKey(
 
 	switch {
 	case changed != nil:
-		return nil, "", changed
+		err = changed
 	case unbound != nil:
-		return nil, "", unbound
+		err = unbound
 	case unknown != nil:
-		return nil, "", unknown
+		err = unknown
 	case failed:
-		return nil, "", ErrWrongPassword
+		err = ErrWrongPassword
 	case foreign != nil:
-		return nil, "", foreign
+		err = foreign
 	case mismatch != nil:
-		return nil, "", mismatch
+		err = mismatch
 	case unsupported != nil:
 		return nil, "", unsupported
 	default:
 		return nil, "", fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
+	if untried {
+		err = fmt.Errorf("%w; only the first %d key files were tried", err, maxKDFRuns)
+	}
+	if skipped > 0 {
+		err = fmt.Errorf("%w; key files that this build does not read were passed over: %d", err, skipped)
+	}
+	return nil, "", err
 }
 
 // readKeyFile reads and validates the header of the key file name. A header

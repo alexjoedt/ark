@@ -75,9 +75,11 @@ writer, every accepted risk included.
   parameters, salt and the sealed key, with no hostname or username, unlike restic's key files:
   `TestInitWritesOneKeyFile`, `TestEveryFlippedKeyFileByteFailsOpen`.
 - Open refuses a key file asking for more than time 16 or 1 GiB of memory, reads at most 64 KiB of a
-  key file, the config or the features object and tries at most 20 key files, so a forged key file cannot make it
-  allocate or spin without bound:
-  `TestOpenRejectsUnknownKeyFiles`, `TestOpenTriesAtMostTwentyKeyFiles`,
+  key file, the config or the features object, reads at most 1000 key files and runs argon2id for at
+  most 20 of them, so a forged key file cannot make it allocate or spin without bound. A key file it
+  does not read costs no run, so such files cannot use up the 20:
+  `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
+  `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
 - The config is plain JSON (version, id, created_at, chunker), authenticated through
   `config_hash`: `TestConfigHoldsOnlyItsPlaintextFields`, `TestTamperedConfigIsRejected`.

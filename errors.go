@@ -122,7 +122,9 @@ var (
 	ErrUnsupportedFormat = errors.New("ark: unsupported repository format")
 
 	// ErrWrongPassword is returned by Open when no key file of the
-	// repository opens with the given password.
+	// repository opens with the given password. The error says so when key
+	// files this build does not read were passed over, or when more key
+	// files asked for the KDF than Open runs it for.
 	ErrWrongPassword = errors.New("ark: wrong password or no key file matches")
 
 	// ErrPasswordRequired is returned by Open when NoPassword is given
