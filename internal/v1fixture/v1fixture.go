@@ -1,16 +1,19 @@
-// Package v1fixture is the synthetic source of the stored repository under
-// testdata/repo-v1: scripts/v1fixture backed it up once, in format version 1,
-// and the tests that read that repository or write it again compare against
-// it. Every entry, time, owner and inode is fixed here, so the same input can
-// be backed up again on any host and without privileges.
+// Package v1fixture is the synthetic source of the stored repositories under
+// testdata/repo-v1 and testdata/repo-v1-nopassword: scripts/v1fixture backed
+// it up once into each, in format version 1, and the tests that read those
+// repositories or write them again compare against it. Every entry, time,
+// owner and inode is fixed here, so the same input can be backed up again on
+// any host and without privileges.
 //
-// Nothing here may change after the fixture is stored: a change is a new
-// fixture, which is allowed only before the format freeze.
+// Nothing here may change once the fixture is stored and v1.1.0 is tagged: a
+// change is a new fixture, and after the tag the fixture is never stored
+// again.
 package v1fixture
 
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"os"
@@ -21,13 +24,30 @@ import (
 	"github.com/alexjoedt/ark/chunker"
 )
 
-// Dir is where the fixture repository lives, relative to the module root.
-const Dir = "testdata/repo-v1"
+// Dir is where the fixture repository with a password lives, relative to the
+// module root, DirNoPassword where the one without (kdf none) does.
+const (
+	Dir           = "testdata/repo-v1"
+	DirNoPassword = "testdata/repo-v1-nopassword" //nolint:gosec // a path, no credential
+)
 
-// Password unlocks the fixture repository. It guards nothing.
+// Password unlocks the fixture repository under Dir. It guards nothing.
 const Password = "ark fixture, format version 1" //nolint:gosec // the fixture's password guards nothing
 
-// Host is the host both snapshots are recorded under.
+// Repo is one stored repository of the fixture. Each holds every snapshot.
+type Repo struct {
+	Dir      string
+	Password ark.Password
+	KDF      string
+}
+
+// Repos returns the stored repositories: one sealed under Password with
+// argon2id, one without a password.
+func Repos() []Repo {
+	return []Repo{{Dir, ark.NewPassword(Password), "argon2id"}, {DirNoPassword, ark.NoPassword(), "none"}}
+}
+
+// Host is the host every snapshot is recorded under.
 const Host = "fixture-host"
 
 // Chunker gives the fixture small chunks, so a multi-chunk file stays small.
@@ -35,30 +55,34 @@ func Chunker() chunker.Config {
 	return chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: 16 << 10}
 }
 
-// Labels are the labels both snapshots carry.
+// Labels are the labels the snapshots of the file series carry.
 func Labels() map[string]string {
 	return map[string]string{"env": "fixture", "example.com/team": "storage"}
 }
-
-// meta is the source of both snapshots, so they form one series.
-var meta = ark.SourceMeta{Name: "/srv/fixture", Type: ark.SourceTypeFile}
 
 // File is one entry of a snapshot and, for a regular file, its content.
 type File struct {
 	ark.FileInfo
 	Content []byte
+	// Changed makes the file change while the backup reads it: the Close of
+	// its reader reports ark.ErrEntryChanged, so the backup keeps the bytes,
+	// stores the entry without its ModTime and counts a warning.
+	Changed bool
 }
 
 // Snapshot is one backup of the fixture: what the source yields and how the
-// backup is recorded.
+// backup is recorded. Snapshots that share Meta's name and type form a series.
 type Snapshot struct {
-	Time  time.Time
-	Tags  []string
-	Files []File
+	Meta    ark.SourceMeta
+	Time    time.Time
+	Tags    []string
+	Labels  map[string]string
+	Comment string
+	Files   []File
 }
 
 // Source yields the files of s in their order.
-func (s Snapshot) Source() ark.Source { return source(s.Files) }
+func (s Snapshot) Source() ark.Source { return source{s} }
 
 // Options are the backup options s was recorded with.
 func (s Snapshot) Options() []ark.BackupOption {
@@ -66,26 +90,52 @@ func (s Snapshot) Options() []ark.BackupOption {
 		ark.WithHost(Host),
 		ark.WithTime(s.Time),
 		ark.WithTags(s.Tags...),
-		ark.WithLabels(Labels()),
+		ark.WithLabels(s.Labels),
+		ark.WithComment(s.Comment),
 	}
 }
 
-type source []File
+// Warnings is how many entries of s change while they are read.
+func (s Snapshot) Warnings() int64 {
+	var n int64
+	for _, f := range s.Files {
+		if f.Changed {
+			n++
+		}
+	}
+	return n
+}
 
-func (source) Meta() ark.SourceMeta { return meta }
+type source struct{ snap Snapshot }
+
+func (s source) Meta() ark.SourceMeta { return s.snap.Meta }
 
 func (s source) Walk(ctx context.Context, fn ark.WalkFunc) error {
-	for _, f := range s {
+	for _, f := range s.snap.Files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var open func() (io.ReadCloser, error)
 		if f.Type == ark.FileTypeRegular {
-			open = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(f.Content)), nil }
+			open = func() (io.ReadCloser, error) {
+				return changing{bytes.NewReader(f.Content), f.Changed}, nil
+			}
 		}
 		if err := fn(f.FileInfo, open); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+type changing struct {
+	io.Reader
+	changed bool
+}
+
+func (c changing) Close() error {
+	if c.changed {
+		return fmt.Errorf("the fixture changes this file: %w", ark.ErrEntryChanged)
 	}
 	return nil
 }
@@ -104,13 +154,23 @@ func noise(n int) []byte {
 	return b
 }
 
-// Snapshots returns the two snapshots of the fixture, oldest first. The second
-// changes one file, adds one and drops one; everything else it keeps with the
-// same ctime and inode, so its backup takes those files from the first.
+// Snapshots returns the snapshots of the fixture, oldest first: two of a file
+// series and one of a stream series.
+//
+// The file source yields its root directory, so its manifests name a root
+// node. The second snapshot changes one file, adds two and drops one;
+// everything else it keeps with the same ctime and inode, so its backup takes
+// those files from the first. One of the files it adds changes while it is
+// read, and its source records two excludes, one of them not UTF-8.
+//
+// The stream snapshot is what ark.NewStreamSource yields, with a fixed owner:
+// one file without an mtime and no root, so its manifest names the node of
+// the top-level entries.
 func Snapshots() []Snapshot {
 	const user, group = 1000, 100
 	readme := []byte(strings.Repeat("ark keeps this line once, the rest is a zstd frame.\n", 40))
 	big := noise(40 << 10)
+	files := ark.SourceMeta{Name: "/srv/fixture", Type: ark.SourceTypeFile}
 
 	dir := func(path string, mode os.FileMode, uid, gid int, d time.Duration) File {
 		return File{Path: path, Type: ark.FileTypeDirectory, Mode: mode, UID: uid, GID: gid, ModTime: at(d)}
@@ -126,12 +186,21 @@ func Snapshots() []Snapshot {
 	old.ModTime = time.Date(1969, 7, 20, 20, 17, 40, 1, time.UTC)
 
 	first := []File{
+		{
+			Path: ".", Type: ark.FileTypeDirectory, Mode: 0o751 | os.ModeSetgid, UID: user, GID: group,
+			ModTime: at(-80 * time.Hour), Xattrs: map[string][]byte{"user.root": {0x00, 0xff}},
+		},
 		dir("bin", 0o775|os.ModeSetgid, 0, 50, -48*time.Hour),
 		file("bin/tool", 0o755|os.ModeSetuid, []byte("#!/bin/sh\necho fixture\n"), -47*time.Hour, 11),
 		dir("data", 0o750, user, group, -40*time.Hour),
 		file("data/big.bin", 0o640, big, -39*time.Hour, 21),
 		{
 			Path: "data/big.hard", Type: ark.FileTypeHardlink, LinkDest: "data/big.bin",
+			Mode: 0o640, UID: user, GID: group, ModTime: at(-39 * time.Hour),
+		},
+		{
+			// A link to a link: the tree stores the regular file both name.
+			Path: "data/big.hard2", Type: ark.FileTypeHardlink, LinkDest: "data/big.hard",
 			Mode: 0o640, UID: user, GID: group, ModTime: at(-39 * time.Hour),
 		},
 		{
@@ -170,9 +239,15 @@ func Snapshots() []Snapshot {
 		dir("tmp", 0o777|os.ModeSticky, 0, 0, -10*time.Hour),
 	}
 
-	second := make([]File, 0, len(first))
+	torn := file("data/torn.log", 0o600, []byte("appended to while the backup read it\n"), 4*time.Hour, 71)
+	torn.Changed = true
+
+	second := make([]File, 0, len(first)+2)
 	for _, f := range first {
 		switch f.Path {
+		case "data/big.hard2":
+			second = append(second, f, torn)
+			continue
 		case "docs/empty":
 			continue
 		case "docs/readme.txt":
@@ -187,9 +262,25 @@ func Snapshots() []Snapshot {
 		second = append(second, f)
 	}
 
+	excluding := files
+	excluding.Excludes = []string{"*.tmp", "cache/\xff*"}
+
+	dump := File{
+		Content: []byte(strings.Repeat("INSERT INTO fixture (id, note) VALUES (1, 'a stream has one file');\n", 400)),
+		Path:    "db.sql", Type: ark.FileTypeRegular, Mode: 0o600, UID: user, GID: group,
+	}
+	dump.Size = int64(len(dump.Content))
+
 	return []Snapshot{
-		{Time: at(0), Tags: []string{"daily"}, Files: first},
-		{Time: at(24 * time.Hour), Tags: []string{"daily", "weekly"}, Files: second},
+		{Meta: files, Time: at(0), Tags: []string{"daily"}, Labels: Labels(), Files: first},
+		{
+			Meta: excluding, Time: at(24 * time.Hour), Tags: []string{"daily", "weekly"}, Labels: Labels(),
+			Comment: "second snapshot of the fixture", Files: second,
+		},
+		{
+			Meta: ark.SourceMeta{Name: "db.sql", Type: ark.SourceTypeStream},
+			Time: at(25 * time.Hour), Files: []File{dump},
+		},
 	}
 }
 

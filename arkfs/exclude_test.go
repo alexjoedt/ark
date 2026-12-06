@@ -33,7 +33,10 @@ func walkPaths(t *testing.T, src ark.Source) ([]string, error) {
 	t.Helper()
 	var got []string
 	err := src.Walk(context.Background(), func(e ark.FileInfo, _ func() (io.ReadCloser, error)) error {
-		got = append(got, e.Path)
+		// The root comes whatever is excluded; the tests list what is below it.
+		if e.Path != "." {
+			got = append(got, e.Path)
+		}
 		return nil
 	})
 	return got, err

@@ -25,21 +25,21 @@ type dumpLine struct {
 }
 
 // pageDump returns the lines of the first fenced block after the heading
-// "## Worked example": each line is hex bytes separated by single spaces,
-// then two spaces and a comment.
-func pageDump(t *testing.T, page string) []dumpLine {
+// "## " + section: each line is hex bytes separated by single spaces, then
+// two spaces and a comment.
+func pageDump(t *testing.T, page, section string) []dumpLine {
 	t.Helper()
-	_, after, ok := strings.Cut(page, "\n## Worked example\n")
+	_, after, ok := strings.Cut(page, "\n## "+section+"\n")
 	if !ok {
-		t.Fatalf("%s has no section Worked example", treeNodePage)
+		t.Fatalf("%s has no section %s", treeNodePage, section)
 	}
 	_, after, ok = strings.Cut(after, "\n```text\n")
 	if !ok {
-		t.Fatalf("%s: Worked example has no text block", treeNodePage)
+		t.Fatalf("%s: %s has no text block", treeNodePage, section)
 	}
 	block, _, ok := strings.Cut(after, "\n```\n")
 	if !ok {
-		t.Fatalf("%s: the text block of Worked example does not end", treeNodePage)
+		t.Fatalf("%s: the text block of %s does not end", treeNodePage, section)
 	}
 	var lines []dumpLine
 	for line := range strings.Lines(block) {
@@ -67,7 +67,7 @@ var (
 	dumpTimeRe  = regexp.MustCompile(`^[cm]time (-?\d+) ns$`)
 	dumpModeRe  = regexp.MustCompile(`^mode (0[0-7]+)$`)
 	dumpUintRe  = regexp.MustCompile(`^(?:version|type|uid|gid|inode|major|minor|length) (\d+)\b`)
-	dumpCountRe = regexp.MustCompile(`^(\d+) (?:entries|chunks|xattrs?)$`)
+	dumpCountRe = regexp.MustCompile(`^(\d+) (?:entry|entries|chunks|xattrs?)$`)
 	dumpHashRe  = regexp.MustCompile(`^(?:tree hash|id), bytes \d+ to \d+$`)
 	dumpFlags   = map[string]byte{"flags: none": 0, "flags: bit 0, ctime": 1, "flags: bit 1, xattrs": 2}
 )
@@ -135,6 +135,47 @@ func pageExampleNode() *treeNode {
 	return &treeNode{Entries: []treeEntry{dir, file, link, null, pipe, sda, sym}}
 }
 
+// dumpBytes is the bytes of a dump, each line checked against its comment.
+func dumpBytes(t *testing.T, lines []dumpLine) []byte {
+	t.Helper()
+	var stored []byte
+	for _, l := range lines {
+		stored = append(stored, l.b...)
+		if want, ok := dumpCommentBytes(t, l.comment); ok && !bytes.Equal(l.b, want) {
+			t.Errorf("the dump line %x says %q, which is %x", l.b, l.comment, want)
+		}
+	}
+	return stored
+}
+
+// TestTreeNodePageRootNodeIsARootNode: the page's root node is the node its
+// comments describe, the one encoding of it, and what a reader takes for the
+// root of a snapshot whose manifest names it.
+func TestTreeNodePageRootNodeIsARootNode(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(treeNodePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	stored := dumpBytes(t, pageDump(t, page, "Root node"))
+	want := treeEntry{
+		Name: rootEntryName, Type: FileTypeDirectory, Mode: 0o750, UID: 472, GID: 472,
+		ModTime: time.Date(2026, 11, 21, 18, 35, 7, 123456789, time.UTC), TreeHash: nodeID(0xdd),
+	}
+	if again := mustEncodeNode(t, &treeNode{Entries: []treeEntry{want}}); !bytes.Equal(again, stored) {
+		t.Fatalf("the root node of the page is not the encoding of its comments:\n got %x\nwant %x", stored, again)
+	}
+	if say := fmt.Sprintf("The root node is %d bytes.", len(stored)); !strings.Contains(page, say) {
+		t.Errorf("%s does not say %q", treeNodePage, say)
+	}
+	load := func(string) (*treeNode, error) { return decodeTreeNode(stored) }
+	root, ok, err := snapshotRoot(load, &manifest{Root: nodeID(0x11)})
+	if err != nil || !ok || !reflect.DeepEqual(root, want) {
+		t.Errorf("snapshotRoot(the page's root node) = %+v, %v, %v", root, ok, err)
+	}
+}
+
 func TestTreeNodePageExampleRoundTrips(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(treeNodePage)
@@ -142,13 +183,7 @@ func TestTreeNodePageExampleRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(b)
-	var stored []byte
-	for _, l := range pageDump(t, page) {
-		stored = append(stored, l.b...)
-		if want, ok := dumpCommentBytes(t, l.comment); ok && !bytes.Equal(l.b, want) {
-			t.Errorf("the dump line %x says %q, which is %x", l.b, l.comment, want)
-		}
-	}
+	stored := dumpBytes(t, pageDump(t, page, "Worked example"))
 
 	node, err := decodeTreeNode(stored)
 	if err != nil {

@@ -156,6 +156,12 @@ func (pr *Progress) track(ev ark.ProgressEvent, at time.Duration) {
 		// The scan's totals are its own count; a percent of them says nothing.
 		ev.FilesTotal, ev.BytesTotal = 0, 0
 	}
+	if ev.Operation == ark.OperationCheck && ev.ChunksTotal == 0 &&
+		ev.CurrentPath != "" && ev.CurrentPath != pr.counts.CurrentPath {
+		// Check counts the chunks of one snapshot: an event about another
+		// snapshot or about a pack ends that count.
+		pr.counts.ChunksDone, pr.counts.ChunksTotal = 0, 0
+	}
 	pr.counts = merge(pr.counts, ev)
 }
 

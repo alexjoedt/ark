@@ -98,7 +98,7 @@ func TestLockObjectIsSealedInTheLocksNamespace(t *testing.T) {
 	ctx := context.Background()
 	repo, b, _ := lockRepo(t)
 
-	_, lock, err := repo.acquire(ctx, true)
+	_, lock, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestLockObjectIsSealedInTheLocksNamespace(t *testing.T) {
 	if !l.Exclusive {
 		t.Error("exclusive lock was written as shared")
 	}
-	if l.PID != os.Getpid() {
+	if l.PID != uint32(os.Getpid()) {
 		t.Errorf("lock pid is %d, want %d", l.PID, os.Getpid())
 	}
 	if l.Time.IsZero() {
@@ -164,7 +164,7 @@ func TestHeldLockRefreshesItself(t *testing.T) {
 	lockRefreshInterval = time.Millisecond
 	defer func() { lockRefreshInterval = restore }()
 
-	_, lock, err := repo.acquire(ctx, false)
+	_, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -200,13 +200,13 @@ func TestSharedLocksCoexist(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _ := lockRepo(t)
 
-	_, first, err := repo.acquire(ctx, false)
+	_, first, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("first shared lock: %v", err)
 	}
 	defer first.release(ctx)
 
-	_, second, err := repo.acquire(ctx, false)
+	_, second, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("second shared lock: %v", err)
 	}
@@ -217,14 +217,14 @@ func TestExclusiveLockExcludesEveryOther(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _ := lockRepo(t)
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("exclusive lock: %v", err)
 	}
 	defer held.release(ctx)
 
 	for _, exclusive := range []bool{false, true} {
-		if _, _, err := repo.acquire(ctx, exclusive); !errors.Is(err, ErrRepoLocked) {
+		if _, _, err := repo.acquire(ctx, exclusive, true); !errors.Is(err, ErrRepoLocked) {
 			t.Errorf("acquire(exclusive=%v) under an exclusive lock: %v, want ErrRepoLocked", exclusive, err)
 		}
 	}
@@ -234,13 +234,13 @@ func TestSharedLockBlocksTheExclusiveOne(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _ := lockRepo(t)
 
-	_, held, err := repo.acquire(ctx, false)
+	_, held, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("shared lock: %v", err)
 	}
 	defer held.release(ctx)
 
-	if _, _, err := repo.acquire(ctx, true); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, true, true); !errors.Is(err, ErrRepoLocked) {
 		t.Errorf("exclusive lock under a shared one: %v, want ErrRepoLocked", err)
 	}
 }
@@ -249,7 +249,7 @@ func TestErrRepoLockedNamesTheHolder(t *testing.T) {
 	ctx := context.Background()
 	repo, _, clock := lockRepo(t)
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("exclusive lock: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestErrRepoLockedNamesTheHolder(t *testing.T) {
 
 	clock.advance(90 * time.Second)
 
-	_, _, err = repo.acquire(ctx, false)
+	_, _, err = repo.acquire(ctx, false, true)
 	if err == nil {
 		t.Fatal("acquire under an exclusive lock succeeded")
 	}
@@ -295,7 +295,7 @@ func TestLockWaitRetriesUntilTheLockIsFree(t *testing.T) {
 	repo.clock = time.Now // the backoff needs a clock that moves on its own
 	repo.lockWait = 5 * time.Second
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("exclusive lock: %v", err)
 	}
@@ -305,7 +305,7 @@ func TestLockWaitRetriesUntilTheLockIsFree(t *testing.T) {
 		held.release(ctx)
 	}()
 
-	_, second, err := repo.acquire(ctx, false)
+	_, second, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire with WithLockWait: %v", err)
 	}
@@ -318,14 +318,14 @@ func TestLockWaitEndsAtItsDeadline(t *testing.T) {
 	repo.clock = time.Now
 	repo.lockWait = 50 * time.Millisecond
 
-	_, held, err := repo.acquire(ctx, true)
+	_, held, err := repo.acquire(ctx, true, true)
 	if err != nil {
 		t.Fatalf("exclusive lock: %v", err)
 	}
 	defer held.release(ctx)
 
 	start := time.Now()
-	if _, _, err := repo.acquire(ctx, false); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, false, true); !errors.Is(err, ErrRepoLocked) {
 		t.Fatalf("acquire under an exclusive lock: %v, want ErrRepoLocked", err)
 	}
 	if took := time.Since(start); took >= lockBackoffFloor {
@@ -344,7 +344,7 @@ func TestLockIsStaleAfterThirtyMinutes(t *testing.T) {
 
 	// A fresh lock of another host is never stale: its process cannot be
 	// inspected from here.
-	if _, _, err := repo.acquire(ctx, true); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, true, true); !errors.Is(err, ErrRepoLocked) {
 		t.Fatalf("acquire under a fresh foreign lock: %v, want ErrRepoLocked", err)
 	}
 
@@ -357,7 +357,7 @@ func TestLockIsStaleAfterThirtyMinutes(t *testing.T) {
 	if len(locks) != 1 || !locks[0].Stale {
 		t.Fatalf("Locks reported %+v, want one stale lock", locks)
 	}
-	if _, lock, err := repo.acquire(ctx, true); err != nil {
+	if _, lock, err := repo.acquire(ctx, true, true); err != nil {
 		t.Errorf("acquire over a stale lock: %v", err)
 	} else {
 		lock.release(ctx)
@@ -375,7 +375,7 @@ func TestLockOfThisHostWithADeadPIDIsStaleOnlyByAge(t *testing.T) {
 	if err != nil {
 		t.Skip("no hostname on this machine")
 	}
-	dead := lockObject{Time: clock.now, Exclusive: true, Hostname: host, PID: deadPID(t)}
+	dead := lockObject{Time: clock.now, Exclusive: true, Hostname: host, PID: uint32(deadPID(t))}
 	if err := repo.putLock(ctx, "dead", dead); err != nil {
 		t.Fatalf("putLock: %v", err)
 	}
@@ -388,12 +388,12 @@ func TestLockOfThisHostWithADeadPIDIsStaleOnlyByAge(t *testing.T) {
 	if len(locks) != 1 || locks[0].Stale {
 		t.Fatalf("Locks reported %+v, want one lock that is not stale", locks)
 	}
-	if _, _, err := repo.acquire(ctx, true); !errors.Is(err, ErrRepoLocked) {
+	if _, _, err := repo.acquire(ctx, true, true); !errors.Is(err, ErrRepoLocked) {
 		t.Fatalf("acquire under a young lock with a dead pid: %v, want ErrRepoLocked", err)
 	}
 
 	clock.advance(time.Second)
-	if _, lock, err := repo.acquire(ctx, true); err != nil {
+	if _, lock, err := repo.acquire(ctx, true, true); err != nil {
 		t.Errorf("acquire over a lock of the stale age: %v", err)
 	} else {
 		lock.release(ctx)
@@ -415,7 +415,7 @@ func TestZeroByteLockIsIgnored(t *testing.T) {
 	if len(locks) != 0 {
 		t.Errorf("Locks reported %+v, want none", locks)
 	}
-	if _, lock, err := repo.acquire(ctx, true); err != nil {
+	if _, lock, err := repo.acquire(ctx, true, true); err != nil {
 		t.Errorf("acquire beside a zero-byte lock object: %v", err)
 	} else {
 		lock.release(ctx)
@@ -505,7 +505,7 @@ func TestOperationAbortsWhenTheLockCannotBeRefreshed(t *testing.T) {
 	lockRefreshInterval = time.Millisecond
 	defer func() { lockRefreshInterval = restore }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -572,7 +572,7 @@ func TestRefreshTimeoutRunsFromTheStoredLockObject(t *testing.T) {
 	lockRefreshInterval = time.Millisecond
 	defer func() { lockRefreshInterval = restore }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -628,7 +628,7 @@ func TestReleaseReturnsWhileALockRefreshHangs(t *testing.T) {
 	lockRefreshInterval, lockRefreshTimeout = time.Millisecond, 100*time.Millisecond
 	defer func() { lockRefreshInterval, lockRefreshTimeout = interval, timeout }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -676,7 +676,7 @@ func TestRefreshAfterALongStopAborts(t *testing.T) {
 	lockRefreshInterval = time.Millisecond
 	defer func() { lockRefreshInterval = restore }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -702,7 +702,7 @@ func TestResumedHostAbortsBeforeTheNextRefresh(t *testing.T) {
 	lockCheckInterval = time.Millisecond
 	defer func() { lockCheckInterval = restore }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -727,7 +727,7 @@ func TestNoRefreshOnceTheTimeoutPassed(t *testing.T) {
 	lockRefreshInterval, lockCheckInterval = time.Millisecond, time.Hour
 	defer func() { lockRefreshInterval, lockCheckInterval = interval, check }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -802,7 +802,7 @@ func TestRefreshCountsTheTimeAHostSlept(t *testing.T) {
 	lockRefreshInterval = time.Millisecond
 	defer func() { lockRefreshInterval = restore }()
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestAcquireSlowerThanTheRefreshTimeoutFails(t *testing.T) {
 	repo, b, clock := lockRepo(t, WithLockEvent(events.add))
 	repo.backend = slowAcquire{&failingLocks{stubBackend: b}, clock, lockRefreshTimeout}
 
-	lockCtx, lock, err := repo.acquire(ctx, false)
+	lockCtx, lock, err := repo.acquire(ctx, false, true)
 	if err == nil {
 		lock.release(ctx)
 		t.Fatalf("acquire succeeded, its context ended with %v", lockCtx.Err())
@@ -877,7 +877,7 @@ func TestFailedAcquireDoesNotWaitOnAStalledBackend(t *testing.T) {
 
 	failed := make(chan error, 1)
 	go func() {
-		_, _, err := repo.acquire(context.Background(), true)
+		_, _, err := repo.acquire(context.Background(), true, true)
 		failed <- err
 	}()
 	select {
@@ -906,7 +906,7 @@ func TestFailedLockWriteLeavesNoLockBehind(t *testing.T) {
 	repo, b, _ := lockRepo(t)
 	repo.backend = landedThenFailed{b}
 
-	if _, _, err := repo.acquire(ctx, true); err == nil {
+	if _, _, err := repo.acquire(ctx, true, true); err == nil {
 		t.Fatal("acquire succeeded although its lock write failed")
 	}
 	if names := lockNames(t, b); len(names) != 0 {

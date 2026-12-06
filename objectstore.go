@@ -237,6 +237,9 @@ type objectStore struct {
 	// suspects, when set, collects the blobs Get could not open, by pack.
 	// Check sets it: nothing that reads concurrently does.
 	suspects map[string][]packEntry
+	// misnamed collects the suspect packs checkSuspects reported as not
+	// named by their hash, so that readPacks does not report them again.
+	misnamed []string
 	// held and writer take what putNamed stores. They are set on the stores
 	// of a packSession; any other store only reads.
 	held   *heldBlobs
@@ -255,7 +258,12 @@ func (r *Repository) stores() (chunks, trees *objectStore) {
 	}
 	chunks, trees = open(BlobFile), open(TreeFile)
 	chunks.index.lost = func(ctx context.Context) error {
-		if err := r.markLostPacks(ctx); err != nil {
+		err := r.markLostPacks(ctx)
+		switch {
+		case errors.Is(err, ErrUnsupportedFormat):
+			r.logger.InfoContext(ctx, "the lost-pack marker stays unstored, this build may not write to "+
+				"the repository", "reason", err)
+		case err != nil:
 			r.logger.WarnContext(ctx, "failed to store the lost-pack marker, a backup that takes files "+
 				"unchanged from their parent does not see the loss until another index load stores it",
 				"error", err)

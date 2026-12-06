@@ -13,14 +13,17 @@ func TestEscapeName(t *testing.T) {
 		"dir/ü 日本":  "dir/ü 日本",
 		`a\x41`:     `a\\x41`,
 		"a\xffb":    `a\xffb`,
-		"a\x1b[2Jb": `a\x1b[2Jb`,
-		"a\nb\\":    `a\x0ab\\`,
-		"\u0085":    `\xc2\x85`,
-		"x\x7f":     `x\x7f`,
-		"\xe6\x97":  `\xe6\x97`,
-		"a\u202Eb":  `a\xe2\x80\xaeb`,
-		"a\u200Bb":  `a\xe2\x80\x8bb`,
-		"a\u2028b":  `a\xe2\x80\xa8b`,
+		// A source name is held as its bytes, never in the stored form, so a
+		// terminal shows it escaped once.
+		"/srv/d\xe9": `/srv/d\xe9`,
+		"a\x1b[2Jb":  `a\x1b[2Jb`,
+		"a\nb\\":     `a\x0ab\\`,
+		"\u0085":     `\xc2\x85`,
+		"x\x7f":      `x\x7f`,
+		"\xe6\x97":   `\xe6\x97`,
+		"a\u202Eb":   `a\xe2\x80\xaeb`,
+		"a\u200Bb":   `a\xe2\x80\x8bb`,
+		"a\u2028b":   `a\xe2\x80\xa8b`,
 	} {
 		if got := EscapeName(in); got != want {
 			t.Errorf("EscapeName(%q) = %q, want %q", in, got, want)

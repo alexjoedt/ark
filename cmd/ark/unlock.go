@@ -17,7 +17,7 @@ type lockJSON struct {
 	Time      time.Time `json:"time"`
 	Exclusive bool      `json:"exclusive"`
 	Hostname  string    `json:"hostname"`
-	PID       int       `json:"pid"`
+	PID       uint32    `json:"pid"`
 	Stale     bool      `json:"stale"`
 }
 
@@ -55,7 +55,8 @@ func unlockCommand() *cli.Command {
 			if p.Mode().JSON {
 				list := make([]lockJSON, 0, len(locks))
 				for _, l := range locks {
-					list = append(list, lockJSON{l.ID, l.Time, l.Exclusive, l.Hostname, l.PID, l.Stale})
+					host := ark.StoredString(l.Hostname)
+					list = append(list, lockJSON{l.ID, l.Time, l.Exclusive, host, l.PID, l.Stale})
 				}
 				return p.JSON(map[string]any{"removed": removed, "locks": list})
 			}
@@ -73,7 +74,7 @@ func unlockCommand() *cli.Command {
 						out.Time(l.Time),
 						kind,
 						l.Hostname,
-						strconv.Itoa(l.PID),
+						strconv.FormatUint(uint64(l.PID), 10),
 						strconv.FormatBool(l.Stale),
 					},
 				)

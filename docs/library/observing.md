@@ -36,7 +36,7 @@ and import, report nothing.
 |---|---|
 | `Operation` | `backup`, `restore`, `forget`, `prune`, `check`, or `verify` |
 | `Phase` | where the operation is, see below |
-| `CurrentPath` | the entry that the event reports: a file path for backup and restore, the snapshot ID for verify and check; empty when a phase works on no single entry |
+| `CurrentPath` | the entry that the event reports: a file path for backup and restore, the snapshot ID for verify and check, `datapacks/<name>` or `treepacks/<name>` for a pack that a check with `ark.WithCheckReadPacks` read; empty when a phase works on no single entry |
 | `FilesDone`, `BytesDone`, `ChunksDone` | what is finished |
 | `FilesTotal`, `BytesTotal`, `ChunksTotal` | the totals, when they're known |
 

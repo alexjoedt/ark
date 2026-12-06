@@ -1,5 +1,7 @@
 package ark
 
+import "math"
+
 // Phase names the step an operation is currently in. The values are stable
 // identifiers, safe to compare and to emit as JSON; rendering them for humans
 // is the caller's job.
@@ -27,7 +29,9 @@ package ark
 //     the resolved snapshot ID, empty on PhaseLoad
 //   - check: PhaseLoad, then per snapshot the PhaseFetch events of its verify
 //     and one PhaseFetch with FilesDone = snapshots checked, PhaseFinalize;
-//     CurrentPath is the snapshot ID
+//     CurrentPath is the snapshot ID. With WithCheckReadPacks one PhaseFetch
+//     per pack read follows the snapshots, with the pack as CurrentPath,
+//     BytesDone = bytes of the packs read so far and no total
 type Phase string
 
 const (
@@ -95,6 +99,13 @@ type ProgressEvent struct {
 //		select { case ch <- e: default: }
 //	}))
 type ProgressFunc func(ProgressEvent)
+
+// eventCount returns a stored count as an event carries it: held to the
+// largest int, where a 32-bit build would otherwise wrap a count a 64-bit
+// build stored into a negative one.
+func eventCount(n int64) int {
+	return int(min(n, math.MaxInt))
+}
 
 // nopProgress is the zero-cost handler used when no handler is configured.
 var nopProgress ProgressFunc = func(ProgressEvent) {}

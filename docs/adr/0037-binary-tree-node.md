@@ -66,9 +66,10 @@ What the fields mean:
 - `mode` is `mode_t & 07777`: the permission bits with setuid, setgid and sticky. The file type
   is the type byte and nowhere else.
 - `mtime` and `ctime` are nanoseconds since the Unix epoch without a zone. A time outside the
-  range of an int64 is stored as the nearest bound, so a source that knows no mtime stores the
-  lowest value. A reader gets both in UTC, and the lowest `mtime` back as the zero time, which is
-  no mtime. `ctime` has its flag for that.
+  range of an int64 is stored as the nearest bound, and a source that knows no mtime stores the
+  lowest value. An earlier mtime stops one above the lowest value, so only an entry without an
+  mtime stores that. A reader gets both in UTC, and the lowest `mtime` back as the zero time,
+  which is no mtime. `ctime` has its flag for that.
 - A file is its chunks in order, each the 32-byte id and the length of the content it holds. The
   size of the file is the sum of the lengths and the offset of a chunk is the sum of the lengths
   before it. Neither is stored. A reader builds both once when it decodes the node.
@@ -163,6 +164,10 @@ on every build.
 A time before 1677 or after 2262 is stored as the bound next to it. A restore writes that time
 and not the one the source had, and since the stored time never equals the one the source
 reports, every later backup reads the file again.
+
+Four limits of the model were looked at once more before the freeze, on 2026-12-06, and stay:
+a hardlink exists only between regular files, a socket is skipped and counted, `inode` and
+`ctime` are part of the node, and the lowest int64 as `mtime` means no mtime.
 
 The layout is frozen with the first stable release. What holds it in place until then and after
 are the tests that pin every refusal by name, the bytes of one node written out by hand, and the

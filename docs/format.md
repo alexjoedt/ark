@@ -15,8 +15,12 @@ The `config` object carries `version`.
 
 - A build opens only its own version. It refuses any other with `ErrUnsupportedFormat`; the
   message names the version found and the version the build reads.
-- Version 1 is the first stable format and is frozen with `v1.1.0`. Later changes are additive or
-  come with a version bump.
+- Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
+  1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
+  unless the user turns it on.
+- A later release changes version 1 only in ways an earlier build refuses, never reads, or
+  carries without giving it a meaning, see [How version 1 grows](#how-version-1-grows). Anything
+  else is another format version.
 - ark doesn't migrate an older format. Create a new repository with `ark init` and back up again.
 
 ## Errors
@@ -64,7 +68,9 @@ lostpacks/   at most one sealed marker, see below
 
 The directory and SFTP backends shard `datapacks/` and `treepacks/` one level deep by the first two
 characters of the name. A pack is `datapacks/3f/3f9a...`. That makes at most 256 directories per
-namespace, created when first needed. All other namespaces are flat.
+namespace, created when first needed. All other namespaces are flat. A name of one character has
+no shard and is stored next to the shard directories. No object of the format has such a name: a
+pack name is 64 characters.
 
 Sharding is a property of those backends, not of the format. The memory backend and any other
 implementation of `ark.Backend` store the same names.
@@ -78,11 +84,14 @@ only copy of the object, which belongs at the same path without the prefix. No o
 has a name that starts with `.`, and no name is empty or holds `/` or `\`. A backend refuses such a
 name, so none can reach outside its namespace or shard (`ark.CheckName`).
 
-The listings of both backends skip every name that starts with `.`, and so does a reader of their
-layout. They also skip every entry outside the layout: a directory in a flat namespace, a file next
-to the shards, a directory in a shard, a shard directory whose name isn't two characters, and a file
-in a shard whose name doesn't start with the shard's name. That covers what other tools leave, such
-as `@eaDir`, `.DS_Store`, or `lost+found`. A listing follows symbolic links and Windows junctions,
+The listings of both backends skip every name that a backend refuses: one that starts with `.`, and
+one that holds `\`, which a file name can on Linux. So does a reader of their layout. They also
+skip every entry outside the layout: a directory in a flat namespace, a file next to the shards
+whose name has two characters or more, a directory next to the shards whose name isn't two
+characters, a directory in a shard, and a file in a shard whose name doesn't start with the shard's
+name. That covers what other tools leave, such as `@eaDir`, `.DS_Store`, or `lost+found`. A file of
+one character next to the shards is inside the layout, so a listing names it as an object: to ark,
+a pack that no index lists. A listing follows symbolic links and Windows junctions,
 so a namespace or a shard can live on another disk.
 
 ## Sealed objects
@@ -140,6 +149,19 @@ when it's empty or zero.
   fractional digits, for example `2026-11-21T18:35:07.123456789Z`.
 - A reader accepts any offset and takes the instant. It keeps no zone.
 
+### Numbers
+
+- Every number is a whole number in the range its row gives, both ends included. The range is the
+  same on every platform: no number is as wide as the machine word of the build that wrote it.
+- A writer refuses to store a number outside its range.
+- A reader refuses a number outside its range, as [What a reader refuses](#what-a-reader-refuses)
+  says for its object. It refuses a number with a fraction or an exponent in the same way, also
+  one whose value is whole, as `1.0` or `1e3`.
+- The ranges of the [statistics](#statistics) end at 9223372036854775807, which is 2^63 - 1. A
+  reader must not read a number as a double: a double holds every whole number only up to
+  9007199254740992, which is 2^53, and a JSON library that decodes every number into one changes
+  the larger ones.
+
 ### Spelling
 
 A writer writes:
@@ -149,11 +171,11 @@ A writer writes:
   zero value of its type
 - every number as a decimal integer, with no fraction and no exponent
 - hex in lower case
+- a string that a person or a system gives in its [stored form](#stored-form-of-a-string)
 
 A string may escape any character. ark escapes what Go's `encoding/json` escapes by default:
 besides `"`, `\` and control characters, `<`, `>`, `&`, U+2028, and U+2029 as `\u003c`, `\u003e`,
-`\u0026`, `\u2028`, and `\u2029`. It writes invalid UTF-8 in a string as U+FFFD. Whitespace
-between tokens is allowed.
+`\u0026`, `\u2028`, and `\u2029`. Whitespace between tokens is allowed.
 
 ark reads more than that, because it decodes with Go's `encoding/json`:
 
@@ -161,12 +183,56 @@ ark reads more than that, because it decodes with Go's `encoding/json`:
   from an existing one only in case.
 - a key twice: the last one counts
 - `null`: the field keeps its zero value
+- a key left out that isn't optional: the field keeps its zero value too, which is the empty
+  string, 0, `false`, an object of zero values, or the time `0001-01-01T00:00:00Z`. Where a rule
+  of this page refuses that value, the object is refused: a `version` of 0, an empty `kdf`, a
+  chunker size of 0, a master key without `data_key`. Otherwise the object reads, and the zero
+  value counts where the key is used: a key file without `key` doesn't open and is
+  `ErrWrongPassword` (see [Key file](#key-file)), a master key without `config_hash` fails `Open`
+  with `ErrCorruptConfig` (see [Master key](#master-key)), and a lock without `time` carries the
+  year 1 and is [stale](#stale-locks) for every reader at once.
 - a string that isn't valid UTF-8: each invalid byte reads as U+FFFD
+- `-0` for a number of the [statistics](#statistics): it reads as 0. Every other number refuses
+  it.
 - upper case hex in `data_key`, `id_key`, and `chunker_seed` of the master key, and in `key` of a
   key file. A `salt` in upper case is refused, see [What a reader refuses](#what-a-reader-refuses).
 
 No writer of version 1 writes any of these. Another reader may refuse them with
 `ErrUnsupportedFormat`.
+
+### Stored form of a string
+
+A manifest and a lock hold strings that a person or a system gives: a path, a host name, a tag.
+Such a string is any run of bytes, and JSON holds only UTF-8. A writer stores it in one of two
+ways:
+
+- A string that isn't valid UTF-8, or that begins with `hex:`, is stored as `hex:` followed by
+  the lowercase hex of its bytes.
+- Every other string is stored as it is.
+
+| String | Stored form |
+|---|---|
+| `/srv/data` | `/srv/data` |
+| `d` and the byte `0xe9` | `hex:64e9` |
+| `hex:beef` | `hex:6865783a62656566` |
+
+The rule covers the strings whose rows say "string, stored form":
+
+- in a [manifest](#manifest): `source_name`, `source_type`, `host`, `comment`, every string in
+  `tags` and `excludes`, and every value in `labels`
+- in a [lock](#lock): `hostname` and `username`
+
+It covers no key and no string that has a form of its own, such as an ID or a time. A key in
+`labels` is always valid UTF-8: a writer refuses any other key.
+
+- Two different strings never have the same stored form.
+- No writer of version 1 stores U+FFFD in place of a byte that isn't valid UTF-8.
+- A reader that finds `hex:` at the start of such a string takes the bytes from the hex. It
+  refuses a `hex:` string that no writer stores: hex of odd length, hex in upper case, anything
+  that isn't hex, and the hex of bytes that a writer stores as they are, as `hex:64` for `d`.
+  See [What a reader refuses](#what-a-reader-refuses).
+- ark holds such a string as its bytes: it compares, filters, and groups snapshots by the bytes,
+  never by the stored form.
 
 ### What a reader refuses
 
@@ -177,23 +243,37 @@ such an object and never reports it as damaged.
 |---|---|
 | a format byte other than `0x02` or `0x03`, on an object whose tag verifies | every sealed object |
 | a key the reader has no field for | every JSON object on this page |
-| a `version` other than 1 | config, key file, manifest |
+| a `version` from 0 to 4294967295 other than 1 | config, manifest |
+| a `version` from 0 to 4294967295 other than 2 | key file |
 | a `kdf` other than `argon2id` or `none` | key file |
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
-| a `chunker` size below 1, a `min` above `avg`, an `avg` above `max`, an `avg` that isn't a power of two, or a `max` above 67108864 (64 MiB) | config |
-| a config or key file above 65536 bytes | config, key file |
+| a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
+| a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
+| more than 1000 objects in `keys/` | repository |
+| no object in `keys/` | repository |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
+| a name in `required_to_write`, in an operation that writes | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
+| both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
-- An object can also fail to decode: it isn't valid JSON, a value has another type, or data
-  follows its JSON value. A config, key file, master key, or features object like that is
-  `ErrUnsupportedFormat` too, the sealed ones once their tag verifies. Such a manifest is
-  `ErrCorruptManifest`. Such a lock is passed over, like one whose tag doesn't verify.
+- An object can also fail to decode: it isn't valid JSON, a value has another type, a number has
+  a fraction or an exponent or lies outside the range its row gives, a string begins with `hex:`
+  in a way its [stored form](#stored-form-of-a-string) doesn't allow, or data follows its JSON
+  value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
+  tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
-  namespace, for example `ErrCorruptManifest`.
-- A lock that a reader refuses stops every operation that would take a lock. A lock whose tag
-  doesn't verify is passed over.
+  namespace, for example `ErrCorruptManifest`. The one exception is a `features` object above
+  65536 bytes: a reader refuses it by its size, before it checks the tag.
+- A key file is the one object a reader passes over when it refuses it: another key file may
+  open the repository, see [Key file](#key-file).
+- A lock that a reader refuses stops every operation that would take a lock, and it's never
+  stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
+- A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
+  deletes one that doesn't decode or whose name isn't 32 lowercase hex characters, unread, as it
+  deletes one whose tag doesn't verify. It deletes no other refused manifest. A manifest whose
+  `version` is absent or anything but `1`, or that has a key the reader has no field for, is
+  refused for that, whatever else in it doesn't decode.
 
 ### Config
 
@@ -205,7 +285,7 @@ reads at most 65536 bytes of it before anything authenticates it; ark writes wel
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number | no | the format version, 1 |
+| `version` | number, 0 to 4294967295 | no | the format version, 1 |
 | `id` | string, 64 lowercase hex | no | the repository ID, 32 random bytes |
 | `created_at` | string, time | no | when `Init` ran |
 | `chunker` | object | no | the chunk boundaries, see [Chunker](#chunker) |
@@ -217,9 +297,9 @@ in bytes.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `min` | number | no | no chunk but the last of a file is shorter than this |
-| `avg` | number | no | the target size, a power of two |
-| `max` | number | no | the largest chunk, at most 67108864 (64 MiB) |
+| `min` | number, 1 to 67108864 | no | no chunk but the last of a file is shorter than this, at most `avg` |
+| `avg` | number, 1 to 67108864 | no | the target size, a power of two, at most `max` |
+| `max` | number, 1 to 67108864 | no | the largest chunk, at most 64 MiB |
 
 `ark init` writes `min` 262144 (256 KiB), `avg` 1048576 (1 MiB), and `max` 4194304 (4 MiB),
 unless `--chunk-min`, `--chunk-avg`, or `--chunk-max` is given, see [init](cli/commands.md#init).
@@ -321,16 +401,44 @@ lengths 65536 65536 65536 3392
 
 ### Key file
 
-A key file is plain JSON, named by 16 random bytes as 32 lowercase hex characters. `Open` tries at
-most 20 of them. A reader reads at most 65536 bytes of one; ark writes well under 1 KiB.
+A key file is plain JSON, named by 16 random bytes as 32 lowercase hex characters. A reader reads
+at most 65536 bytes of one; ark writes well under 1 KiB.
+
+`Open` lists `keys/` and goes through the key files in listing order:
+
+- `keys/` holds at most 1000 objects. `Open` refuses a repository with more with
+  `ErrUnsupportedFormat` before it reads one, and a writer stores no key file beyond that.
+- A key file the reader refuses (see [What a reader refuses](#what-a-reader-refuses)) is passed
+  over, and so is one that vanished since the listing. No KDF runs for it. A later kind of key
+  file beside one this build reads locks nobody out.
+- argon2id runs for at most 20 key files. The ones after that aren't tried, so a password whose
+  key file comes later in the listing doesn't open the repository. A key file with `none` costs
+  no run and doesn't count. A writer stores no key file sealed under a password in a repository
+  that holds 20 of them: the name is random, so the new one could be the 21st.
+- The first key file that opens and is bound to the config wins.
+- A key file of `version` 1 is what `v0.4.1` and the builds before it wrote. It has the keys of
+  the table below, and its `key` can be sealed in a way that fails here like a wrong password,
+  so the number is all that tells it apart. A reader passes it over like any other key file it
+  refuses, and when it refuses every key file of the repository, the error names the earlier
+  build.
+- A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
+  [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
+  doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
+  without a password.
+- A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
+  whose key files all vanished since the listing.
+- When none opens, the error names how many key files were passed over and, when the 20 runs
+  were used up, how many were left out behind them. An error about a changed config or a key
+  file without a binding names neither. Only when no key file was tried at all is the error the
+  `ErrUnsupportedFormat` of a passed-over key file.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number | no | 1 |
+| `version` | number, 0 to 4294967295 | no | 2 |
 | `kdf` | string | no | `argon2id`, or `none` for a repository without a password |
-| `time` | number | yes, absent with `none` | argon2id passes, 1 to 16 |
-| `memory` | number | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |
-| `threads` | number | yes, absent with `none` | argon2id lanes, 1 to 255 |
+| `time` | number, 1 to 16 | yes, absent with `none` | argon2id passes |
+| `memory` | number, 8 to 1048576 | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |
+| `threads` | number, 1 to 255 | yes, absent with `none` | argon2id lanes |
 | `salt` | string, lowercase hex | yes, absent with `none` | 16 random bytes; a reader refuses any other length |
 | `key` | string, lowercase hex | no | the sealed [master key](#master-key) |
 
@@ -369,25 +477,38 @@ that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorrup
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number | no | 1 |
+| `version` | number, 0 to 4294967295 | no | 1 |
 | `id` | string, 32 lowercase hex | no | the snapshot ID, the object's name |
 | `parent_id` | string, 32 lowercase hex | yes | the snapshot the backup compared its files against |
 | `created_at` | string, time | no | the snapshot time |
-| `source_name` | string | no | the source name, see [Series](series.md) |
-| `source_type` | string | no | the source type: `file`, `stream`, `docker-volume`, or the name a custom source gives |
-| `labels` | object of strings | yes | the labels, see [Labels](labels.md) |
-| `excludes` | array of strings | yes | the exclude patterns of the source |
-| `tags` | array of strings | yes | the tags |
-| `host` | string | no | the host name |
-| `comment` | string | yes | the comment |
-| `root_tree` | string, 64 lowercase hex | yes | the name of the root directory node; every build writes it, and a snapshot without it has no entries |
+| `source_name` | string, stored form | no | the source name, see [Series](series.md) |
+| `source_type` | string, stored form | no | the source type: `file`, `stream`, `docker-volume`, or the name a custom source gives |
+| `labels` | object of strings, each value a string, stored form | yes | the labels, see [Labels](labels.md) |
+| `excludes` | array of strings, stored form | yes | the exclude patterns of the source |
+| `tags` | array of strings, stored form | yes | the tags |
+| `host` | string, stored form | no | the host name |
+| `comment` | string, stored form | yes | the comment |
+| `root` | string, 64 lowercase hex | yes | the name of the [root node](format/tree-node.md#root-node), in a snapshot that stores the metadata of its root directory |
+| `root_tree` | string, 64 lowercase hex | yes | the name of the node of the top-level entries, in a snapshot that stores no root directory |
 | `stats` | object | no | the counters, see [Statistics](#statistics) |
+| `writer` | string | yes | the build that stored the manifest |
 
 - A reader takes the snapshot ID from the object's name, which the associated data binds. ark
   doesn't compare `id` with it and reports the name; a writer writes the same ID in both.
-- ark checks `parent_id` and `root_tree` for nothing when it opens a manifest. A `root_tree` that
-  isn't 64 lowercase hex fails the first read of the snapshot's entries, in ark with an error of
-  none of the classes above. Another reader may report it as a damaged manifest.
+- A manifest has exactly one of `root` and `root_tree`. A writer sets `root` when the source
+  reported its root directory, and `root_tree` when it reported none, as the source of a byte
+  stream does. A reader refuses a manifest with both or with neither, see
+  [What a reader refuses](#what-a-reader-refuses).
+- ark checks `parent_id` and the value of `root` or `root_tree` for nothing more when it opens a
+  manifest. A `root` or `root_tree` that isn't 64 lowercase hex fails the first read of the
+  snapshot's entries, in ark with an error of none of the classes above. Another reader may report
+  it as a damaged manifest.
+- `writer` is `ark`, a space, and the version of the ark module in the build, as Go's build
+  information gives it: `ark v1.1.0` for a release, `ark (devel)` for a build without one. ark
+  sets it on every manifest it stores, and an import stores the importing build, not what the
+  archive says. Another writer puts its own name and version there. A reader gives the string no
+  meaning and refuses no manifest over it, also not one without the key. It isn't in the
+  [stored form](#stored-form-of-a-string).
 
 ### Statistics
 
@@ -396,17 +517,17 @@ follow from the counters and aren't stored.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `total_files` | number | no | regular files in the snapshot, every further name of a hardlinked file included |
-| `total_dirs` | number | no | directories in the snapshot, the root not counted |
-| `skipped` | number | no | entries the source offered and the snapshot leaves out |
-| `files_unchanged` | number | yes | files taken from the parent without being read |
-| `warnings` | number | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
-| `total_size` | number | no | the content size of the regular files, a file under several names counted once |
-| `stored_size` | number | no | the sealed size of the chunks this snapshot stored first |
-| `new_chunks_raw_size` | number | no | the content size of those chunks |
-| `chunks_total` | number | no | chunk references of all files |
-| `chunks_new` | number | no | distinct chunks this snapshot stored first |
-| `chunks_reused` | number | no | `chunks_total` minus `chunks_new` |
+| `total_files` | number, 0 to 9223372036854775807 | no | regular files in the snapshot, every further name of a hardlinked file included |
+| `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
+| `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
+| `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
+| `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
+| `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
+| `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |
+| `chunks_total` | number, 0 to 9223372036854775807 | no | chunk references of all files |
+| `chunks_new` | number, 0 to 9223372036854775807 | no | distinct chunks this snapshot stored first |
+| `chunks_reused` | number, 0 to 9223372036854775807 | no | `chunks_total` minus `chunks_new` |
 | `duration` | string | no | the run time in Go's duration syntax, for example `1m2.5s` |
 
 The `duration` is what Go's `time.Duration.String` writes: `0s` for zero; below one second a
@@ -432,11 +553,15 @@ says when it was taken and `time` when it was last written.
 |---|---|---|---|
 | `time` | string, time | no | when the lock was taken or last refreshed |
 | `exclusive` | boolean | no | true for an exclusive lock, false for a shared one |
-| `hostname` | string | no | the host of the holder |
-| `username` | string | no | the user of the holder, empty when unknown |
-| `pid` | number | no | the process ID of the holder |
-| `uid` | number | no | the user ID of the holder |
-| `gid` | number | no | the group ID of the holder |
+| `hostname` | string, stored form | no | the host of the holder |
+| `username` | string, stored form | no | the user of the holder, empty when unknown |
+| `pid` | number, 0 to 4294967295 | no | the process ID of the holder |
+| `uid` | number, 0 to 4294967295 | no | the user ID of the holder |
+| `gid` | number, 0 to 4294967295 | no | the group ID of the holder |
+
+`pid`, `uid`, and `gid` are the 32 bits of what the system reports. A holder on a system without
+user or group IDs writes 4294967295, the value a [tree node](format/tree-node.md) stores for an
+entry without an owner. No reader acts on the three: they tell a person who holds the lock.
 
 When a lock is stale, and how locks are taken, refreshed, and released, is in
 [Lock protocol](#lock-protocol).
@@ -445,16 +570,40 @@ When a lock is stale, and how locks are taken, refreshed, and released, is in
 
 `config/features` is a sealed JSON object. It's optional, and a repository without it requires
 nothing. No build of version 1 writes it. A later release writes it when it changes what a whole
-repository means, so every earlier build refuses that repository.
+repository means: a name in `required` makes every earlier build refuse that repository, a name
+in `required_to_write` leaves it to an earlier build to read.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `required` | array of strings | no | the features a reader must know to open the repository |
+| `required` | array of strings | no | the features a build must know to open the repository |
+| `required_to_write` | array of strings | yes | the features a build must know to write to the repository |
 
-- `Open` reads it with one `Get` after the master key is unsealed.
-- A name the build doesn't know refuses the repository with `ErrUnsupportedFormat`. Version 1
-  knows no name, so any name refuses.
+- A name in `required` that the build doesn't know refuses the repository with
+  `ErrUnsupportedFormat`. Version 1 knows no name, so any name refuses.
+- A build that doesn't know a name in `required_to_write` stores, replaces, and removes no object
+  but its own lock. It refuses every operation that does more with `ErrUnsupportedFormat`:
+  backup, import, forget, prune, repair index, key passwd, and unlock, which removes the locks of
+  others. It still runs restore, export, verify, check, ls, find, mount, snapshots, inspect, info,
+  and a dry run of forget or prune, and it leaves the [lost-pack marker](#lost-pack-marker)
+  unstored when one of them finds data lost. The column "Writes" under
+  [Which lock an operation takes](#which-lock-an-operation-takes) lists every operation.
+- A name counts the same in both lists: a build knows a feature or it doesn't. A name in
+  `required` needs no entry in `required_to_write`.
+- The object has no other key, and no object of the format has a place for keys that a reader
+  passes over: a reader refuses every key it has no field for, see
+  [What a reader refuses](#what-a-reader-refuses). What an earlier build need not understand goes
+  into a label under `ark/`, an extended attribute, or a namespace of its own.
+  [How version 1 grows](#how-version-1-grows) says what an earlier build does with each.
+- `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
+  only, since it can't know what the handle is used for.
+- Every operation that takes a lock reads it again with one `Get`, once it holds the lock (see
+  [Taking a lock](#taking-a-lock)), so a handle that stays open refuses a requirement stored
+  after its `Open`. A writer that turns a feature on stores the object under the exclusive lock.
+- Unlock takes no lock and reads it with one `Get` before it removes anything. Every other
+  operation that takes no lock writes nothing and is checked at `Open` only.
 - A tag that doesn't verify is `ErrCorruptConfig`.
+- A reader reads at most 65536 bytes of the stored object, like the config and a key file, and
+  refuses a larger one with `ErrUnsupportedFormat` before it checks the tag.
 - `Init` refuses a backend that holds a `features` object with `ErrAlreadyInitialized`.
 
 ## Packs
@@ -512,6 +661,9 @@ cd /srv/ark && find datapacks treepacks -type f -exec sha256sum {} + |
 ```
 
 An index object, a manifest, or a lock is named differently and can't be checked this way.
+
+`ark check --read-packs` runs the same comparison through ark, from any host that opens the
+repository (see [Check](#check)).
 
 ## Index objects
 
@@ -605,6 +757,8 @@ object that doesn't open.
 - Backup and import fail when they can't store it. Restore, export, verify, check, prune, and an
   index rebuild log the failure and go on.
 - A prune dry run stores it too, and writes nothing else.
+- No operation stores it in a repository that requires a feature to write that the build
+  doesn't know, see [Features](#features). The ones that still run there go on without it.
 
 ### What a backup does with it
 
@@ -674,24 +828,31 @@ Durations are spelled as in [Config](#config).
 
 ### Which lock an operation takes
 
-| Operation | Lock |
-|---|---|
-| backup, import, docker backup, profile backup | shared |
-| restore, export, docker restore | shared |
-| check, verify | shared |
-| ls, find | shared, one per snapshot walked |
-| forget with `--dry-run` | shared |
-| mount | shared, until it's unmounted |
-| debug node | shared |
-| forget | exclusive |
-| prune | exclusive |
-| repair index | exclusive |
-| key passwd | exclusive |
-| info with `--exact` | exclusive |
+| Operation | Lock | Writes |
+|---|---|---|
+| backup, import, docker backup, profile backup | shared | yes |
+| restore, export, docker restore | shared | no |
+| check, verify | shared | no |
+| ls, find | shared, one per snapshot walked | no |
+| forget with `--dry-run` | shared | no |
+| mount | shared, until it's unmounted | no |
+| debug node | shared | no |
+| forget | exclusive | yes |
+| prune | exclusive | yes |
+| prune with `--dry-run` | exclusive | no |
+| repair index | exclusive | yes |
+| key passwd | exclusive | yes |
+| info with `--exact` | exclusive | no |
 
 `init`, `snapshots`, `inspect`, `unlock`, `info` without `--exact`, `docker volumes`,
 `docker host`, `profile list`, `profile show`, and `version` take no lock. `forget --prune` takes
 the exclusive lock for the forget, releases it, and takes it again for the prune.
+
+"Writes" says whether the operation stores, replaces, or removes an object other than its own
+lock, which decides whether a feature in `required_to_write` stops it, see
+[Features](#features). The lost-pack marker doesn't count: an operation with "no" stores it when
+it finds data lost, and leaves it out where it may not write. Of the operations without a lock,
+`init` and `unlock` write.
 
 Prune needs the exclusive lock because it deletes every pack that no index lists and every blob
 that no snapshot references. A backup that runs has both: packs it has stored before the index
@@ -721,9 +882,13 @@ lock. What a forget leaves unreferenced is deleted by the next prune.
 3. Wait the settle delay.
 4. List and read again. Delete your lock and stop if one is refused. Delete your lock and back
    off if another one conflicts.
-5. Delete your lock and stop if the self-timeout has passed since the `time` it carries: others
+5. Read [`config/features`](#features), which may have been stored since the repository was
+   opened. Delete your lock and stop if it requires a feature you don't know, doesn't open, or
+   can't be read. A feature it requires only to write stops you only if the operation writes.
+   An object that isn't there requires nothing.
+6. Delete your lock and stop if the self-timeout has passed since the `time` it carries: others
    may already count it as stale.
-6. You hold the lock. Refresh it until the operation ends, then release it.
+7. You hold the lock. Refresh it until the operation ends, then release it.
 
 Read what the operation decides from, the index above all, only once you hold the lock. An index
 loaded before, also by an earlier operation of the same process, may list blobs that a prune has
@@ -775,7 +940,9 @@ margin.
 ### Stale locks
 
 A lock is stale when its `time` is the stale age old or older, by the reader's clock. Nothing
-else makes a lock stale, also not on the holder's own host.
+else makes a lock stale, also not on the holder's own host. A lock that has no `time` key reads as
+the year 1 (see [Spelling](#spelling)), so it's stale from the start: it conflicts with nothing,
+and `ark unlock` removes it. A writer always writes `time`.
 
 `hostname`, `username`, and `pid` name the holder for `ark unlock` and error messages. A reader
 never asks whether that process still runs: a host name and a process ID don't identify a
@@ -800,14 +967,15 @@ warn about one object twice:
 |---|---|
 | zero bytes long | ignores it: another writer's write in flight |
 | gone between listing and reading, or gone once a read of it fails | ignores it: released since the listing |
-| a tag that doesn't verify, or JSON that doesn't decode | passes over it and warns |
+| a tag that doesn't verify | passes over it and warns |
 | a read that fails, for any other reason | stops with the read's error, also under a lock wait: the lock may be one that conflicts. In step 4, it deletes its own lock first |
-| refused (see [What a reader refuses](#what-a-reader-refuses)) | stops with `ErrUnsupportedFormat`: a later build holds it, and what it guards is unknown here |
+| refused (see [What a reader refuses](#what-a-reader-refuses)), which includes JSON that doesn't decode under a tag that verifies | stops with `ErrUnsupportedFormat`, also under a lock wait and whatever its age: a holder of the key wrote it, and what it guards is unknown here. In step 4, it deletes its own lock first |
 
 `ark unlock --force` removes every object the listing of `locks/` names without reading it, so the
 passed-over, refused and unreadable ones go too, and every zero-byte object. It also removes locks that
 running operations hold, so no operation of any build may run. `ark unlock` alone removes only
-stale locks.
+stale locks: it leaves a refused lock, which is never stale, and fails with that lock's
+`ErrUnsupportedFormat`.
 
 ### What a backend must guarantee
 
@@ -823,6 +991,30 @@ that offers the `posix-rename@openssh.com` extension. On a server without it, th
 renames the old object aside before it renames the new one into place, so a lock is missing for a
 round trip at every refresh. Don't run a prune, repair index, or key passwd there while another
 operation runs.
+
+### What a later build may change
+
+Nothing stored tells one build the timings of another, and a later release may work on a
+repository beside a `v1.1.0` build. Such a release keeps four rules:
+
+- The stale age only goes up. A `v1.1.0` holder goes on until its lock has gone 22m30s without a
+  write, so no later build counts a lock as stale before its `time` is 30m0s old.
+- The self-timeout only goes down. A `v1.1.0` build counts a lock as stale once its `time` is
+  30m0s old, so a later holder aborts once its lock has gone 22m30s without a write, or sooner,
+  as [Refreshing](#refreshing) says.
+- The margin is never relaxed. Between two builds it is the stale age of the one less the
+  self-timeout of the other, so the two rules above keep it at 7m30s or more in every pair,
+  beside a `v1.1.0` build too. The smallest margin among the builds that share a repository sets
+  what the clocks of the hosts may differ by.
+- An operation's lock only gets stricter. One that takes the shared lock may take the exclusive
+  lock in a later build, and one that takes none may take one, never the other way round: a
+  `v1.1.0` operation relies on what the classes under
+  [Which lock an operation takes](#which-lock-an-operation-takes) keep away from it. A new
+  operation takes the lock that those reasons ask of what it writes and deletes.
+
+A lock with a key that a `v1.1.0` build doesn't know loosens none of this for that build. It
+stops the build for as long as the lock is there, see
+[How version 1 grows](#how-version-1-grows).
 
 ## Prune
 
@@ -869,18 +1061,59 @@ references through the index, and compares the index with the packs that are sto
 
 | Finding | Reported as |
 |---|---|
+| a manifest whose tag doesn't verify | error |
 | a referenced blob that is missing or doesn't open | error |
-| a pack that the index lists and that is gone | error |
+| a hardlink whose target names no regular file of its snapshot, so that no restore can resolve it | error |
+| a pack that the index lists and that is gone, when it held a blob that no stored pack holds | error |
+| a pack that the index lists and that is gone, when stored packs hold every blob it listed | warning |
 | a pack whose own table lists a referenced blob elsewhere, or not at all | error |
+| a pack in which a referenced blob didn't open and that can't be read whole for that comparison | warning |
 | a pack that no index lists | warning |
 | an index object that doesn't open | warning |
+| a lock that doesn't open: one whose tag doesn't verify, or an old one of zero bytes | warning |
+| an aside file outside `locks/`, on a backend that can list them | warning |
+| a listing of the aside files that fails | warning |
+| a pack that isn't named by the SHA-256 of its bytes, when the packs are read | error |
+| a pack that can't be read for that comparison, when the packs are read | error |
 
-The third row needs an explanation. A pack in which a referenced blob didn't open is read whole,
-and its own table is compared with the index. If they disagree, the index is wrong and the pack
-may be intact.
+- A pack in which a referenced blob didn't open is read whole, and its own table is compared with
+  the index. If they disagree, the index is wrong and the pack may be intact.
+- A hardlink is checked like a restore follows it (see [Tree node](format/tree-node.md#fields)).
+  The check goes on with the rest of the snapshot.
+- An aside file is one whose name starts with `.ark-old-` (see [Sharding](#sharding)). The warning
+  names the path the file belongs at. An aside file in `locks/` is passed over: the refresh of
+  another operation's lock leaves one for a moment. ark's directory and SFTP backends list aside
+  files; the memory backend has none.
+- A lock that doesn't open is passed over, as [Reading locks](#reading-locks) says, and
+  `ark unlock --force` removes it. A lock of zero bytes counts as a write in flight, and draws no
+  warning, until the time in its name is the stale age old; one whose name holds no time draws
+  the warning at once.
+- `Check` reports nothing and stops with `ErrUnsupportedFormat` when it meets a lock, a manifest,
+  an index object, or a blob that a reader refuses: a build that doesn't read what is stored can't
+  say whether it's sound.
 
-`Check` opens no other pack table. A changed table in a pack whose referenced blobs all open, or
-whose blobs no snapshot references, is found by `sha256sum` on the pack, not by `Check`.
+`Check` opens no other pack table. On its own it doesn't find a changed table in a pack whose
+referenced blobs all open, a changed blob that no snapshot references, or a pack that was cut
+behind its last referenced blob or that grew.
+
+**Reading the packs.** `ark check --read-packs`, in the library `WithCheckReadPacks`, finds these.
+It's off by default.
+
+- After the snapshots, `Check` lists `datapacks` and `treepacks` once more and reads every stored
+  pack whole, also one that no index lists.
+- It compares the SHA-256 of the bytes with the name of the pack, and nothing else: it opens no
+  table and no blob.
+- An object whose name isn't 64 lowercase hex digits fails without a read. The error says that
+  it has no pack name.
+- A pack that fails is read a second time before it's reported, because a read that came back
+  short looks the same.
+- A pack that was listed and is gone when it's read is passed over. The next check compares it
+  with the index.
+- A pack that the check already reported as not named by its hash, because a referenced blob in
+  it didn't open, isn't read or reported a second time.
+- This is on top of the reads above, so the bytes of a referenced blob are read twice.
+- The comparison needs no key. `sha256sum` on the storage host finds the same packs (see
+  [Check packs without ark](#check-packs-without-ark)).
 
 ## Repairing the index
 
@@ -898,3 +1131,58 @@ what the old one listed, except for blobs that a pack which opens holds as well.
 
 A rebuild needs the repository to itself, like prune, and it downloads every pack. The format
 doesn't require that: a table opens from the tail of its pack (see [Packs](#packs)).
+
+## How version 1 grows
+
+ark migrates no repository, so a format version 2 would be a new repository for every user.
+Version 1 therefore grows in place, and only by the moves below. Each is something a `v1.1.0`
+build refuses with `ErrUnsupportedFormat`, never reads, or carries without giving it a meaning,
+so an earlier build never misreads, repairs, or deletes what a later one stored.
+
+A release doesn't make these moves on its own. It stores what an earlier release refuses only
+once the user has turned on what needs it, and until then every 1.x release works on the
+repository beside every other.
+
+| Move | What an earlier build does |
+|---|---|
+| a key added to a JSON object, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
+| a later kind of key file: a key, another `version`, another `kdf` | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
+| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type |
+| a type byte, a flag bit, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
+| a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
+| a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
+| an extended attribute | keeps it with the entry and gives it no meaning, but hands it on like any other: a restore sets it on the restored file, an export writes it as a `SCHILY.xattr.` record |
+| a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
+| a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
+
+- A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
+  added only where earlier builds have to stop. What they may ignore goes into the three places
+  of the table that they never read or give no meaning: a namespace, a label under `ark/`, an
+  extended attribute. An extended attribute doesn't stay in the repository: an earlier build sets
+  it on every file it restores and writes it into every tar it exports, so it holds only what may
+  leave with the file.
+- A later format byte keeps the envelope of a [sealed object](#sealed-objects): one byte, the
+  nonce, XChaCha20-Poly1305 under the same key, and the same associated data. Only then does the
+  tag verify for an earlier build, which tells a later codec from damage by nothing else. `0x01`
+  is never assigned again.
+- Pack tables and index objects have no version field and no reserved byte. Another layout of
+  either goes under a new format byte on the sealed table or object, or behind a feature.
+- A feature is for a change to what the whole repository means, where refusing single objects
+  isn't enough: `required` when an earlier build would misread what it restores,
+  `required_to_write` when it would only write wrongly. A change to the envelope of a sealed
+  object is one for `required`. The build that turns a feature on stores `features` under the
+  exclusive lock, before the first object that depends on it.
+- The config never changes: its bytes are written once and the master key seals their hash. A
+  key added to it exists only in a repository created with it, which every earlier build refuses.
+
+The following aren't moves. An earlier build wouldn't refuse them. It would take them for
+something version 1 describes:
+
+| Not a move | What an earlier build would do |
+|---|---|
+| another layout under a format byte that version 1 reads | reads it as this page says, or finds that it doesn't open. The blobs of an index object that doesn't open count as missing, and a prune or an index rebuild deletes the object. An index rebuild names a pack whose table doesn't open as damaged. |
+| an object in `datapacks/` or `treepacks/` that no index lists, or one in `dataindex/` or `treeindex/` that isn't sealed under its name as an index object is | takes the first for a pack that no index lists, which the next prune deletes unread, and the second for an index object that doesn't open, which a prune or an index rebuild deletes |
+| a lost-pack marker under another format byte, or with content | counts it as the marker of version 1: only its presence is read, and the next prune that finds every chunk in place removes it |
+
+What binds builds that run at the same time is under
+[What a later build may change](#what-a-later-build-may-change) of the lock protocol.

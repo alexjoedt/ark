@@ -133,9 +133,21 @@ func (s *fileSource) cloudOnly(d os.DirEntry) (os.FileInfo, bool, error) {
 	return fi, s.dataless(fi), nil
 }
 
+// leftOut reports whether an exclude pattern or the cloud option leaves out
+// the entry at rel, and returns the entry's info when it had to read it. The
+// patterns come before any stat or xattr read, and before the hardlink map
+// learns the entry, so a later name of an excluded file is stored as content.
+func (s *fileSource) leftOut(rel string, d os.DirEntry) (os.FileInfo, bool, error) {
+	if s.exclude != nil && s.exclude.Match(rel) {
+		return nil, true, nil
+	}
+	return s.cloudOnly(d)
+}
+
 // NewSource creates an ark.Source that walks the directory tree rooted at root.
-// The directory must exist. A bad exclude pattern fails with an error that
-// wraps [path.ErrBadPattern].
+// The directory must exist. Its own mode, owner, mtime and extended attributes
+// are part of the snapshot, whatever is excluded below it. A bad exclude
+// pattern fails with an error that wraps [path.ErrBadPattern].
 func NewSource(root string, opts ...SourceOption) (ark.Source, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -310,24 +322,17 @@ func (s *fileSource) walk(ctx context.Context, fn func(path string, fi os.FileIn
 		if err != nil {
 			return fmt.Errorf("arkfs: relative path for %s: %w", path, err)
 		}
-		if rel == "." {
-			return nil // skip root directory itself
-		}
 		// Normalize to forward slashes for consistent snapshot format.
 		rel = filepath.ToSlash(rel)
 
-		// Before any stat or xattr read, and before the hardlink map learns
-		// the entry, so a later name of an excluded file is stored as content.
-		if s.exclude != nil && s.exclude.Match(rel) {
-			if d.IsDir() {
-				return filepath.SkipDir
+		// The root itself is yielded as ".", whatever the options leave out
+		// below it: no pattern matches it, and it is listed in any case.
+		var fi os.FileInfo
+		var skip bool
+		if rel != "." {
+			if fi, skip, err = s.leftOut(rel, d); err != nil {
+				return fmt.Errorf("arkfs: info %s: %w", path, err)
 			}
-			return nil
-		}
-
-		fi, skip, err := s.cloudOnly(d)
-		if err != nil {
-			return fmt.Errorf("arkfs: info %s: %w", path, err)
 		}
 		if skip {
 			if d.IsDir() {

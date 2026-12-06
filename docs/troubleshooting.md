@@ -43,15 +43,21 @@ there, you don't need to initialize it again.
 
 The repository was written by a build with another format version, or it holds something a later
 release stored that this release doesn't know. The message names what it is: a format version, an
-object format byte, a file type, or a JSON key.
+object format byte, a file type, a JSON key, or an object that doesn't decode.
 
 - For another format version, read the repository with the build that wrote it, or create a new
   repository and back up again. ark doesn't migrate repositories.
+- If the message names a key file of version 1, `v0.4.1` or an earlier build created the
+  repository.
+  Your password isn't the problem. Read the repository with that build, or create a new
+  repository and back up again.
 - For anything else, use the newer release. An older release refuses what it doesn't know
   instead of skipping it.
 - If the message names a lock, a newer release holds it or left it behind. `ark unlock --force`
   removes it together with every other lock. Run it only when no ark command of any release is
-  using the repository.
+  using the repository. `ark unlock` alone leaves such a lock and prints the same message.
+- If the message names a snapshot that doesn't decode and the newer release doesn't read it
+  either, `ark forget <id>` removes the snapshot.
 
 ## Passwords
 
@@ -66,6 +72,9 @@ env | grep '^ARK_'           # without one
 
 A flag beats a profile, and a profile beats the environment, so an old `ARK_PASSWORD` in your
 shell doesn't override a `password-file` in a profile, but it does apply when nothing else is set.
+
+A release up to `v0.4.1` can print this message for a repository that another release up to
+`v0.4.1` created, whatever the password. See [Versioning and compatibility](versioning.md).
 
 ### `conflicts with`
 
@@ -252,15 +261,30 @@ backups.
 A backup doesn't replace the damaged data on its own, because the index still lists the pack. To
 repair the snapshots, turn the damaged pack into a lost one:
 
-1. Find the damaged pack. The `sha256sum` command in
-   [Check packs without ark](format.md#check-packs-without-ark) names every pack whose content no
-   longer matches its name. It runs on the storage host, without ark and without
-   the password.
+1. Find the damaged pack. `ark check --read-packs` names every pack whose content no longer
+   matches its name. So does the `sha256sum` command in
+   [Check packs without ark](format.md#check-packs-without-ark), which runs on the storage host,
+   without ark and without the password.
 2. Move that pack out of the repository. Don't delete it yet.
 3. Follow the steps for [a pack that is gone](#missing-chunk-and-a-pack-is-gone).
 
 Every snapshot that used a chunk from that pack is affected, not only the one check named first.
 Snapshots whose original files no longer exist stay incomplete.
+
+### A pack `is not named by the hash of its bytes`
+
+Only `ark check --read-packs` reports this. A plain `ark check` reads what the snapshots use;
+`--read-packs` also reads every pack whole and compares its hash with its name. The storage
+changed the pack, cut it short, or added to it.
+
+- If check also reports a `corrupt` or `missing` object, follow the steps for
+  [`corrupt` objects](#corrupt-objects).
+- If it reports nothing else, every snapshot still restores. The damage is in a part of the pack
+  that no snapshot reads: the table at its end, or an object that no snapshot uses.
+  `ark repair index` can't read such a pack, and keeps what the index says about it.
+
+In both cases, check the storage before you trust it with new backups. The pack stays reported
+until a prune removes or repacks it.
 
 ## Cron and scripts
 

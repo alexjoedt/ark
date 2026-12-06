@@ -192,13 +192,27 @@ sealed      031414141414141414141414141414141414141414141414146660fc30e555e2
 
 ## Fixture repository
 
-`testdata/repo-v1` in the source tree is a whole repository of format version 1, in the layout of
-the directory backend. It holds two snapshots of one series with an entry of every node type,
-names and an xattr name that aren't valid UTF-8, a hardlink, setuid, setgid and sticky modes, and
-an mtime before 1970. Its chunker sizes are 4 KiB, 8 KiB, and 16 KiB, so a file spans several
-chunks, and its key file uses argon2id with the defaults.
+`testdata/repo-v1` and `testdata/repo-v1-nopassword` in the source tree are whole repositories of
+format version 1, in the layout of the directory backend. Both hold the same three snapshots.
+The key file of the first uses argon2id with the defaults, and the password is
+`ark fixture, format version 1`. It guards nothing. The key file of the second has `kdf` `none`.
+Both key files have `version` 2. The chunker sizes are 4 KiB, 8 KiB, and 16 KiB, so a file spans
+several chunks.
 
-The password is `ark fixture, format version 1`. It guards nothing.
+Two snapshots form a series of source type `file`. They hold an entry of every node type, names
+and an xattr name that aren't valid UTF-8, a hardlink and a hardlink to that hardlink, setuid,
+setgid and sticky modes, and an mtime before 1970. Their source yields its root directory, so
+each manifest has `root`. The second has `comment`, `excludes` with one string in `hex:` form,
+and `warnings` 1: one file changed while the backup read it and is stored without an mtime.
 
-The fixture is written once and never again: a reader that restores both snapshots as ark does
-reads what every version 1 build wrote. `ark restore` and `ark debug node` show what it holds.
+The third snapshot is a series of its own, of source type `stream`. It holds one file without an
+mtime and no root directory, so its manifest has `root_tree`. It has no tags and no labels.
+
+Every manifest has `writer`. Each kind of pack holds a blob of each codec, zstd and raw. Each
+repository also holds one shared lock, as a backup leaves it when its process dies, and the
+lost-pack marker. Every pack is stored: the marker stands for no loss.
+
+The fixture is stored, not generated: its keys, salts, nonces, and IDs are random. It's never
+stored again after `v1.1.0` is tagged, so a reader that restores the three snapshots as ark does
+reads what a build of format version 1 writes. `ark restore` and `ark debug node` show what the
+fixture holds.

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -293,7 +294,8 @@ func withKey(t *testing.T, data []byte, path ...string) []byte {
 // TestManifestIsDecodedStrictly: a manifest with a key this build does not
 // know, in the object or in its stats, or of another version, is one a later
 // build wrote. Every reader refuses it, and none calls it corrupt, which a
-// forget by id would take as leave to remove it.
+// forget by id would take as leave to remove it. What such a manifest stores
+// does not have to decode here, and is still not this build's to delete.
 func TestManifestIsDecodedStrictly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit  func(t *testing.T, m []byte) []byte
@@ -301,9 +303,35 @@ func TestManifestIsDecodedStrictly(t *testing.T) {
 	}{
 		"unknown key":          {func(t *testing.T, m []byte) []byte { return withKey(t, m) }, `key "later"`},
 		"unknown key in stats": {func(t *testing.T, m []byte) []byte { return withKey(t, m, "stats") }, `key "later"`},
-		"later version": {func(_ *testing.T, m []byte) []byte {
-			return bytes.Replace(m, []byte(`"version":1`), []byte(`"version":2`), 1)
+		"unknown key before a value of another type": {func(t *testing.T, m []byte) []byte {
+			return withKey(t, chunks(t, m, `"1"`))
+		}, `key "later"`},
+		"unknown key after a value of another type": {func(t *testing.T, m []byte) []byte {
+			return withKey(t, chunks(t, m, `"1"`), "stats")
+		}, `key "later"`},
+		"unknown key and data after the value": {func(t *testing.T, m []byte) []byte {
+			return append(withKey(t, m), "{}"...)
+		}, `key "later"`},
+		"later version": {func(t *testing.T, m []byte) []byte { return later(t, m, "2") }, "version 2"},
+		"later version, a value of another type": {func(t *testing.T, m []byte) []byte {
+			return chunks(t, later(t, m, "2"), `"1"`)
 		}, "version 2"},
+		"later version, a number outside this build's range": {func(t *testing.T, m []byte) []byte {
+			return chunks(t, later(t, m, "2"), "-1")
+		}, "version 2"},
+		"later version, data after the value": {func(t *testing.T, m []byte) []byte {
+			return append(later(t, m, "2"), "{}"...)
+		}, "version 2"},
+		"later version, an unknown key and a fraction": {func(t *testing.T, m []byte) []byte {
+			return withKey(t, later(t, m, "2.5"))
+		}, "version 2.5"},
+		"version above 32 bits": {func(t *testing.T, m []byte) []byte {
+			return later(t, m, "4294967296")
+		}, "version 4294967296"},
+		"version of another type": {func(t *testing.T, m []byte) []byte { return later(t, m, `"1"`) }, `version "1"`},
+		"no version and a value of another type": {func(t *testing.T, m []byte) []byte {
+			return chunks(t, swap(t, m, `"version":1,`, ""), `"1"`)
+		}, "version 0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -314,7 +342,7 @@ func TestManifestIsDecodedStrictly(t *testing.T) {
 			if err != nil {
 				t.Fatalf("open the manifest: %v", err)
 			}
-			if err := ark.PutObject(ctx, repo, h, tc.edit(t, m)); err != nil {
+			if err := ark.PutObject(ctx, repo, h, tc.edit(t, bytes.Clone(m))); err != nil {
 				t.Fatalf("store the manifest: %v", err)
 			}
 
@@ -325,6 +353,82 @@ func TestManifestIsDecodedStrictly(t *testing.T) {
 			wantUnsupported(t, "Snapshots", err, tc.names)
 			_, err = repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}})
 			wantUnsupported(t, "Forget", err, tc.names)
+			if _, err := b.Stat(ctx, h); err != nil {
+				t.Errorf("manifest after the Forget: %v, want it stored", err)
+			}
+		})
+	}
+}
+
+// swap returns m with the first old replaced by text, and fails without one.
+func swap(t *testing.T, m []byte, old, text string) []byte {
+	t.Helper()
+	if !bytes.Contains(m, []byte(old)) {
+		t.Fatalf("%s has no %s", m, old)
+	}
+	return bytes.Replace(m, []byte(old), []byte(text), 1)
+}
+
+// later returns the manifest m with the version v in place of 1.
+func later(t *testing.T, m []byte, v string) []byte {
+	t.Helper()
+	return swap(t, m, `"version":1,`, `"version":`+v+`,`)
+}
+
+// chunks returns the manifest m with v as its chunks_total.
+func chunks(t *testing.T, m []byte, v string) []byte {
+	t.Helper()
+	at := regexp.MustCompile(`"chunks_total":\d+`).Find(m)
+	if at == nil {
+		t.Fatalf("%s has no chunks_total", m)
+	}
+	return swap(t, m, string(at), `"chunks_total":`+v)
+}
+
+// TestManifestThatDoesNotDecodeIsUnsupported: a manifest whose tag verifies
+// was stored that way by a holder of the key, so one whose JSON does not
+// decode is not damage. Every reader refuses it and none calls it corrupt;
+// a forget by id still removes it unread, which is how it leaves.
+func TestManifestThatDoesNotDecodeIsUnsupported(t *testing.T) {
+	for name, edit := range map[string]func(t *testing.T, m []byte) []byte{
+		"not JSON":                 func(_ *testing.T, m []byte) []byte { return m[:len(m)/2] },
+		"another type":             func(t *testing.T, m []byte) []byte { return chunks(t, m, `"1"`) },
+		"not an object":            func(*testing.T, []byte) []byte { return []byte(`[]`) },
+		"trailing data":            func(_ *testing.T, m []byte) []byte { return append(m, "{}"...) },
+		"number outside its range": func(t *testing.T, m []byte) []byte { return chunks(t, m, "-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := arkmem.New()
+			repo, id := backupFixture(t, b)
+			h := ark.Handle{Type: ark.SnapshotFile, Name: string(id)}
+			m, err := ark.OpenObject(ctx, repo, h.Type, h.Name)
+			if err != nil {
+				t.Fatalf("open the manifest: %v", err)
+			}
+			if err := ark.PutObject(ctx, repo, h, edit(t, bytes.Clone(m))); err != nil {
+				t.Fatalf("store the manifest: %v", err)
+			}
+
+			const names = "manifest does not decode"
+			for op, read := range readers(repo, id) {
+				wantUnsupported(t, op, read(ctx), names)
+			}
+			_, err = repo.Snapshots(ctx, ark.SnapshotFilter{})
+			wantUnsupported(t, "Snapshots", err, names)
+			_, err = repo.Forget(ctx, ark.ForgetPolicy{KeepLast: 1}, ark.SnapshotFilter{})
+			wantUnsupported(t, "Forget with a policy", err, names)
+
+			res, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}})
+			if err != nil || len(res.Remove) != 1 || res.Remove[0].ID != id {
+				t.Fatalf("Forget %s = %+v, %v, want it removed", id, res, err)
+			}
+			if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
+				t.Errorf("manifest after Forget: %v, want ErrNotFound", err)
+			}
+			if _, err := repo.Prune(ctx); err != nil {
+				t.Errorf("Prune after the Forget: %v", err)
+			}
 		})
 	}
 }

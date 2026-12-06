@@ -84,8 +84,12 @@ ark docker restore --dry-run <id>
 The dry run names the containers that would be stopped and tells you whether existing data would
 be replaced. On a terminal, the real restore asks for confirmation. In a script, add `--yes`.
 
-`--path PREFIX` restores only part of the snapshot. `--no-stop` and `--stop-timeout` work as for a
-backup.
+The root directory of the volume comes back with the owner, mode and mtime it had at the backup.
+A container that runs as another user than root, and owns its volume, can write to the restored
+one.
+
+`--path PREFIX` restores only part of the snapshot, and leaves the root directory of the volume as
+it is. `--no-stop` and `--stop-timeout` work as for a backup.
 
 ### Restore into a directory instead
 
@@ -170,5 +174,9 @@ A profile with a remote `docker-host` must set `backup.host`. See
   up. The field is absent when no repository is configured, or when the configured location
   holds none yet; the second case prints a warning. A repository that exists must open, or the
   command fails.
+- **The root directory.** A snapshot of a build that stored no root directory restores into a
+  root directory as the daemon makes it or as the volume has it: owned by root, mode 0755, in a
+  new volume. Extended attributes of a volume aren't backed up, those of its root directory
+  included.
 - **Restoring another type.** `ark docker restore` refuses a snapshot whose source type isn't
   `docker-volume`.

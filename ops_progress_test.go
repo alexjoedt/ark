@@ -250,7 +250,7 @@ func TestVerifyReportsProgress(t *testing.T) {
 		t.Fatalf("no fetch events, got %v", phaseList(got))
 	}
 	// One event per data pack read, counting the chunk references settled.
-	done, total := 0, snaps[1].Stats.ChunksTotal
+	done, total := 0, int(snaps[1].Stats.ChunksTotal)
 	for i, e := range fetches {
 		if e.Phase != ark.PhaseFetch || e.ChunksDone <= done || e.ChunksTotal != total {
 			t.Errorf("fetch event %d = %s %d/%d after %d, want fetch with a growing count of %d",

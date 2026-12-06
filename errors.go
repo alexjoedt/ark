@@ -63,7 +63,9 @@ var (
 	// ErrCorruptManifest is returned when a snapshot manifest does not
 	// authenticate: it was changed, truncated or moved from another snapshot.
 	// Snapshots, Prune and a Forget policy fail while one exists; remove it
-	// by naming its id to Forget without a policy, then Prune.
+	// by naming its id to Forget without a policy, then Prune. A manifest
+	// that authenticates and does not decode is ErrUnsupportedFormat and
+	// leaves the same way.
 	ErrCorruptManifest = errors.New("ark: corrupt snapshot manifest")
 
 	// ErrCorruptConfig is returned by Open when a key file opens but the
@@ -114,13 +116,17 @@ var (
 	// this build does not read: by Open for a config or key file of another
 	// version, and by every operation for a sealed object under an unknown
 	// format byte, a tree entry of an unknown file type, or a config, key
-	// file, manifest or lock with a JSON key the build does not know. Such
-	// an object is never skipped and never reported as corrupt; a later
-	// build wrote it.
+	// file, manifest or lock with a JSON key the build does not know or
+	// whose JSON does not decode once its tag verified. Such an object is
+	// never skipped and never reported as corrupt; a later build wrote it.
+	// An operation that writes also returns it in a repository that requires
+	// a feature to write that this build does not know.
 	ErrUnsupportedFormat = errors.New("ark: unsupported repository format")
 
 	// ErrWrongPassword is returned by Open when no key file of the
-	// repository opens with the given password.
+	// repository opens with the given password. The error says so when key
+	// files this build does not read were passed over, or when more key
+	// files asked for the KDF than Open runs it for.
 	ErrWrongPassword = errors.New("ark: wrong password or no key file matches")
 
 	// ErrPasswordRequired is returned by Open when NoPassword is given

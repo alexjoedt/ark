@@ -251,24 +251,25 @@ func TestTreeNodesLiveInTheTreesNamespace(t *testing.T) {
 	}
 	manifest := openObject(t, repo, ark.SnapshotFile, string(id))
 	var m struct {
-		RootTree string `json:"root_tree"`
+		Root string `json:"root"`
 	}
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatalf("parse manifest: %v", err)
 	}
-	if m.RootTree == "" {
-		t.Fatal("manifest has no root_tree")
+	if m.Root == "" {
+		t.Fatal("manifest has no root")
 	}
 
-	if !slices.Contains(blobNames(t, repo, ark.TreeFile), m.RootTree) {
-		t.Errorf("root tree %s is not in the tree index", m.RootTree)
+	if !slices.Contains(blobNames(t, repo, ark.TreeFile), m.Root) {
+		t.Errorf("root node %s is not in the tree index", m.Root)
 	}
-	if slices.Contains(blobNames(t, repo, ark.BlobFile), m.RootTree) {
-		t.Errorf("root tree %s is in the data index", m.RootTree)
+	if slices.Contains(blobNames(t, repo, ark.BlobFile), m.Root) {
+		t.Errorf("root node %s is in the data index", m.Root)
 	}
-	// Two directories back up to two tree nodes, chunks stay out of them.
-	if got := len(blobNames(t, repo, ark.TreeFile)); got != 2 {
-		t.Errorf("the tree index lists %d nodes, want 2", got)
+	// Two directories and the root node above them back up to three tree
+	// nodes, chunks stay out of them.
+	if got := len(blobNames(t, repo, ark.TreeFile)); got != 3 {
+		t.Errorf("the tree index lists %d nodes, want 3", got)
 	}
 }
 
@@ -288,8 +289,8 @@ func TestEveryStoredTreeNodeIsTheBinaryNode(t *testing.T) {
 	}
 	for name, r := range map[string]*ark.Repository{"backup": repo, "import": target} {
 		nodes := blobNames(t, r, ark.TreeFile)
-		if len(nodes) != 2 {
-			t.Errorf("the %s stored %d tree nodes, want 2", name, len(nodes))
+		if len(nodes) != 3 {
+			t.Errorf("the %s stored %d tree nodes, want 3", name, len(nodes))
 		}
 		for _, node := range nodes {
 			if err := ark.DecodeTreeNode(openObject(t, r, ark.TreeFile, node)); err != nil {

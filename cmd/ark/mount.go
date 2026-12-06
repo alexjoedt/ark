@@ -626,15 +626,22 @@ func (n *snapNode) Readdir(context.Context) (gofs.DirStream, syscall.Errno) {
 	return gofs.NewListDirStream(entries), 0
 }
 
-func (n *snapNode) Getattr(_ context.Context, _ gofs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	if n.name == "." {
-		// What SnapshotFS reports for its root, without opening it: listing
-		// the layout's snapshot directories loads no manifest.
+// Getattr of a snapshot's directory reports the root the snapshot stores, so
+// it opens the snapshot: its manifest and its root node. The kernel asks with
+// every lookup, so a listing of the directory above it opens each snapshot in
+// it, once per mount.
+//
+// A snapshot that does not open keeps its place in the layout: its directory
+// reads as one without a stored root, and what is below it fails. The kernel
+// caches that answer like any other.
+func (n *snapNode) Getattr(ctx context.Context, _ gofs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	info, ino, err := n.stat(n.name)
+	if err != nil && n.name == "." {
+		slog.ErrorContext(ctx, "mount: snapshot does not open", "snapshot", n.snap.id, "err", err)
 		dirAttr(&out.Attr, 0o755, n.snap.created)
 		out.Ino = n.root
 		return 0
 	}
-	info, ino, err := n.stat(n.name)
 	if err != nil {
 		return errno(n.name, err)
 	}

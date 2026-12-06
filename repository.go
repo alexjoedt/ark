@@ -119,17 +119,28 @@ func (r *Repository) now() time.Time {
 //
 // It reads the config object first and returns ErrNotInitialized when the
 // backend holds none, so Open never creates a repository; use Init for that.
-// A config or key file naming a format this build does not read returns
+// A config naming a format this build does not read returns
 // ErrUnsupportedFormat.
 //
-// Then it unseals the master key with pw before any other object is read. It
+// Then it unseals the master key with pw before any other object is read. A
+// key file this build does not read is passed over while another may open,
+// and returns ErrUnsupportedFormat when no key file could be tried. argon2id
+// runs for at most 20 key files, and more than 1000 objects in the keys
+// namespace return ErrUnsupportedFormat. It
 // returns ErrWrongPassword when no key file opens, ErrPasswordRequired for
 // NoPassword on a protected repository and ErrNotPasswordProtected for a
 // password on a repository created with NoPassword, and ErrCorruptConfig
 // when a key opens but the config is not the one it was sealed with. An
 // optional features object that requires a feature this build does not know,
 // or that authenticates but does not decode, returns ErrUnsupportedFormat; one
-// whose tag does not verify returns ErrCorruptConfig. Unsealing a password
+// whose tag does not verify returns ErrCorruptConfig. Every operation that
+// takes a lock reads the features object again and fails the same way, so a
+// Repository that stays open refuses a requirement stored after Open; a call
+// that takes no lock, such as Snapshots or Info without WithInfoExact, is checked
+// here only. A feature the object requires only to write leaves the
+// repository open: Backup, Import, Forget, Prune, RebuildIndex, ChangePassword
+// and Unlock then return ErrUnsupportedFormat, a dry run of Forget or Prune and
+// every other call run and store nothing but their lock. Unsealing a password
 // protected key file runs argon2id with 64 MiB of memory.
 func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Repository, error) {
 	if err := pw.validate(); err != nil {
@@ -159,7 +170,9 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		codec.Close()
 		return nil, err
 	}
-	if err := checkFeatures(ctx, b, codec, key); err != nil {
+	// A feature only writers need leaves the repository open to read: the
+	// lock of an operation that writes refuses it, see acquire.
+	if _, err := checkFeatures(ctx, b, codec, key); err != nil {
 		codec.Close()
 		return nil, err
 	}
@@ -190,11 +203,15 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 // It takes the exclusive lock. The new key file is written before the old
 // one is deleted: when the write fails the old password still opens the
 // repository, when the delete fails both do and the error says so.
+//
+// It refuses, and writes nothing, when the new key file could be one that
+// Open does not reach: with 1000 key files in the repository, or for a
+// password with 20 key files sealed under a password.
 func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 	if err := pw.validate(); err != nil {
 		return err
 	}
-	ctx, lock, err := r.acquire(ctx, true)
+	ctx, lock, err := r.acquire(ctx, true, true)
 	if err != nil {
 		return err
 	}
@@ -202,6 +219,31 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 
 	if err := checkLock(ctx); err != nil {
 		return err
+	}
+	// The new key file stands beside the old one until the delete, and Open
+	// refuses more than maxKeyObjects.
+	var names []string
+	err = r.backend.List(ctx, KeyFile, func(info BlobInfo) error { names = append(names, info.Name); return nil })
+	if err != nil {
+		return fmt.Errorf("ark: failed to list key files: %w", err)
+	}
+	if len(names) >= maxKeyObjects {
+		return fmt.Errorf("ark: the repository holds %d key files and one more would exceed the %d a reader "+
+			"takes: delete the ones no password opens first", len(names), maxKeyObjects)
+	}
+	// The name of the new key file is random and Open runs argon2id for the
+	// first maxKDFRuns in listing order only: one more than that, and the new
+	// password may open nothing once the old key file is gone.
+	if !pw.none {
+		runs, err := kdfKeyFiles(ctx, r.backend, names)
+		if err != nil {
+			return err
+		}
+		if runs >= maxKDFRuns {
+			return fmt.Errorf("ark: the repository holds %d key files sealed under a password and Open tries "+
+				"only the first %d, so the new one might not be tried: delete the ones no password opens first",
+				runs, maxKDFRuns)
+		}
 	}
 	name, err := putKeyFile(ctx, r.backend, r.codec, r.key, pw)
 	if err != nil {
@@ -253,7 +295,7 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		return nil, err
 	}
 
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +325,7 @@ func (r *Repository) Restore(
 	sink Sink,
 	opts ...RestoreOption,
 ) (*RestoreResult, error) {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -439,8 +481,11 @@ func (r *Repository) deleteSnapshot(ctx context.Context, id SnapshotID) error {
 //
 // Removing named ids without a policy reads only those manifests, and one
 // that fails with ErrCorruptManifest is still removed, reported with its ID
-// alone. So is one stored under a name that is not a snapshot ID of this
-// format. This is how such a manifest leaves the repository.
+// alone. So is one whose tag verifies and whose JSON does not decode, which
+// fails with ErrUnsupportedFormat everywhere else, and one stored under a
+// name that is not a snapshot ID of this format. This is how such a manifest
+// leaves the repository. One that states another version or has a key this
+// build does not know is refused instead, whatever else in it does not decode.
 func (r *Repository) Forget(
 	ctx context.Context,
 	policy ForgetPolicy,
@@ -461,7 +506,7 @@ func (r *Repository) Forget(
 	progress := r.observer(OperationForget, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, !cfg.dryRun)
+	ctx, lock, err := r.acquire(ctx, !cfg.dryRun, !cfg.dryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +592,7 @@ func (r *Repository) forgetNamed(ctx context.Context, filter SnapshotFilter) (*F
 			continue
 		}
 		m, err := r.loadManifest(ctx, full)
-		if errors.Is(err, ErrCorruptManifest) {
+		if errors.Is(err, ErrCorruptManifest) || errors.Is(err, errManifestUndecodable) {
 			result.Remove = append(result.Remove, &Snapshot{ID: full})
 			continue
 		}
@@ -593,7 +638,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 	progress := r.observer(OperationPrune, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, true)
+	ctx, lock, err := r.acquire(ctx, true, !cfg.dryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -622,7 +667,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 // index could locate, except for the blobs a pack that opens holds as well:
 // those are read from there.
 func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, error) {
-	ctx, lock, err := r.acquire(ctx, true)
+	ctx, lock, err := r.acquire(ctx, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -631,10 +676,11 @@ func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, err
 	return r.runRebuildIndex(ctx)
 }
 
-// Export writes a portable tar.gz archive of one snapshot to w. snapshotID
+// Export writes one snapshot to w as an uncompressed tar archive in the PAX
+// format, which carries each mtime to the nanosecond. snapshotID
 // is a full snapshot ID or a unique prefix.
 func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer) error {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return err
 	}
@@ -651,7 +697,7 @@ func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Wri
 // It fails when the snapshot the archive names is already in the
 // repository, so an import never replaces a snapshot.
 func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, error) {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -670,7 +716,7 @@ func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*Verify
 	progress := r.observer(OperationVerify, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -689,16 +735,34 @@ func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*Verify
 	return result, nil
 }
 
+// checkConfig holds configuration for a Check call.
+type checkConfig struct{ readPacks bool }
+
+// CheckOption configures a Check call.
+type CheckOption func(*checkConfig)
+
+// WithCheckReadPacks makes Check read every stored pack whole as well and
+// compare the SHA-256 of its bytes with its name. That finds the damage a
+// Check without it passes over, since no snapshot reads there: a changed
+// blob table, a changed blob no snapshot references, a pack that was cut
+// behind its last referenced blob or that grew. It reads every pack of the
+// repository a second time.
+func WithCheckReadPacks() CheckOption { return func(c *checkConfig) { c.readPacks = true } }
+
 // Check verifies every snapshot in the repository, reading and authenticating
 // every object they reference, and compares the index with the packs that are
 // stored. An object several snapshots share is read once and what was found
 // is reported for each of them. What it finds is in the result; the error is
 // for a check that could not run.
-func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
+func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResult, error) {
+	var cfg checkConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	progress := r.observer(OperationCheck, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -791,6 +855,20 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 			return nil, err
 		}
 	}
+	if cfg.readPacks {
+		var read int64
+		for _, s := range stores {
+			err := s.readPacks(ctx, result, func(pack string, size int) {
+				read += int64(size)
+				// No total: the packs are not counted, and one of the
+				// snapshots would read as this pass being finished.
+				progress(ProgressEvent{Phase: PhaseFetch, CurrentPath: pack, FilesDone: len(ids), BytesDone: read})
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	progress(ProgressEvent{Phase: PhaseFinalize, FilesDone: len(ids), FilesTotal: len(ids)})
 	return result, nil
 }
@@ -800,9 +878,10 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 // ID or a unique prefix. An error from fn ends the walk and is returned.
 //
 // Directory paths carry a trailing slash, the way tar names them; every other
-// entry carries the plain path a Source yielded.
+// entry carries the plain path a Source yielded. A snapshot whose source
+// yielded its root directory starts with that entry, under the path "./".
 func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error) error {
-	ctx, lock, err := r.acquire(ctx, false)
+	ctx, lock, err := r.acquire(ctx, false, false)
 	if err != nil {
 		return err
 	}
@@ -816,18 +895,24 @@ func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(Fi
 	if err != nil {
 		return err
 	}
-	if m.RootTree == "" {
-		return nil
-	}
 	_, trees := r.stores()
 	cache := newNodeCache(treeNodeCacheEntries)
 	load := func(hash string) (*treeNode, error) {
 		return cache.load(hash, func() (*treeNode, error) { return loadTreeNode(ctx, trees, hash) })
 	}
-	return walkTree(load, m.RootTree, func(e fileEntry) error {
+	root, stored, err := snapshotRoot(load, m)
+	if err != nil {
+		return fmt.Errorf("walk: %w", err)
+	}
+	if stored {
+		if err := fn(root.fileInfo(rootPath)); err != nil {
+			return err
+		}
+	}
+	return walkTree(load, root.TreeHash, func(e fileEntry) error {
 		if e.Type == FileTypeHardlink {
 			var err error
-			if e.Size, err = linkSize(load, m.RootTree, e.LinkDest); err != nil {
+			if e.Size, err = linkSize(load, root.TreeHash, e.LinkDest); err != nil {
 				return fmt.Errorf("walk: hardlink %s: %w", e.Path, err)
 			}
 		}

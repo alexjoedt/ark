@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
 )
 
@@ -131,8 +134,8 @@ func TestInitWritesOneKeyFile(t *testing.T) {
 			if err := json.Unmarshal(body, &kf); err != nil {
 				t.Fatalf("key file: %v", err)
 			}
-			if kf.Version != 1 || kf.KDF != tc.kdf {
-				t.Errorf("version %d kdf %q, want 1 and %q", kf.Version, kf.KDF, tc.kdf)
+			if kf.Version != 2 || kf.KDF != tc.kdf {
+				t.Errorf("version %d kdf %q, want 2 and %q", kf.Version, kf.KDF, tc.kdf)
 			}
 			if salt, _ := hex.DecodeString(kf.Salt); tc.kdf == "argon2id" && len(salt) != 16 {
 				t.Errorf("salt %q, want 16 bytes in hex", kf.Salt)
@@ -287,14 +290,21 @@ func TestKeyFileDoesNotOpenElsewhere(t *testing.T) {
 
 func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 	cases := map[string]string{
-		"future version":  `{"version":2,"kdf":"none","key":"00"}`,
-		"unknown kdf":     `{"version":1,"kdf":"scrypt","key":"00"}`,
-		"zero time":       `{"version":1,"kdf":"argon2id","time":0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"huge memory":     `{"version":1,"kdf":"argon2id","time":1,"memory":4294967295,"threads":1,"salt":"00","key":"00"}`,
-		"too much time":   `{"version":1,"kdf":"argon2id","time":17,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"too much memory": `{"version":1,"kdf":"argon2id","time":1,"memory":1048577,"threads":1,"salt":"00","key":"00"}`,
+		"future version":  `{"version":3,"kdf":"none","key":"00"}`,
+		"earlier version": `{"version":1,"kdf":"none","key":"00"}`,
+		"unknown kdf":     `{"version":2,"kdf":"scrypt","key":"00"}`,
+		"zero time":       `{"version":2,"kdf":"argon2id","time":0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"huge memory":     `{"version":2,"kdf":"argon2id","time":1,"memory":4294967295,"threads":1,"salt":"00","key":"00"}`,
+		"too much time":   `{"version":2,"kdf":"argon2id","time":17,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"too much memory": `{"version":2,"kdf":"argon2id","time":1,"memory":1048577,"threads":1,"salt":"00","key":"00"}`,
 		"not json":        `not a key file`,
-		"unknown key":     `{"version":1,"kdf":"none","key":"00","later":true}`,
+		// 2^32 + 2: version 2 to a reader that keeps the low 32 bits.
+		"version beyond 32 bits":  `{"version":4294967298,"kdf":"none","key":"00"}`,
+		"version with a fraction": `{"version":2.0,"kdf":"none","key":"00"}`,
+		"time with an exponent":   `{"version":2,"kdf":"argon2id","time":1e0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"negative memory":         `{"version":2,"kdf":"argon2id","time":1,"memory":-64,"threads":1,"salt":"00","key":"00"}`,
+		"threads beyond 8 bits":   `{"version":2,"kdf":"argon2id","time":1,"memory":4096,"threads":257,"salt":"00","key":"00"}`,
+		"unknown key":             `{"version":2,"kdf":"none","key":"00","later":true}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -328,6 +338,39 @@ func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 			t.Errorf("Open = %v, want ark.ErrUnsupportedFormat", err)
 		}
 	})
+}
+
+// testdata/repo-v0.4.1 is the config and the key file that `ark init` of
+// v0.4.1 wrote under the password "v0.4.1". The key file has the keys of a
+// current one and is sealed another way, so its version is all that tells
+// it apart from a key file the password does not open. Another key file
+// that is refused, listed before or after it, does not take its place in
+// the message.
+func TestOpenNamesARepositoryOfAnEarlierBuild(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("testdata/repo-v0.4.1")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := arklocal.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	open := func(t *testing.T) {
+		_, err := ark.Open(context.Background(), b, ark.NewPassword("v0.4.1"))
+		if !errors.Is(err, ark.ErrUnsupportedFormat) ||
+			!strings.Contains(err.Error(), "v0.4.1 or an earlier build") {
+			t.Errorf("Open = %v, want ark.ErrUnsupportedFormat naming v0.4.1 or an earlier build", err)
+		}
+	}
+	t.Run("alone", open)
+	for _, c := range "0f" {
+		name := filepath.Join(dir, "keys", strings.Repeat(string(c), 32))
+		if err := os.WriteFile(name, []byte("not JSON"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("beside other refused key files", open)
 }
 
 // A salt of 16 bytes passes the length check and is fed to argon2id, so a
@@ -367,27 +410,213 @@ func TestOpenTakesOnlyA16ByteSalt(t *testing.T) {
 	})
 }
 
-func TestOpenTriesAtMostTwentyKeyFiles(t *testing.T) {
-	pw := ark.NewPassword("secret")
-	_, foreign := onlyKeyFile(t, initRepo(t, pw))
-	mem := initRepo(t, pw)
-	deleteKeyFiles(t, mem)
-	for i := range 30 {
-		putObject(t, mem, ark.KeyFile, fmt.Sprintf("k%02d", i), foreign)
-	}
+// orderedKeys lists the key files in a fixed order, which arkmem does not.
+type orderedKeys struct {
+	ark.Backend
 
-	b := &readBackend{Backend: mem}
-	if _, err := ark.Open(context.Background(), b, pw); !errors.Is(err, ark.ErrWrongPassword) {
-		t.Fatalf("Open = %v, want ark.ErrWrongPassword", err)
+	order []string
+}
+
+func (b *orderedKeys) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobInfo) error) error {
+	if t != ark.KeyFile {
+		return b.Backend.List(ctx, t, fn)
 	}
-	var keyReads int
-	for _, h := range b.reads {
-		if h.Type == ark.KeyFile {
-			keyReads++
+	for _, name := range b.order {
+		if err := fn(ark.BlobInfo{Name: name}); err != nil {
+			return err
 		}
 	}
-	if keyReads != 20 {
-		t.Errorf("Open read %d key files, want 20", keyReads)
+	return nil
+}
+
+// put stores body as the next key file in listing order.
+func (b *orderedKeys) put(t *testing.T, body []byte) {
+	t.Helper()
+	name := fmt.Sprintf("k%04d", len(b.order))
+	putObject(t, b.Backend, ark.KeyFile, name, body)
+	b.order = append(b.order, name)
+}
+
+// unreadKeyFiles are key files a later build could write: this build reads
+// none of them and runs no KDF for them.
+var unreadKeyFiles = []string{
+	`{"version":2,"kdf":"scrypt","key":"00"}`,
+	`{"version":3,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+	`{"version":2,"kdf":"none","key":"00","later":true}`,
+}
+
+// keyRepo returns a repository whose own key file is not listed yet, with
+// that key file's name and the key file of another repository under the same
+// password, which costs a KDF run and opens nothing here.
+func keyRepo(t *testing.T, pw ark.Password) (b *orderedKeys, own string, foreign []byte) {
+	t.Helper()
+	_, foreign = onlyKeyFile(t, initRepo(t, pw))
+	mem := initRepo(t, pw)
+	own, _ = onlyKeyFile(t, mem)
+	return &orderedKeys{Backend: mem}, own, foreign
+}
+
+func TestOpenPassesOverKeyFilesItDoesNotRead(t *testing.T) {
+	ctx := context.Background()
+	pw := ark.NewPassword("secret")
+	b, own, _ := keyRepo(t, pw)
+	for i := range 26 {
+		b.put(t, []byte(unreadKeyFiles[i%len(unreadKeyFiles)]))
+	}
+	b.order = append(b.order, own)
+
+	_, err := ark.Open(ctx, b, ark.NewPassword("wrong"))
+	if !errors.Is(err, ark.ErrWrongPassword) || !strings.Contains(err.Error(), "passed over: 26") {
+		t.Errorf("Open with a wrong password = %v, want ErrWrongPassword naming the 26 passed over", err)
+	}
+	repo, err := ark.Open(ctx, b, pw)
+	if err != nil {
+		t.Fatalf("Open behind 26 key files this build does not read: %v", err)
+	}
+	repo.Close()
+}
+
+func TestOpenRunsTheKDFForAtMostTwentyKeyFiles(t *testing.T) {
+	ctx := context.Background()
+	pw := ark.NewPassword("secret")
+
+	// place lists n key files that cost a run and open nothing, with one
+	// this build does not read between each two, and then the own key file.
+	place := func(t *testing.T, n int) *orderedKeys {
+		t.Helper()
+		b, own, foreign := keyRepo(t, pw)
+		for range n {
+			b.put(t, foreign)
+			b.put(t, []byte(unreadKeyFiles[0]))
+		}
+		b.order = append(b.order, own)
+		return b
+	}
+
+	t.Run("the twentieth opens", func(t *testing.T) {
+		repo, err := ark.Open(ctx, place(t, 19), pw)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		repo.Close()
+	})
+	t.Run("the twenty-first is not tried", func(t *testing.T) {
+		keys := place(t, 20)
+		// Nothing behind the cap is read, so the error counts what is left
+		// there and does not call it passed over.
+		for _, body := range unreadKeyFiles {
+			keys.put(t, []byte(body))
+		}
+		b := &readBackend{Backend: keys}
+		_, err := ark.Open(ctx, b, pw)
+		if !errors.Is(err, ark.ErrWrongPassword) || !strings.Contains(err.Error(), "first 20 key files") ||
+			!strings.Contains(err.Error(), "left out: 4") || !strings.Contains(err.Error(), "passed over: 20") {
+			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap, 4 left out and 20 passed over", err)
+		}
+		var keyReads int
+		for _, h := range b.reads {
+			if h.Type == ark.KeyFile {
+				keyReads++
+			}
+		}
+		// 20 tried, the 20 between them, and the one that met the cap.
+		if keyReads != 41 {
+			t.Errorf("Open read %d key files, want 41", keyReads)
+		}
+	})
+	t.Run("a changed config is the whole error", func(t *testing.T) {
+		b, own, foreign := keyRepo(t, pw)
+		b.order = append(b.order, own)
+		for range 20 {
+			b.put(t, foreign)
+		}
+		putObject(t, b, ark.ConfigFile, "config", append(readObject(t, b, ark.ConfigFile, "config"), '\n'))
+		_, err := ark.Open(ctx, b, pw)
+		if !errors.Is(err, ark.ErrCorruptConfig) || strings.Contains(err.Error(), "key files") {
+			t.Errorf("Open = %v, want ErrCorruptConfig without a note on the key files", err)
+		}
+	})
+	t.Run("no password runs no KDF", func(t *testing.T) {
+		b, own, foreign := keyRepo(t, ark.NoPassword())
+		_, protected := onlyKeyFile(t, initRepo(t, pw))
+		for range 30 {
+			b.put(t, protected)
+			b.put(t, foreign)
+		}
+		b.order = append(b.order, own)
+		repo, err := ark.Open(ctx, b, ark.NoPassword())
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		repo.Close()
+	})
+}
+
+func TestOpenReadsAtMostAThousandKeyFiles(t *testing.T) {
+	ctx := context.Background()
+	pw := ark.NewPassword("secret")
+	b, own, _ := keyRepo(t, pw)
+	for range 999 {
+		b.put(t, []byte(unreadKeyFiles[0]))
+	}
+	b.order = append(b.order, own)
+
+	more := &orderedKeys{Backend: b.Backend, order: append([]string{b.order[0]}, b.order...)}
+	if _, err := ark.Open(ctx, more, pw); !errors.Is(err, ark.ErrUnsupportedFormat) ||
+		!strings.Contains(err.Error(), "more than 1000 key files") {
+		t.Errorf("Open with 1001 key files = %v, want ErrUnsupportedFormat naming the bound", err)
+	}
+	repo, err := ark.Open(ctx, b, pw)
+	if err != nil {
+		t.Fatalf("Open with 1000 key files: %v", err)
+	}
+	defer repo.Close()
+
+	// One more would lock every reader out until the old one is deleted.
+	if err := repo.ChangePassword(ctx, ark.NewPassword("next")); err == nil ||
+		!strings.Contains(err.Error(), "1000 key files") {
+		t.Errorf("ChangePassword with 1000 key files = %v, want a refusal", err)
+	}
+	if n := len(keyFiles(t, b.Backend)); n != 1000 {
+		t.Errorf("the repository holds %d key files after the refusal, want 1000", n)
+	}
+}
+
+// TestChangePasswordStoresNoKeyFileOpenMightNotTry: the new key file gets a
+// random name, so with 20 that ask for a run it could be the 21st in the
+// listing, and the new password would open nothing once the old one is gone.
+func TestChangePasswordStoresNoKeyFileOpenMightNotTry(t *testing.T) {
+	ctx := context.Background()
+	pw := ark.NewPassword("secret")
+	b, own, foreign := keyRepo(t, pw)
+	for range 19 {
+		b.put(t, foreign)
+	}
+	b.order = append(b.order, own)
+	repo, err := ark.Open(ctx, b, pw)
+	if err != nil {
+		t.Fatalf("Open with 20 key files: %v", err)
+	}
+	defer repo.Close()
+
+	if err := repo.ChangePassword(ctx, ark.NewPassword("next")); err == nil ||
+		!strings.Contains(err.Error(), "20 key files sealed under a password") {
+		t.Errorf("ChangePassword with 20 key files that ask for a run = %v, want a refusal", err)
+	}
+	if n := len(keyFiles(t, b.Backend)); n != 20 {
+		t.Errorf("the repository holds %d key files after the refusal, want 20", n)
+	}
+	if _, ok := keyFiles(t, b.Backend)[own]; !ok {
+		t.Error("the refusal deleted the key file the repository was opened with")
+	}
+	// A key file without a password costs no run and is always reached.
+	if err := repo.ChangePassword(ctx, ark.NoPassword()); err != nil {
+		t.Errorf("ChangePassword to no password with 20 key files: %v", err)
+	}
+	if again, err := ark.Open(ctx, b.Backend, ark.NoPassword()); err != nil {
+		t.Errorf("Open with no password after the change: %v", err)
+	} else {
+		again.Close()
 	}
 }
 

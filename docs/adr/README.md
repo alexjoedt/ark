@@ -58,3 +58,10 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0041 | [Prune removes temporary files through an optional backend interface](0041-prune-removes-temporary-files.md) | accepted | 2026-11-23 |
 | 0042 | [A source signals a changed entry with ErrEntryChanged](0042-a-source-signals-a-changed-entry.md) | accepted | 2026-11-24 |
 | 0043 | [A docker host is never ssh](0043-a-docker-host-is-never-ssh.md) | accepted | 2026-12-04 |
+| 0044 | [A root node stores the root directory](0044-a-root-node-stores-the-root-directory.md) | accepted | 2026-12-06 |
+| 0045 | [An object that authenticates and does not decode is unsupported](0045-an-object-that-authenticates-and-does-not-decode-is-unsupported.md) | accepted | 2026-12-06 |
+| 0046 | [Manifest and lock strings have a stored form](0046-manifest-and-lock-strings-have-a-stored-form.md) | accepted | 2026-12-06 |
+| 0047 | [Open reads every key file and caps the KDF runs](0047-open-reads-every-key-file-and-caps-the-kdf-runs.md) | accepted | 2026-12-06 |
+| 0048 | [A feature can be required only to write, and a manifest names its writer](0048-a-feature-can-be-required-only-to-write.md) | accepted | 2026-12-06 |
+| 0049 | [The key file version tells the repository of an earlier build apart](0049-the-key-file-version-tells-an-earlier-build-apart.md) | accepted | 2026-12-06 |
+| 0050 | [Check reads the packs whole only when asked](0050-check-reads-the-packs-whole-only-when-asked.md) | accepted | 2026-12-06 |

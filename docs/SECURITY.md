@@ -48,14 +48,16 @@ writer, every accepted risk included.
 
 ## Format
 
-- Chunks, trees, index objects, manifests, locks and the lost-pack marker are sealed under the
-  data key as `format byte | 24-byte nonce | XChaCha20-Poly1305(payload)` with the associated data
-  `format byte | <namespace>/<name>`. Under format byte `0x02` the payload is the zstd frame of
-  the content. Under `0x03` it is the content as it is, which the writer picks when the zstd frame
-  would not be smaller. An object that authenticates under any other format byte is refused with
-  `ErrUnsupportedFormat`, and one whose format byte was changed, to the other or to any byte,
-  does not open: `TestUnknownFormatByteIsRejected`,
-  `TestWriterStoresABlobRawWhenZstdIsNotSmaller`. A key file's `key` field is sealed the same way.
+- Chunks, trees, the table of every pack, index objects, manifests, locks, the lost-pack marker
+  and the `features` object are sealed under the data key as
+  `format byte | 24-byte nonce | XChaCha20-Poly1305(payload)` with the associated data
+  `format byte | <namespace>/<name>`, for the table of a pack the fixed name `table`. Under format
+  byte `0x02` the payload is the zstd frame of the content. Under `0x03` it is the content as it
+  is, which the writer picks when the zstd frame would not be smaller. An object that
+  authenticates under any other format byte is refused with `ErrUnsupportedFormat`, and one whose
+  format byte was changed, to the other or to any byte, does not open:
+  `TestUnknownFormatByteIsRejected`, `TestWriterStoresABlobRawWhenZstdIsNotSmaller`. A key file's
+  `key` field is sealed the same way.
 - Chunks and trees are stored inside pack objects: each one sealed on its own as above, followed
   by a sealed table of their names and lengths that carries the SHA-256 of the bytes before
   it. A pack is named by the SHA-256 of its bytes, which are ciphertext throughout. The layout
@@ -75,9 +77,11 @@ writer, every accepted risk included.
   parameters, salt and the sealed key, with no hostname or username, unlike restic's key files:
   `TestInitWritesOneKeyFile`, `TestEveryFlippedKeyFileByteFailsOpen`.
 - Open refuses a key file asking for more than time 16 or 1 GiB of memory, reads at most 64 KiB of a
-  key file, the config or the features object and tries at most 20 key files, so a forged key file cannot make it
-  allocate or spin without bound:
-  `TestOpenRejectsUnknownKeyFiles`, `TestOpenTriesAtMostTwentyKeyFiles`,
+  key file, the config or the features object, reads at most 1000 key files and runs argon2id for at
+  most 20 of them, so a forged key file cannot make it allocate or spin without bound. A key file it
+  does not read costs no run, so such files cannot use up the 20:
+  `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
+  `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
 - The config is plain JSON (version, id, created_at, chunker), authenticated through
   `config_hash`: `TestConfigHoldsOnlyItsPlaintextFields`, `TestTamperedConfigIsRejected`.
@@ -134,13 +138,15 @@ writer, every accepted risk included.
   `TestTamperedLockIsIgnoredUntilForced`.
 - What a build does not know is refused with `ErrUnsupportedFormat`, never skipped and never
   reported as corrupt: a sealed object under an unknown format byte, a tree entry of an unknown
-  file type, and a config, key file, manifest or lock with a JSON key the build does not know.
+  file type, and a config, key file, manifest or lock with a JSON key the build does not know
+  or whose JSON does not decode.
   Restore, Verify, Check, Export, a Reader and prune stop at such a chunk, tree entry or
   manifest, and no operation starts while such a lock is stored. Only a holder of the key can
   store one of these, the key file header aside, which is plaintext:
   `TestUnknownFormatByteIsRejected`, `TestUnknownFileTypeFailsEveryReader`,
   `TestManifestIsDecodedStrictly`, `TestLockWithAnUnknownKeyStopsTheOperation`,
-  `TestOpenRefusesUnknownKeys`.
+  `TestOpenRefusesUnknownKeys`, `TestLockThatDoesNotDecodeStopsTheOperation`,
+  `TestManifestThatDoesNotDecodeIsUnsupported`.
 - A key file with any byte changed, or one from another repository, does not open:
   `TestEveryFlippedKeyFileByteFailsOpen`, `TestKeyFileDoesNotOpenElsewhere`.
 - A config that is flipped, truncated, reformatted or replaced by another repository's fails Open

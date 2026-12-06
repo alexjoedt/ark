@@ -82,25 +82,30 @@ func (r *Repository) reportLock(ev LockEvent) {
 	}
 }
 
-// lockObject is the JSON body of a lock, frozen by the v1 format.
+// lockObject is the JSON body of a lock, frozen by the v1 format. The three
+// ids are 32 bits on every build, so a lock reads the same where int has 32
+// bits as where it has 64.
 type lockObject struct {
 	Time      time.Time `json:"time"`
 	Exclusive bool      `json:"exclusive"`
 	Hostname  string    `json:"hostname"`
 	Username  string    `json:"username"`
-	PID       int       `json:"pid"`
-	UID       int       `json:"uid"`
-	GID       int       `json:"gid"`
+	PID       uint32    `json:"pid"`
+	UID       uint32    `json:"uid"`
+	GID       uint32    `json:"gid"`
 }
 
 // LockInfo describes one lock object in the repository.
+//
+// PID is the stored process ID, 0 to 4294967295. It was an int, which holds
+// no ID above 2147483647 where int has 32 bits.
 type LockInfo struct {
 	ID        string
 	Time      time.Time
 	Exclusive bool
 	Hostname  string
 	Username  string
-	PID       int
+	PID       uint32
 	Stale     bool
 }
 
@@ -116,9 +121,12 @@ func newLockObject(now time.Time, exclusive bool) lockObject {
 		Exclusive: exclusive,
 		Hostname:  host,
 		Username:  name,
-		PID:       os.Getpid(),
-		UID:       os.Getuid(),
-		GID:       os.Getgid(),
+		// The 32 bits of each id, as a tree node stores an owner: an id above
+		// the positive range of a 32-bit int is a negative int of the same
+		// bits, and the -1 of a platform without user IDs is 4294967295.
+		PID: uint32(os.Getpid()),
+		UID: uint32(os.Getuid()),
+		GID: uint32(os.Getgid()),
 	}
 }
 
@@ -143,6 +151,7 @@ func (l lockObject) info(id string, now time.Time) LockInfo {
 
 // putLock seals a lock object and writes it under name.
 func (r *Repository) putLock(ctx context.Context, name string, l lockObject) error {
+	l.Hostname, l.Username = StoredString(l.Hostname), StoredString(l.Username)
 	data, err := json.Marshal(l)
 	if err != nil {
 		return fmt.Errorf("lock: failed to marshal: %w", err)
@@ -153,20 +162,22 @@ func (r *Repository) putLock(ctx context.Context, name string, l lockObject) err
 // loadLocks reads every lock object in the repository, newest first.
 //
 // A zero-byte object is another writer's Put in flight, not a lock, and is
-// skipped; so is one whose tag does not verify or whose JSON does not decode,
-// which would otherwise block the repository forever. Those are returned by
-// name for the warnings, and so is a zero-byte object named older than
-// lockStaleAge or not named like a lock: that is a truncated lock (or,
-// briefly, a refresh in flight on a backend whose Put is not atomic).
+// skipped; so is one whose tag does not verify, which would otherwise block
+// the repository forever. Those are returned by name for the warnings, and so
+// is a zero-byte object named older than lockStaleAge or not named like a
+// lock: that is a truncated lock (or, briefly, a refresh in flight on a
+// backend whose Put is not atomic).
 //
 // Any other failed read is returned, unless the object is gone by then: a
 // lock that could not be read may be one that conflicts, and passing over it
 // would let a prune delete what a running backup needs.
 //
-// A lock under a format byte or with a JSON key this build does not know is
-// not skipped: a later build holds it, and what it guards is unknown here. It
-// is returned by name like the others and as refused, the ErrUnsupportedFormat
-// of the first one, which stops every caller but Unlock.
+// A lock whose tag verifies and that this build does not read is not skipped:
+// one under a format byte or with a JSON key it does not know, or whose JSON
+// does not decode. Only a holder of the key wrote it, and what it guards is
+// unknown here. It is returned by name like the others and as refused, the
+// ErrUnsupportedFormat of the first one, which stops every caller but Unlock.
+// Its time is not read, so it never counts as stale.
 func (r *Repository) loadLocks(ctx context.Context) (
 	locks map[string]lockObject, unreadable []string, refused, err error,
 ) {
@@ -194,11 +205,11 @@ func (r *Repository) loadLocks(ctx context.Context) (
 			continue // released since the listing
 		case errors.Is(err, ErrUnsupportedFormat) && refused == nil:
 			refused = fmt.Errorf(
-				"%w; Unlock with WithForce removes it with every other lock, so no operation of any build may be running",
+				"%w; a forced unlock removes it with every other lock, so no operation of any build may be running",
 				err,
 			)
 			fallthrough
-		case errors.Is(err, ErrUnsupportedFormat), errors.Is(err, errSealBroken), errors.Is(err, errLockUndecodable):
+		case errors.Is(err, ErrUnsupportedFormat), errors.Is(err, errSealBroken):
 			unreadable = append(unreadable, name)
 			continue
 		case err != nil:
@@ -214,10 +225,9 @@ func (r *Repository) loadLocks(ctx context.Context) (
 	return locks, unreadable, refused, nil
 }
 
-// errLockUndecodable marks a lock object that opens and whose JSON does not
-// decode, which loadLocks passes over like one whose tag does not verify.
-var errLockUndecodable = errors.New("lock JSON does not decode")
-
+// loadLock reads and opens one lock. One whose tag verifies and whose JSON
+// does not decode is ErrUnsupportedFormat, like one with an unknown key: no
+// torn write authenticates, so a holder of the key stored it that way.
 func (r *Repository) loadLock(ctx context.Context, name string) (lockObject, error) {
 	data, err := r.getSealed(ctx, Handle{Type: LockFile, Name: name})
 	if err != nil {
@@ -228,7 +238,13 @@ func (r *Repository) loadLock(ctx context.Context, name string) (lockObject, err
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return lockObject{}, err
 		}
-		return lockObject{}, fmt.Errorf("lock: failed to parse %s: %w: %w", name, errLockUndecodable, err)
+		return lockObject{}, fmt.Errorf("%w: lock %s does not decode: %w", ErrUnsupportedFormat, name, err)
+	}
+	if l.Hostname, err = loadedString(l.Hostname); err == nil {
+		l.Username, err = loadedString(l.Username)
+	}
+	if err != nil {
+		return lockObject{}, fmt.Errorf("%w: lock %s does not decode: %w", ErrUnsupportedFormat, name, err)
 	}
 	l.Time = l.Time.UTC()
 	return l, nil
@@ -298,18 +314,26 @@ type repoLock struct {
 	// steps back.
 	stored, started time.Time
 	gaveUp          bool // release stopped waiting for a hung refresh
+
+	// noWrite is set on the lock of an operation that only reads, in a
+	// repository that names a feature this build would need to write.
+	noWrite error
 }
 
 // acquire takes a lock of the requested class and returns it together with a
 // context that is cancelled when refreshing fails for lockRefreshTimeout.
+// writes says whether the operation stores, replaces or removes anything but
+// this lock: one that does is refused in a repository whose features object
+// names a feature to write that this build does not know, one that does not
+// runs there, and checkLock refuses what it tries to store after all.
 //
 // The protocol is list, put, wait, list again: the second listing catches a
 // writer whose Put was not yet visible during the first, and both sides then
 // back off, so no pair of conflicting locks survives.
-func (r *Repository) acquire(ctx context.Context, exclusive bool) (context.Context, *repoLock, error) {
+func (r *Repository) acquire(ctx context.Context, exclusive, writes bool) (context.Context, *repoLock, error) {
 	deadline := r.now().Add(r.lockWait)
 	for attempt := 0; ; attempt++ {
-		lockCtx, l, err := r.tryAcquire(ctx, exclusive)
+		lockCtx, l, err := r.tryAcquire(ctx, exclusive, writes)
 		if err == nil {
 			return lockCtx, l, nil
 		}
@@ -356,7 +380,9 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // would not count the time a suspended host slept.
 func (r *Repository) lockNow() time.Time { return r.now().Round(0) }
 
-func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Context, *repoLock, error) {
+func (r *Repository) tryAcquire(
+	ctx context.Context, exclusive, writes bool,
+) (context.Context, *repoLock, error) {
 	now := r.lockNow()
 
 	locks, unreadable, refused, err := r.loadLocks(ctx)
@@ -401,7 +427,19 @@ func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Co
 		return nil, nil, err
 	}
 
-	if age := now.Sub(stored); age >= lockRefreshTimeout {
+	// A build that turns a feature on stores the features object under the
+	// exclusive lock, so a read after the second listing sees it: a handle
+	// that stays open learns of it here, not only in Open.
+	noWrite, err := checkFeatures(ctx, r.backend, r.codec, r.key)
+	if err == nil && writes {
+		err = noWrite
+	}
+	if err != nil {
+		r.dropLock(ctx, name, exclusive)
+		return nil, nil, err
+	}
+
+	if age := r.lockNow().Sub(stored); age >= lockRefreshTimeout {
 		r.dropLock(ctx, name, exclusive)
 		return nil, nil, fmt.Errorf("lock: acquiring took %s, others may treat the lock as stale", age)
 	}
@@ -410,7 +448,7 @@ func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Co
 	l := &repoLock{
 		repo: r, name: name, exclusive: exclusive, obj: obj, timeout: lockRefreshTimeout,
 		ctx: lockCtx, cancel: cancel, done: make(chan struct{}), expired: make(chan struct{}),
-		stored: stored, started: started,
+		stored: stored, started: started, noWrite: noWrite,
 	}
 	go l.keepAlive(lockCtx)
 	go l.watch(lockCheckInterval)
@@ -431,11 +469,19 @@ var errLockExpired = errors.New("ark: the lock went unrefreshed past its timeout
 // prune may have taken over the stale lock. It reads the lock's own clock,
 // never the backend. Pack writes go unchecked: an orphan pack is what the
 // next prune collects. A request already in flight it cannot stop.
+//
+// It also fails under the lock of an operation that only reads, in a
+// repository that requires a feature to write: the lost-pack marker is the
+// one object such an operation would store.
 func checkLock(ctx context.Context) error {
-	if l, ok := ctx.Value(heldLockKey{}).(*repoLock); ok && l.expire() {
+	l, ok := ctx.Value(heldLockKey{}).(*repoLock)
+	if !ok {
+		return nil
+	}
+	if l.expire() {
 		return errLockExpired
 	}
-	return nil
+	return l.noWrite
 }
 
 // keepAlive rewrites the lock object every lockRefreshInterval. It never
@@ -603,11 +649,20 @@ func WithForce() UnlockOption { return func(c *unlockConfig) { c.force = true } 
 
 // Unlock removes stale locks and returns how many it removed.
 // Pass WithForce to remove every lock by its listed name without reading it,
-// so one that fails to read goes too.
+// so one that fails to read goes too. Without it a lock this build does not
+// read stays, like a held one, and is no error here: Locks returns it.
+//
+// It removes the locks of others, so it reads the features object first and
+// removes nothing when the repository requires a feature this build does not
+// know, to write or at all.
 func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {
 		o(cfg)
+	}
+	noWrite, err := checkFeatures(ctx, r.backend, r.codec, r.key)
+	if err = cmp.Or(err, noWrite); err != nil {
+		return 0, err
 	}
 
 	var names []string

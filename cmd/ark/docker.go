@@ -530,7 +530,7 @@ func dockerRestoreCommand() *cli.Command {
 				if p.Mode().JSON {
 					return p.JSON(map[string]any{
 						"snapshot_id":         snap.ID,
-						"volume":              volume,
+						"volume":              ark.StoredString(volume),
 						"replaces_data":       plan.WillEraseData,
 						"containers_affected": nonNil(plan.ContainersAffected),
 					})
@@ -579,7 +579,7 @@ func reportVolumeRestore(
 	if p.Mode().JSON {
 		jerr = p.JSON(map[string]any{
 			"snapshot_id":    id,
-			"volume":         volume,
+			"volume":         ark.StoredString(volume),
 			"files_restored": res.FilesRestored,
 			"bytes_restored": res.BytesRestored,
 			"skipped":        skipped,

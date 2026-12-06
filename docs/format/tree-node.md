@@ -85,26 +85,44 @@ The xattrs, when flag bit 1 is set, are a count (uvarint) followed by that many 
 - **uid** and **gid** are 32-bit ids. `4294967295` means no owner is known: a source without
   owners stores it.
 - **mtime** and **ctime** carry no time zone. A time an int64 of nanoseconds can't hold, before
-  1677-09-21 or after 2262-04-11, is stored as the nearest bound and doesn't survive. The lowest
-  value, `-9223372036854775808`, as mtime means the source knew no mtime. An entry without a ctime
-  leaves flag bit 0 clear.
+  1677-09-21 or after 2262-04-11, doesn't survive: a writer stores the nearest bound, with
+  one exception. The lowest value, `-9223372036854775808`, as mtime means the source knew no
+  mtime, and a writer stores it for nothing else: an mtime before the range is stored as the
+  lowest value plus one, `-9223372036854775807`. An entry without a ctime leaves flag bit 0
+  clear, so a ctime before the range is the lowest value.
 - **inode** and **ctime** let a later backup tell an unchanged file from a changed one. A source
   that knows neither, such as a tar stream, stores neither. ark's directory backup stores both
   for a regular file only. Every other entry, a hardlink too, has inode 0 and no ctime.
 - **file**: the content is the chunks in order. A chunk id is the name of a chunk blob in the data
   packs. The length is the chunk's plaintext length, at least 1. The size of the file is the sum
   of its lengths, and the offset of a chunk in the file is the sum of the lengths before it.
-  Neither is stored. A file without content has a chunk count of 0.
+  Neither is stored. A file without content has a chunk count of 0. A chunk that opens under its
+  id and whose plaintext has another length than the node gives fails the read of the file with
+  `ErrCorruptTree`: the chunk is what its id names, so the node is wrong. ark compares the two
+  where it reads the content of a file: in a restore, an export, and a mount. `Check` and
+  `ark verify` read each chunk by its id and don't compare the length.
 - **directory**: the tree hash is the name of the node that lists the directory's entries.
 - **symlink**: the target is the raw bytes of the link, never empty, as the source read them. A
   reader checks a target for nothing else: a sink that writes to a file system judges it itself.
 - **hardlink**: the entry is a second name of another regular file of the same snapshot.
   The target is that file's path from the snapshot root, its names joined by `/`, never empty,
-  with no leading `/`: `dir/x`, not `/dir/x`. ark refuses a source's hardlink with a leading `/`
-  and writes no leading `./` and no trailing `/`; its reader drops both when it follows a target.
-  The content is stored once, under the target. A target that names no regular file of the
-  snapshot is `ErrCorruptTree` when a reader follows it; the node reader itself checks only that
-  it isn't empty.
+  with no leading `/`: `dir/x`, not `/dir/x`. A writer writes no leading `./` and no trailing `/`;
+  ark's reader drops both when it follows a target. The content is stored once, under the target.
+  A target that names no regular file of the snapshot is `ErrCorruptTree` when a reader follows
+  it; the node reader itself checks only that it isn't empty.
+- **hardlink**, what a writer stores: the target of every hardlink entry is a regular file that
+  the walk reached before the link. ark's writer fails a backup or an import at a hardlink that
+  it can't store that way, and stores no snapshot. That is a target that
+  - is absolute, as `/dir/x`
+  - isn't clean: it holds `.`, `..` or an empty name, as `./x`, `a/../x` or `a//x`. One trailing
+    `/` is dropped
+  - the source hasn't yielded before the link: it comes later in the walk, is of a type no node
+    stores, or isn't there
+  - is a directory
+
+  A hardlink to a hardlink is stored with the target of that one, the regular file, so no target
+  names another hardlink. A hardlink to a symlink, a fifo or a device node isn't stored as a
+  hardlink: the entry is a copy of the target's entry under the link's name.
 - **hardlink**, which name: of the names of one file, the first that the walk reaches is the file
   entry, and every later one is a hardlink to it. ark's directory backup walks depth first, each
   directory's entries in [order](#order) and each directory before the entries below it, so
@@ -183,16 +201,59 @@ once the input ends inside a field.
 - A node is stored as a blob in a tree pack, sealed on its own with `trees/<name>` behind the
   format byte as its associated data, and the tree index lists it. See
   [Packs](../format.md#packs).
-- The `root_tree` of a [manifest](../format.md#manifest) names the node of the snapshot's root.
-  Its entries are the top-level entries of the snapshot. A directory backup's root node lists the
-  entries in the backed-up directory. That directory has no entry, so its own mode, owner and
-  times aren't stored.
+- A [manifest](../format.md#manifest) names the [root node](#root-node) of its snapshot under
+  `root`, or the node of the snapshot's top-level entries under `root_tree`.
 - The tree hash of a directory entry names the node of that directory.
+
+## Root node
+
+The entries of a node are the children of a directory, so the directory a snapshot was taken of,
+its root, is an entry of no node. A root node stores it.
+
+- A root node is a node of this page with exactly one entry: a directory named `root`. The fields
+  of that entry are those of the root directory: mode, owner, times, inode and xattrs. Its tree
+  hash names the node of the snapshot's top-level entries.
+- The name `root` is fixed. It isn't the name of the directory, and no path of the snapshot holds
+  it: the top-level entry `file` has the path `file`.
+- The `root` key of a manifest names the root node. A node read under that key with no entry,
+  with more than one, with an entry that isn't a directory, or with another name fails the read
+  with `ErrCorruptTree`.
+- A source that reports no root directory, such as a byte stream, gets no root node. The manifest
+  then names the node of the top-level entries under `root_tree`, and no reader makes up a mode,
+  an owner or a time for the root.
+- The root isn't counted in `total_dirs` of the [statistics](../format.md#statistics).
+- A root node is stored, named and referenced like every node. A prune keeps it as long as a
+  manifest names it.
+- A snapshot that differs from another in the root directory alone shares every other node with
+  it and stores one new node, its root node.
+
+The root node of a directory owned by 472:472 with the mode 0750, in the notation of the
+[worked example](#worked-example):
+
+```text
+01                                                version 1
+01                                                1 entry
+
+04 72 6f 6f 74                                    name: 4 bytes, "root"
+02                                                type 2, directory
+00                                                flags: none
+e8 01                                             mode 0750
+d8 03                                             uid 472
+d8 03                                             gid 472
+15 9b 49 dd 33 23 ea 18                           mtime 1795286107123456789 ns
+00                                                inode 0, none
+dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd   tree hash, bytes 0 to 15
+dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd   tree hash, bytes 16 to 31
+```
+
+The root node is 56 bytes. A test in the repository reads this dump too, and checks that a
+reader takes it for a root node.
 
 ## Limits
 
 - uid, gid and device numbers have 32 bits. A backup that meets a larger uid or gid fails.
-- A time outside 1677-09-21 to 2262-04-11 is stored as the nearest bound.
+- A time outside 1677-09-21 to 2262-04-11 is stored as the nearest bound. An mtime before it is
+  stored as `-9223372036854775807`, one above the lowest value, which as mtime means no mtime.
 - A node is one blob, and the writer refuses a sealed blob of 4 GiB or more. A chunk ref takes
   about 36 bytes, so with the default average chunk of 1 MiB a file can hold about 100 TiB.
 - Chunk lists are stored inline. A file of 1 TiB has about a million chunks, so a backup that
@@ -201,12 +262,26 @@ once the input ends inside a field.
 
 ## How the format grows
 
-The version byte is the only way the node changes. There are no reserved bytes and no optional
-fields beyond the two flags. Any change to the layout is node version 2. A build that writes it
-into an existing repository first marks the repository as requiring it, in the
+A node has no reserved bytes and no optional fields beyond the two flags. It changes in three
+ways, and a reader of version 1 refuses each with `ErrUnsupportedFormat` at the byte that carries
+it, before it reads what follows:
+
+- A type byte above `0x07` is a new kind of entry. The fields of its type are the later build's
+  to define.
+- A flag bit from bit 2 to bit 7 is a new field of an entry. A reader refuses the entry at its
+  flags, so the later build also defines where the field lies.
+- A version byte other than `0x01` is every other change to the layout: node version 2.
+
+An earlier build refuses the node and nothing beside it. A snapshot that doesn't reach the node
+restores as before. What walks every snapshot, such as a check or a prune, stops at the node and
+deletes nothing.
+
+A new type byte and a new flag bit need nothing else: a build writes one into the nodes that use
+it, once the user has turned on what needs it. A build that writes node version 2 into an
+existing repository first marks the repository as requiring it, in the
 [features](../format.md#features) object, so an earlier build refuses the repository before it
-reads a node. A reader of version 1 that meets another version byte returns
-`ErrUnsupportedFormat`.
+reads a node. The other ways version 1 changes are in
+[How version 1 grows](../format.md#how-version-1-grows).
 
 ## Worked example
 
@@ -311,7 +386,9 @@ encodes it back to the same bytes.
 
 `ark debug node <id> [path]` prints a stored node as JSON: the snapshot's root, or the directory
 at `path`. Each entry is an object in an `entries` array, with chunk ids and tree hashes in hex,
-times in nanoseconds and the mode in octal. In a snapshot whose root is the node above,
+times in nanoseconds and the mode in octal. For the root of a snapshot with a
+[root node](#root-node), the object also holds that node's one entry under `root`. In a snapshot
+whose top-level entries are the node above,
 `ark debug node <id>` prints this object for `file`:
 
 ```json

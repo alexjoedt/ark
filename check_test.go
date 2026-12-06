@@ -174,19 +174,19 @@ func TestVerifyReadsEachPackRangeOnce(t *testing.T) {
 		}
 		done := 0
 		for _, e := range fetches {
-			if e.ChunksDone <= done || e.ChunksTotal != snap.Stats.ChunksTotal {
+			if e.ChunksDone <= done || e.ChunksTotal != int(snap.Stats.ChunksTotal) {
 				t.Errorf("fetch event %d/%d after %d, want a growing count of %d references",
 					e.ChunksDone, e.ChunksTotal, done, snap.Stats.ChunksTotal)
 			}
 			done = e.ChunksDone
 		}
-		if done != snap.Stats.ChunksTotal {
+		if done != int(snap.Stats.ChunksTotal) {
 			t.Errorf("the last fetch event reports %d references, want all %d", done, snap.Stats.ChunksTotal)
 		}
 	}
 	// Every chunk of the pack: one read. The two ends and the second pack:
 	// three reads, and the file stored twice is read once.
-	verify(snapAll, 1, 1, snapAll.Stats.ChunksTotal)
+	verify(snapAll, 1, 1, int(snapAll.Stats.ChunksTotal))
 	verify(snapEnds, 3, 2, 3)
 }
 
@@ -404,6 +404,11 @@ func TestCheckReportsAPackThatDisagreesWithTheIndex(t *testing.T) {
 			if len(check.Errors) != 4 {
 				t.Errorf("Check reports %d errors, want one per pack and one per snapshot: %v",
 					len(check.Errors), check.Errors)
+			}
+			// Reading the packs reports no pack a second time for its name.
+			res, err := repo.Check(ctx, ark.WithCheckReadPacks())
+			if err != nil || len(res.Errors) != 4 {
+				t.Errorf("Check reading the packs = %+v, %v; want the same four errors", res, err)
 			}
 		})
 	}
@@ -691,5 +696,176 @@ func TestRebuildIndexDropsADamagedCopyOfABlobStoredTwice(t *testing.T) {
 	check := mustCheck(t, repo)
 	if len(check.Errors) != 0 || !naming(check.Warnings, "no index lists", pack) {
 		t.Errorf("Check after the rebuild = %+v, want no error and the damaged pack %s unlisted", check, pack)
+	}
+}
+
+// TestCheckReadsPacksAgainstTheirNames damages a data pack where no snapshot
+// reads: a Check passes over it, and one with WithCheckReadPacks names the
+// pack as an error and in a progress event. The repository holds two data
+// packs, the first with the chunks of a forgotten snapshot only.
+func TestCheckReadsPacksAgainstTheirNames(t *testing.T) {
+	cases := []struct {
+		name string
+		// first picks the pack no snapshot references, else the other one.
+		first  bool
+		damage func(pack []byte) []byte
+	}{
+		{"last byte cut", false, func(p []byte) []byte { return p[:len(p)-1] }},
+		{"one byte appended", false, func(p []byte) []byte { return append(p, 0) }},
+		{"flipped byte in the table", false, func(p []byte) []byte { p[len(p)-10] ^= 0x01; return p }},
+		{"flipped byte in an unreferenced blob", true, func(p []byte) []byte { p[10] ^= 0x01; return p }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			b := newOpCountingBackend()
+			if err := ark.Init(ctx, b, testPassword); err != nil {
+				t.Fatalf("Init: %v", err)
+			}
+			var events []ark.ProgressEvent
+			repo, err := ark.Open(ctx, b, testPassword,
+				ark.WithProgress(func(e ark.ProgressEvent) { events = append(events, e) }))
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			t.Cleanup(func() { _ = repo.Close() })
+
+			dataPacks := func() (names []string, packs int) {
+				for h := range packObjects(t, b) {
+					switch h.Type { //nolint:exhaustive // packs only
+					case ark.DataPackFile:
+						names = append(names, h.Name)
+						packs++
+					case ark.TreePackFile:
+						packs++
+					}
+				}
+				return names, packs
+			}
+			gone := mustBackup(t, repo, smallFiles("gone", 4))
+			first, _ := dataPacks()
+			mustBackup(t, repo, smallFiles("kept", 4))
+			_, err = repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{gone.ID}})
+			if err != nil {
+				t.Fatalf("Forget: %v", err)
+			}
+			both, packs := dataPacks()
+			if len(first) != 1 || len(both) != 2 {
+				t.Fatalf("fixture: data packs %v after the first backup, %v after the second", first, both)
+			}
+			victim := first[0]
+			if !c.first {
+				victim = both[1-slices.Index(both, victim)]
+			}
+
+			// A sound repository passes, and reading the packs costs one
+			// listing per pack namespace and one Get per pack on top.
+			b.take()
+			if res := mustCheck(t, repo); len(res.Errors) != 0 {
+				t.Fatalf("Check of a sound repository: %v", res.Errors)
+			}
+			plain := b.take()
+			res, err := repo.Check(ctx, ark.WithCheckReadPacks())
+			if err != nil || len(res.Errors) != 0 {
+				t.Fatalf("Check reading the packs of a sound repository: %v, %v", res, err)
+			}
+			extra := 0
+			for k, n := range b.take() {
+				extra += n - plain[k]
+			}
+			if extra != packs+2 {
+				t.Errorf("reading %d packs cost %d requests more, want %d", packs, extra, packs+2)
+			}
+
+			putObject(t, b, ark.DataPackFile, victim, c.damage(readObject(t, b, ark.DataPackFile, victim)))
+			if res := mustCheck(t, repo); len(res.Errors) != 0 {
+				t.Fatalf("fixture: a Check that reads no pack whole finds the damage: %v", res.Errors)
+			}
+			events = nil
+			res, err = repo.Check(ctx, ark.WithCheckReadPacks())
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if len(res.Errors) != 1 || !naming(res.Errors, "datapacks object "+victim, "not named by the hash") {
+				t.Errorf("Check errors %q, want one naming data pack %s", res.Errors, victim)
+			}
+			named := slices.ContainsFunc(events, func(e ark.ProgressEvent) bool {
+				return e.Phase == ark.PhaseFetch && e.CurrentPath == "datapacks/"+victim
+			})
+			if !named {
+				t.Errorf("no fetch event names datapacks/%s", victim)
+			}
+			// Without a total: the packs are not counted, and the snapshots
+			// are all checked before the first pack is read.
+			totals := slices.ContainsFunc(events, func(e ark.ProgressEvent) bool {
+				return strings.Contains(e.CurrentPath, "packs/") && e.FilesTotal+int(e.BytesTotal) != 0
+			})
+			if totals {
+				t.Errorf("a pack event carries a total: %+v", events)
+			}
+			if last := events[len(events)-1]; last.Phase != ark.PhaseFinalize {
+				t.Errorf("last event %q, want finalize", last.Phase)
+			}
+		})
+	}
+}
+
+// TestCheckReadPacksNamesAnObjectThatIsNoPack: a file that a tool left in a
+// pack namespace is no pack that changed, and the finding does not say so.
+func TestCheckReadPacksNamesAnObjectThatIsNoPack(t *testing.T) {
+	b := arkmem.New()
+	repo := openRepo(t, b)
+	mustBackup(t, repo, smallFiles("app", 3))
+	putObject(t, b, ark.DataPackFile, "foo.partial", []byte("left by a tool"))
+
+	res, err := repo.Check(context.Background(), ark.WithCheckReadPacks())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(res.Errors) != 1 || !naming(res.Errors, `datapacks object "foo.partial" has no pack name`) ||
+		naming(res.Errors, "changed after") {
+		t.Errorf("Check errors %q, want one saying that foo.partial has no pack name", res.Errors)
+	}
+}
+
+// TestCheckReadPacksPassesOverAPackThatIsGone: a pack that was listed and is
+// removed before it is read is not damage. The snapshots that miss what it
+// held say so on their own.
+func TestCheckReadPacksPassesOverAPackThatIsGone(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	mustBackup(t, openRepo(t, b), smallFiles("app", 3))
+	repo, err := ark.Open(ctx, vanishingPacksBackend{b}, testPassword)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+
+	res, err := repo.Check(ctx, ark.WithCheckReadPacks())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !naming(res.Errors, "missing chunk") || naming(res.Errors, "datapacks object") {
+		t.Errorf("Check errors %q, want the missing chunks and no finding about a data pack", res.Errors)
+	}
+}
+
+// TestCheckWithoutOptionsCostsWhatItDid pins the backend requests of a Check
+// that was asked for nothing more: it reads no data pack whole.
+func TestCheckWithoutOptionsCostsWhatItDid(t *testing.T) {
+	b := newOpCountingBackend()
+	repo := openRepo(t, b)
+	mustBackup(t, repo, smallFiles("app", 4))
+	mustBackup(t, repo, smallFiles("web", 4))
+	b.take()
+	mustCheck(t, repo)
+	got := b.take()
+	want := map[string]int{
+		"get config": 1, "list snapshots": 1, "get snapshots": 2,
+		"list dataindex": 1, "get dataindex": 2, "list datapacks": 2, "range datapacks": 2,
+		"list treeindex": 1, "get treeindex": 2, "list treepacks": 2, "get treepacks": 2,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("Check made the requests %v, want %v", got, want)
 	}
 }

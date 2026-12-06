@@ -74,8 +74,27 @@ With `-P`, the source name is `backup.source` if the profile sets it. Otherwise 
 
 ### How fields are compared
 
-ark compares the three fields exactly as the snapshot stores them, including case: a `--source`
-of `Data` and one of `data` are two series.
+ark compares the three fields byte for byte, including case: a `--source` of `Data` and one of
+`data` are two series.
+
+### Names outside UTF-8
+
+A path, a host name, or a `--source` can hold bytes that aren't valid UTF-8, for example a
+directory that an old system named in Latin-1. ark keeps every byte, so two names that differ
+only in such a byte are two series.
+
+- **Flags take the bytes as they are.** Pass the name the way your shell holds it:
+  `ark snapshots --source "$dir"`.
+- **`--json` prints the stored form.** JSON holds only UTF-8, so a name that isn't valid UTF-8
+  prints as `hex:` followed by the lowercase hex of its bytes: the directory `d` plus the byte
+  `0xe9` prints as `hex:64e9`. A name that itself begins with `hex:` prints in this form too. To
+  get the bytes back, decode the hex.
+- **A flag never reads the stored form.** `--source hex:64e9` names a source called `hex:64e9`.
+- **A terminal shows the byte as `\xe9`.** A pipe gets the bytes unchanged.
+
+The same holds for the host, a tag, the comment, an exclude pattern, and the `ark/path` label
+that ark records. A label value you set must be valid UTF-8, see [Labels](labels.md). The
+[repository format](format.md#stored-form-of-a-string) has the full rule.
 
 ### An explicit parent
 

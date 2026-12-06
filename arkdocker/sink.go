@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 
 	ark "github.com/alexjoedt/ark"
 )
@@ -15,9 +16,17 @@ import (
 // Open rejects incompatible source types, empties the volume, then opens an
 // [io.Pipe] and starts the restore goroutine. Receive writes one entry per call. Close flushes the
 // tar stream, closes the pipe and waits for the goroutine.
+//
+// The restore replaces what the volume holds, so the root directory of the
+// snapshot, its owner, mode and mtime, is set on the root of the volume once
+// everything below it is extracted.
 type dockerVolumeSink struct {
 	client *Client
 	volume string
+
+	// root is the root directory's own entry, when the snapshot stores one.
+	// Receive sets it and the restore goroutine reads it after the stream ended.
+	root *ark.FileInfo
 
 	// set in Open
 	tw   *tar.Writer
@@ -64,9 +73,13 @@ func (s *dockerVolumeSink) Open(ctx context.Context, meta ark.SourceMeta) error 
 		}
 		// A daemon that answers before the stream ends must not block Receive.
 		_, _ = io.Copy(io.Discard, pr)
+		if err == nil && s.root != nil {
+			err = s.client.setVolumeRoot(ctx, s.volume, *s.root)
+		}
 		done <- err
 	}()
 
+	s.root = nil
 	s.tw = tw
 	s.pw = pw
 	s.done = done
@@ -79,6 +92,14 @@ func (s *dockerVolumeSink) Open(ctx context.Context, meta ark.SourceMeta) error 
 // ark.ErrEntrySkipped: the extraction would leave it out without a word in a
 // user namespace, and fail as a whole on a filesystem that cannot hold it.
 func (s *dockerVolumeSink) Receive(ctx context.Context, entry ark.FileInfo, r io.Reader) error {
+	if path.Clean(entry.Path) == "." {
+		// The root's own entry. The daemon passes over an entry that names the
+		// directory it extracts into, so it is set apart for the end.
+		if entry.Type == ark.FileTypeDirectory {
+			s.root = &entry
+		}
+		return nil
+	}
 	switch entry.Type {
 	case ark.FileTypeUnsupported:
 		return nil

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/alexjoedt/ark/chunker"
@@ -18,7 +17,8 @@ import (
 
 // repoFormatVersion is the on-disk format version this build writes and is the
 // only one it reads. Open rejects anything else with ErrUnsupportedFormat.
-// The format is frozen with v1.1.0; later changes are additive or bump it.
+// The format is frozen with v1.1.0; docs/format.md, How version 1 grows, says
+// what a later build may change.
 const repoFormatVersion = 1
 
 // configName is the name of the repository config object in the config
@@ -32,8 +32,12 @@ const featuresName = "features"
 // knownFeatures are the feature names this build supports. Version 1 has none.
 var knownFeatures = map[string]struct{}{}
 
+// repositoryFeatures is the features object. Required names what a build must
+// know to open the repository, RequiredToWrite what it must know to store,
+// replace or remove anything but its own lock. The second key is optional.
 type repositoryFeatures struct {
-	Required []string `json:"required"`
+	Required        []string `json:"required"`
+	RequiredToWrite []string `json:"required_to_write,omitempty"`
 }
 
 // checkFeatures reads the features object, when there is one, and refuses a
@@ -41,41 +45,51 @@ type repositoryFeatures struct {
 // does not verify is ErrCorruptConfig. An object that authenticates but does
 // not decode was written by a holder of the data key, so a later build, and
 // is ErrUnsupportedFormat like the config.
-func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) error {
+//
+// noWrite is set when the repository opens but names a feature this build
+// would have to know to write: the error of every operation that stores,
+// replaces or removes anything but its own lock.
+func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) (noWrite, err error) {
 	h := Handle{Type: ConfigFile, Name: featuresName}
 	rc, err := b.Get(ctx, h)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
+		return nil, fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
 	}
 	defer rc.Close()
 	obj, err := readPlain(rc, "the features object")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := codec.open((*[32]byte)(&key.DataKey), objectAAD(h), obj)
 	if errors.Is(err, errSealBroken) {
-		return fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
+		return nil, fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
 	}
 	if err != nil {
-		return fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
+		return nil, fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
 	}
 	var f repositoryFeatures
 	if err := decodeStrict("features", data, &f); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
-			return err
+			return nil, err
 		}
-		return fmt.Errorf("%w: features: %w", ErrUnsupportedFormat, err)
+		return nil, fmt.Errorf("%w: features: %w", ErrUnsupportedFormat, err)
 	}
 	for _, name := range f.Required {
 		if _, ok := knownFeatures[name]; !ok {
-			return fmt.Errorf("%w: the repository requires the feature %q, a newer ark is needed",
+			return nil, fmt.Errorf("%w: the repository requires the feature %q, a newer ark is needed",
 				ErrUnsupportedFormat, name)
 		}
 	}
-	return nil
+	for _, name := range f.RequiredToWrite {
+		if _, ok := knownFeatures[name]; !ok {
+			return fmt.Errorf("%w: writing to the repository requires the feature %q, a newer ark is needed",
+				ErrUnsupportedFormat, name), nil
+		}
+	}
+	return nil, nil
 }
 
 // repoIDBytes is the length of the random repository id before hex encoding.
@@ -89,7 +103,7 @@ const repoIDBytes = 32
 // Field order is part of the format: the JSON is marshalled with Go's
 // encoding/json in the order declared here.
 type repositoryConfig struct {
-	Version   int           `json:"version"`
+	Version   uint32        `json:"version"`
 	ID        string        `json:"id"`
 	CreatedAt time.Time     `json:"created_at"`
 	Chunker   chunkerParams `json:"chunker"`
@@ -97,11 +111,13 @@ type repositoryConfig struct {
 
 // chunkerParams are the FastCDC boundaries a repository was created with.
 // They are read back on Open and used for every backup into it, so a later
-// change to the code defaults does not break deduplication.
+// change to the code defaults does not break deduplication. validate holds
+// each to 1 through MaxChunkerMax; the fields are wider so that a size
+// outside that range reaches validate on every build instead of wrapping.
 type chunkerParams struct {
-	Min int `json:"min"`
-	Avg int `json:"avg"`
-	Max int `json:"max"`
+	Min int64 `json:"min"`
+	Avg int64 `json:"avg"`
+	Max int64 `json:"max"`
 }
 
 // MaxChunkerMax is the largest chunker max a version 1 config may hold, so
@@ -110,7 +126,7 @@ const MaxChunkerMax = 64 << 20
 
 // toChunkerConfig converts the stored parameters into a chunker.Config.
 func (p chunkerParams) toChunkerConfig() chunker.Config {
-	return chunker.Config{MinSize: p.Min, AvgSize: p.Avg, MaxSize: p.Max}
+	return chunker.Config{MinSize: int(p.Min), AvgSize: int(p.Avg), MaxSize: int(p.Max)}
 }
 
 // validate rejects parameters a version 1 config may not hold.
@@ -168,9 +184,9 @@ func Init(ctx context.Context, b Backend, pw Password, opts ...InitOption) error
 
 	defaults := chunker.DefaultConfig()
 	params := chunkerParams{
-		Min: cmp.Or(cfg.chunker.MinSize, defaults.MinSize),
-		Avg: cmp.Or(cfg.chunker.AvgSize, defaults.AvgSize),
-		Max: cmp.Or(cfg.chunker.MaxSize, defaults.MaxSize),
+		Min: int64(cmp.Or(cfg.chunker.MinSize, defaults.MinSize)),
+		Avg: int64(cmp.Or(cfg.chunker.AvgSize, defaults.AvgSize)),
+		Max: int64(cmp.Or(cfg.chunker.MaxSize, defaults.MaxSize)),
 	}
 	if err := params.validate(); err != nil {
 		return err
@@ -266,7 +282,7 @@ func readPlain(r io.Reader, what string) ([]byte, error) {
 }
 
 // errFormatVersion reports a repository of format version v.
-func errFormatVersion(v int) error {
+func errFormatVersion(v uint32) error {
 	return fmt.Errorf("%w: repository format version %d, this build reads version %d",
 		ErrUnsupportedFormat, v, repoFormatVersion)
 }
@@ -293,27 +309,69 @@ func parseRepositoryConfig(data []byte) (repositoryConfig, error) {
 
 // decodeStrict decodes the JSON object data, which the message calls what,
 // into v. A key v has no field for is ErrUnsupportedFormat and named in the
-// message: a later build wrote it, and this one cannot know what the key
-// asks of a reader. Config, key file, manifest and lock are read with it.
-// After an error v holds nothing to use.
+// message, whatever else fails to decode: a later build wrote it, and this
+// one cannot know what the key asks of a reader. Config, key file, manifest
+// and lock are read with it. After an error v holds nothing to use.
 func decodeStrict(what string, data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err == nil {
 		if _, more := dec.Token(); !errors.Is(more, io.EOF) {
-			return fmt.Errorf("%s has data after its JSON value", what)
+			return errors.New("data follows the JSON value")
 		}
 		return nil
 	}
-	// encoding/json has no type for an unknown key, only a text that may
-	// change. So the text decides nothing: what this decode refuses and one
-	// without the option accepts has such a key.
-	if json.Unmarshal(data, v) != nil {
+	var value json.RawMessage
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&value) != nil {
 		return err //nolint:wrapcheck // the caller names the object
 	}
-	if key, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-		return fmt.Errorf("%w: %s has the key %s, which this build does not know", ErrUnsupportedFormat, what, key)
+	if key, ok := unknownKey(value, "", "", v); ok {
+		return fmt.Errorf("%w: %s has the key %q, which this build does not know", ErrUnsupportedFormat, what, key)
 	}
-	return fmt.Errorf("%w: %s has a key this build does not know: %w", ErrUnsupportedFormat, what, err)
+	return err //nolint:wrapcheck // the caller names the object
+}
+
+// unknownKey returns a key of the JSON value that v has no field for. Each
+// key is asked for alone, as lead + {"key":null} + tail with the keys that
+// lead to it around it, so a value of another type hides no key.
+// encoding/json has no type for an unknown key, only a text that may change.
+// So the text decides nothing: what a strict decode refuses and one without
+// the option accepts has such a key. Where both refuse, v has no object at
+// that place, and the keys below it are not judged.
+func unknownKey(value json.RawMessage, lead, tail string, v any) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(value))
+	open, _ := dec.Token()
+	if open != json.Delim('{') && open != json.Delim('[') {
+		return "", false
+	}
+	for dec.More() {
+		in, out, judged := lead+"[", "]"+tail, true
+		if open == json.Delim('{') {
+			tok, _ := dec.Token()
+			key, _ := tok.(string)
+			name, _ := json.Marshal(key)
+			in, out = lead+"{"+string(name)+":", "}"+tail
+			alone := []byte(in + "null" + out)
+			strict := json.NewDecoder(bytes.NewReader(alone))
+			strict.DisallowUnknownFields()
+			if strict.Decode(v) != nil {
+				if json.Unmarshal(alone, v) == nil {
+					return key, true
+				}
+				judged = false
+			}
+		}
+		var elem json.RawMessage
+		if dec.Decode(&elem) != nil {
+			return "", false
+		}
+		if !judged {
+			continue
+		}
+		if key, ok := unknownKey(elem, in, out, v); ok {
+			return key, true
+		}
+	}
+	return "", false
 }

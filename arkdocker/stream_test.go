@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,13 +30,13 @@ const (
 )
 
 // volumeArchive returns the archive the daemon sends for a volume holding
-// one file f with content.
+// one file f with content, under a root that is not the daemon's 0:0 0755.
 func volumeArchive(t *testing.T, content []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	hdrs := []*tar.Header{
-		{Name: "data/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "data/", Typeflag: tar.TypeDir, Mode: 0o750, Uid: 472, Gid: 473, ModTime: time.Unix(1e9, 0)},
 		{Name: "data/f", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))},
 	}
 	for _, hdr := range hdrs {
@@ -68,9 +69,15 @@ func serveArchive(archive []byte, delay time.Duration) http.HandlerFunc {
 }
 
 // receiveArchive answers the archive PUT, reading one piece every delay, and
-// hands what arrived to got.
+// hands what arrived to got. The PUT into "/" that sets the root of the
+// volume after it is answered and dropped.
 func receiveArchive(got chan<- []byte, delay time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("path") == "/" {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		var body bytes.Buffer
 		piece := make([]byte, pieceSize)
 		for {
@@ -251,6 +258,15 @@ func TestHelperCallsKeepTheTimeout(t *testing.T) {
 		{"restore extract create", true, "POST /containers/create", func(fd *fakeDaemon) http.HandlerFunc {
 			return hangCreate(fd, "true")
 		}},
+		{"restore root archive", true, "PUT /containers/{id}/archive", func(fd *fakeDaemon) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("path") == "/" {
+					fd.hang(w, r)
+					return
+				}
+				receiveArchive(make(chan []byte, 1), 0)(w, r)
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := testRepo(t, arkmem.New())
@@ -281,6 +297,62 @@ func TestHelperCallsKeepTheTimeout(t *testing.T) {
 				t.Errorf("containers left behind: %v", left)
 			}
 		})
+	}
+}
+
+// TestRestoreSetsTheRootOfTheVolumeLast: the daemon passes over an entry "./"
+// in the archive it extracts into the volume, so the root of the volume gets
+// its owner, mode and mtime from a second archive, extracted into the
+// directory above the mount point once the first is in.
+func TestRestoreSetsTheRootOfTheVolumeLast(t *testing.T) {
+	repo := testRepo(t, arkmem.New())
+	snap := backupThroughFake(t, repo, []byte("x"))
+
+	type put struct {
+		path    string
+		entries []tar.Header
+	}
+	var mu sync.Mutex
+	var puts []put
+	fd := newFakeDaemon(t)
+	fd.handle("PUT /containers/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		p := put{path: r.URL.Query().Get("path")}
+		for tr := tar.NewReader(r.Body); ; {
+			hdr, err := tr.Next()
+			if err != nil {
+				break
+			}
+			p.entries = append(p.entries, *hdr)
+		}
+		mu.Lock()
+		puts = append(puts, p)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
+	if _, err := repo.Restore(context.Background(), snap.ID, NewVolumeSink(fd.client, "v")); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if len(puts) != 2 || puts[0].path != "/data" || len(puts[0].entries) != 1 || puts[0].entries[0].Name != "f" {
+		t.Fatalf("the daemon got %+v, want the file f into /data and then the root", puts)
+	}
+	if puts[1].path != "/" || len(puts[1].entries) != 1 {
+		t.Fatalf("the root went to the daemon as %+v, want one entry into /", puts[1])
+	}
+	root := puts[1].entries[0]
+	owner := root.Uid == 472 && root.Gid == 473
+	if root.Name != "data/" || root.Typeflag != tar.TypeDir || root.Mode != 0o750 || !owner ||
+		!root.ModTime.Equal(time.Unix(1e9, 0)) {
+		t.Errorf("the root entry is %+v, want the directory data/ with 472:473, 0750 and the mtime of the backup", root)
+	}
+	if left := fd.leftover(); len(left) > 0 {
+		t.Errorf("containers left behind: %v", left)
+	}
+
+	// A restore of some paths gets no root from the core, so none is set.
+	puts = nil
+	_, err := repo.Restore(context.Background(), snap.ID, NewVolumeSink(fd.client, "v"), ark.WithRestorePaths("f"))
+	if err != nil || len(puts) != 1 || puts[0].path != "/data" {
+		t.Errorf("a restore of the path f: %v, the daemon got %+v, want one archive into /data", err, puts)
 	}
 }
 

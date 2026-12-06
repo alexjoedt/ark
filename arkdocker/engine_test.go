@@ -480,3 +480,54 @@ func TestNewClientRefusesSSH(t *testing.T) {
 		c.Close()
 	}
 }
+
+// TestVolumeKeepsItsRoot: the root directory of a volume, which belongs to
+// the user its container runs as, comes back with its owner, mode and mtime
+// in a volume the restore creates, so that user can still write to it. A
+// restore of some paths leaves the root of the volume as the daemon made it.
+func TestVolumeKeepsItsRoot(t *testing.T) {
+	c := testClient(t)
+	e := testEngine(t)
+	ctx := context.Background()
+	vol := testVolume(t, c)
+
+	const root = "stat -c '%u:%g %a %Y' /data"
+	const fixture = "echo content > /data/f && mkdir /data/d && echo more > /data/d/g && " +
+		"chown 472:472 /data && chmod 0750 /data && touch -d '2001-02-03 04:05:06' /data"
+	if err := runInVolume(ctx, c, vol, []string{"sh", "-c", fixture}); err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	want := runListing(t, c, vol, root)
+	if !strings.HasPrefix(want, "472:472 750 ") {
+		t.Fatalf("the fixture root is %q", want)
+	}
+	snap, err := e.BackupVolume(ctx, vol)
+	if err != nil {
+		t.Fatalf("BackupVolume: %v", err)
+	}
+
+	fresh, some := vol+"-restored", vol+"-some"
+	t.Cleanup(func() {
+		for _, v := range []string{fresh, some} {
+			c.cli.VolumeRemove(context.Background(), v, dockerclient.VolumeRemoveOptions{Force: true})
+		}
+	})
+	if _, err := e.RestoreVolume(ctx, snap.ID, fresh); err != nil {
+		t.Fatalf("RestoreVolume: %v", err)
+	}
+	if got := runListing(t, c, fresh, root); got != want {
+		t.Errorf("the root of the restored volume is %q, want %q", got, want)
+	}
+	asUser := c.helperConfig("sh", "-c", "touch /data/written && cat /data/d/g")
+	asUser.User = "472:472"
+	if out, err := c.runContainer(ctx, asUser, volumeMount(fresh)); err != nil || out != "more\n" {
+		t.Errorf("uid 472 in the restored volume: %q, %v, want it to write and read", out, err)
+	}
+
+	if _, err := e.RestoreVolume(ctx, snap.ID, some, ark.WithRestorePaths("d")); err != nil {
+		t.Fatalf("RestoreVolume of a path: %v", err)
+	}
+	if got := runListing(t, c, some, "ls /data && "+root); !strings.HasPrefix(got, "d\n0:0 755 ") {
+		t.Errorf("a volume restored from the path d holds, with its root, %q, want d and 0:0 755", got)
+	}
+}

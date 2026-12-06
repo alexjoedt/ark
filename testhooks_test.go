@@ -53,13 +53,20 @@ const SealOverhead = sealOverhead
 // ObjectName returns the name r stores a chunk or tree of this content under.
 func ObjectName(r *Repository, data []byte) string { return keyedName(r.key.IDKey[:], data) }
 
-// RootTree returns the root tree hash of snapshot id.
+// RootTree returns the name of the node of the top-level entries of snapshot
+// id, whether its manifest names that node or a root node above it.
 func RootTree(ctx context.Context, r *Repository, id SnapshotID) (string, error) {
 	m, err := r.loadManifest(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	return m.RootTree, nil
+	return topTree(ctx, r, m)
+}
+
+func topTree(ctx context.Context, r *Repository, m *manifest) (string, error) {
+	_, trees := r.stores()
+	root, _, err := snapshotRoot(func(hash string) (*treeNode, error) { return loadTreeNode(ctx, trees, hash) }, m)
+	return root.TreeHash, err
 }
 
 // SetPrefetchBytes lowers the floor of the restore prefetch budget of r for
@@ -195,17 +202,35 @@ func DecodeTreeNode(data []byte) error {
 	return err
 }
 
-// ReplaceRootTree stores data as a tree node and points the manifest of
-// snapshot id at it.
+// ReplaceRootTree stores data as the node of the top-level entries of
+// snapshot id and points its manifest at it, through a root node that carries
+// the stored root on when the snapshot has one.
 func ReplaceRootTree(ctx context.Context, r *Repository, id SnapshotID, data []byte) error {
 	m, err := r.loadManifest(ctx, id)
 	if err != nil {
 		return err
 	}
 	session := r.writeSession()
-	m.RootTree = session.trees.name(data)
-	if _, err := session.trees.putNamed(ctx, m.RootTree, data); err != nil {
+	top := session.trees.name(data)
+	if _, err := session.trees.putNamed(ctx, top, data); err != nil {
 		return err
+	}
+	if m.Root == "" {
+		m.RootTree = top
+	} else {
+		_, trees := r.stores()
+		node, err := loadTreeNode(ctx, trees, m.Root)
+		if err != nil {
+			return err
+		}
+		node.Entries[0].TreeHash = top
+		if data, err = encodeTreeNode(node); err != nil {
+			return err
+		}
+		m.Root = session.trees.name(data)
+		if _, err := session.trees.putNamed(ctx, m.Root, data); err != nil {
+			return err
+		}
 	}
 	if err := session.finish(ctx); err != nil {
 		return err
@@ -221,8 +246,12 @@ func RetypeEntry(ctx context.Context, r *Repository, id SnapshotID, name string,
 	if err != nil {
 		return err
 	}
+	top, err := topTree(ctx, r, m)
+	if err != nil {
+		return err
+	}
 	_, trees := r.stores()
-	node, err := loadTreeNode(ctx, trees, m.RootTree)
+	node, err := loadTreeNode(ctx, trees, top)
 	if err != nil {
 		return err
 	}
@@ -255,8 +284,12 @@ func PointLinkAt(ctx context.Context, r *Repository, id SnapshotID, name, dest s
 	if err != nil {
 		return err
 	}
+	top, err := topTree(ctx, r, m)
+	if err != nil {
+		return err
+	}
 	_, trees := r.stores()
-	node, err := loadTreeNode(ctx, trees, m.RootTree)
+	node, err := loadTreeNode(ctx, trees, top)
 	if err != nil {
 		return err
 	}
@@ -289,4 +322,25 @@ func retag(key *[32]byte, aad string, obj []byte, format byte) ([]byte, error) {
 	const hdr = 1 + chacha20poly1305.NonceSizeX
 	out := append([]byte{format}, obj[1:hdr]...)
 	return aead.Seal(out, obj[1:hdr], payload, sealAAD(format, aad)), nil
+}
+
+// ManifestRoots returns the root and root_tree keys of the manifest of
+// snapshot id.
+func ManifestRoots(ctx context.Context, r *Repository, id SnapshotID) (root, rootTree string, err error) {
+	m, err := r.loadManifest(ctx, id)
+	if err != nil {
+		return "", "", err
+	}
+	return m.Root, m.RootTree, nil
+}
+
+// SetManifestRoots stores the manifest of snapshot id again with these root
+// and root_tree keys.
+func SetManifestRoots(ctx context.Context, r *Repository, id SnapshotID, root, rootTree string) error {
+	m, err := r.loadManifest(ctx, id)
+	if err != nil {
+		return err
+	}
+	m.Root, m.RootTree = root, rootTree
+	return r.saveManifest(ctx, m)
 }

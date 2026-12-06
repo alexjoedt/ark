@@ -1,11 +1,14 @@
 package arkfs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/iotest"
 
 	"golang.org/x/sys/unix"
 
@@ -189,5 +192,172 @@ func TestMakeNodeRefusesADeviceNumberMknodCannotTake(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Errorf("a node is on disk: %v", err)
+	}
+}
+
+// zeros reads as zeros without end.
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// allocated returns the bytes the file system holds for path.
+func allocated(t *testing.T, path string) int64 {
+	t.Helper()
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Blocks * 512
+}
+
+// skipWithoutHoles skips the test where the file system of the temp dir
+// stores a hole as zeros.
+func skipWithoutHoles(t *testing.T) {
+	t.Helper()
+	const size = 1 << 20
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(probe, size); err != nil {
+		t.Fatal(err)
+	}
+	if allocated(t, probe) >= size {
+		t.Skip("the file system of the temp dir has no holes")
+	}
+}
+
+// receiveFile restores content as the file f below a new root and returns
+// its path.
+func receiveFile(t *testing.T, size int64, content io.Reader) string {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	sink, err := NewSink(root)
+	if err != nil {
+		t.Fatalf("NewSink: %v", err)
+	}
+	if err := sink.Open(ctx, ark.SourceMeta{Type: ark.SourceTypeFile}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	entry := ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644, Size: size}
+	if err := sink.Receive(ctx, entry, content); err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	return filepath.Join(root, "f")
+}
+
+// TestSinkRestoresAHoleAsAHole: zeros that fill whole blocks are not written,
+// so a sparse file does not come back dense.
+func TestSinkRestoresAHoleAsAHole(t *testing.T) {
+	const size = 60 << 20
+	skipWithoutHoles(t)
+
+	path := receiveFile(t, size, io.LimitReader(zeros{}, size))
+	if got := allocated(t, path); got >= 1<<20 {
+		t.Errorf("a %d byte hole restored with %d bytes allocated, want under 1 MiB", size, got)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	buf, n := make([]byte, 1<<20), int64(0)
+	for {
+		m, err := f.Read(buf)
+		if !bytes.Equal(buf[:m], make([]byte, m)) {
+			t.Fatalf("the restored hole holds a byte that is not zero near offset %d", n)
+		}
+		n += int64(m)
+		if err != nil {
+			break
+		}
+	}
+	if n != size {
+		t.Errorf("the restored file has %d bytes, want %d", n, size)
+	}
+}
+
+// TestSparseWriterFindsTheBlocksOfTheFile: a block of zeros is one of the
+// file, wherever the writes that carry it start and end. Every second block
+// is zeros here and no write lines up with one.
+func TestSparseWriterFindsTheBlocksOfTheFile(t *testing.T) {
+	skipWithoutHoles(t)
+	var want []byte
+	for range 256 {
+		want = append(want, bytes.Repeat([]byte{1}, holeBlock)...)
+		want = append(want, zeroBlock[:]...)
+	}
+	path := filepath.Join(t.TempDir(), "f")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := sparseWriter{f: f}
+	for rest := want; len(rest) > 0; {
+		n := min(6000, len(rest))
+		if _, err := w.Write(rest[:n]); err != nil {
+			t.Fatal(err)
+		}
+		rest = rest[n:]
+	}
+	if err := w.finish(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the file has %d bytes and differs, want %d", len(got), len(want))
+	}
+	if got, most := allocated(t, path), int64(len(want)/2+64<<10); got > most {
+		t.Errorf("%d bytes allocated for %d of data, want at most %d", got, len(want)/2, most)
+	}
+}
+
+// TestSinkKeepsTheContentAroundAHole: data, zeros and data come back byte for
+// byte whatever sizes the writes arrive in, and a file that ends in zeros has
+// its size.
+func TestSinkKeepsTheContentAroundAHole(t *testing.T) {
+	data := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(i%251 + 1)
+		}
+		return b
+	}
+	hole := make([]byte, 1<<20)
+	for name, parts := range map[string][][]byte{
+		"data, hole, data":       {data(10_000), hole, data(5_000)},
+		"ends in a hole":         {data(10_000), hole},
+		"ends in one zero":       {data(4096), {0}},
+		"starts with a hole":     {hole, data(1)},
+		"zeros below a block":    {data(100), make([]byte, 4000), data(100)},
+		"a zero first, not all":  {{0}, data(8191)},
+		"only zeros, not blocks": {make([]byte, 5000)},
+	} {
+		want := bytes.Join(parts, nil)
+		// The writer gets the content in one write, and in writes of half
+		// the buffer of io.Copy.
+		for mode, r := range map[string]io.Reader{
+			"whole":  bytes.NewReader(want),
+			"pieces": iotest.HalfReader(bytes.NewReader(want)),
+		} {
+			got, err := os.ReadFile(receiveFile(t, int64(len(want)), r))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s, %s: the restored file has %d bytes and differs, want %d", name, mode, len(got), len(want))
+			}
+		}
 	}
 }

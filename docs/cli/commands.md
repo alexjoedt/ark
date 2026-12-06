@@ -178,6 +178,27 @@ Owners are restored when the restore may set them, usually as root. An entry oth
 directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
 program doesn't run as the user who restored it. A directory keeps them.
 
+Every entry gets its stored mtime, a symlink its own and not that of its target. A filesystem
+that can't set the time of a symlink leaves the link at the time of the restore, and the restore
+succeeds.
+
+A snapshot stores the content of a sparse file, zeros included, and not where its holes were. The
+restore finds them again: it doesn't write a run of zeros that fills a block of 4096 bytes, so the
+file system leaves a hole there. The content is the same; the holes can lie elsewhere than in the
+source, and a file of zeros that had no hole comes back with one. `ark docker restore` writes
+through tar in a container and restores such a file dense.
+
+No option turns this off. A file that must hold all its blocks, such as a swap file (`swapon`
+refuses one with holes) or a preallocated disk image, has to be made dense again after the
+restore, for example by copying it with `dd`, which writes every block.
+
+The directory the snapshot was taken of comes back too, with its mode, owner, mtime and extended
+attributes, when the restore creates `<dest>`. A `<dest>` that already exists keeps its own, `/`
+included, and so does every `<dest>` of a restore with `--path`. Parent directories that the
+restore creates above `<dest>` get the mode 0755 under the umask. A snapshot of a build that
+stored no root directory, and one read from stdin, restores as before: `<dest>` is created with
+the mode 0755 under the umask.
+
 A device node needs the privilege to create one, usually root, and a fifo or device node needs a
 filesystem that holds them; vfat, exFAT and SMB shares don't. Otherwise the restore skips each such
 entry with a warning on stderr, restores everything else, and exits 0. `--json` lists the skipped
@@ -221,6 +242,9 @@ ark ls [--long] <id> [path]
 Lists the entries of a snapshot, optionally only those below `path`. It streams, so it works on a
 snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime.
 
+The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
+[`ark debug node`](#debug) shows it.
+
 Names are raw bytes. On a terminal, `ls` and `find` write every byte that isn't valid UTF-8 and
 every byte of a control or format character (such as a bidi override or a zero-width space) or a
 line or paragraph separator as `\xNN`, and every backslash as `\\`. In a pipe they write the bytes
@@ -230,8 +254,15 @@ name that isn't valid UTF-8; `link_dest_raw` does the same for a link target.
 Every other command escapes text the same way, so a repository can't steer the terminal: on a
 terminal stdout, every table cell and every line that carries source, host, tags, comment, excludes,
 labels or a lock host; on a terminal stderr, every message line, `ark: <error>` included, with the
-line breaks kept. Table cells and messages keep a backslash as one backslash. Pipes and `--json`
-carry the bytes as stored.
+line breaks kept. Table cells and messages keep a backslash as one backslash. A pipe carries the
+bytes unchanged.
+
+JSON holds only UTF-8. So `--json` prints source name, source type, host, tags, comment, excludes,
+label values, and a lock host in the form the repository stores: a string that isn't valid UTF-8,
+or that begins with `hex:`, prints as `hex:` followed by the lowercase hex of its bytes. A tag in
+a keep reason of `forget` and the volume of `docker restore` print in that form too. A flag takes
+the bytes as they are and never reads that form. See
+[Names outside UTF-8](../series.md#names-outside-utf-8).
 
 ## find
 
@@ -439,6 +470,8 @@ device numbers, xattrs. A name, link target, or xattr name that isn't valid UTF-
 base64 in a `name_raw`, `target_raw`, or xattr `name_raw` field. `path` takes the stored bytes as
 they are, so a directory whose name isn't valid UTF-8 opens too.
 
+- Without `path`, a snapshot that stores its root directory also shows that entry, under `root`:
+  the mode, owner, times and xattrs of the directory the snapshot was taken of.
 - Exits 1 when `path` isn't a directory of the snapshot.
 - The output is for people, and may change in any release.
 
@@ -459,11 +492,19 @@ on a line that names the link and counts them as `broken`; with `--json` they ar
 ## check
 
 ```
-ark check
+ark check [--read-packs]
 ```
 
 Verifies every snapshot and reports missing or corrupt objects and every hardlink a restore can't
 resolve, as [`verify`](#verify) does. Exits 5 when it finds a problem.
+
+It reads the snapshots, the index, and every chunk and directory that a snapshot uses. It doesn't
+read the rest of a pack: the table at its end, or an object that no snapshot uses.
+
+- `--read-packs` also reads every pack whole and compares the SHA-256 of its bytes with its name.
+  That finds a pack with a changed byte anywhere, a pack that was cut short, and one that grew.
+  Each is reported as an error that names the pack, and the command exits 5. It reads the whole
+  repository, so on a remote repository it downloads all of it.
 
 Two findings are warnings and don't change the exit code: a pack that no index lists, which an
 unfinished backup leaves behind, and an index object that doesn't open. Prune removes both.
@@ -482,6 +523,12 @@ ark export <id> [file]
 
 Writes a snapshot as an uncompressed tar stream to `file` or stdout: `metadata.json` first, then
 `data/<path>`. Pipe it through `gzip` to compress it.
+
+The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
+read. An entry carries its mtime to the nanosecond, also one before 1970, and its xattrs as
+`SCHILY.xattr.` records. A device number above 2097151 leaves as a `SCHILY.devmajor` or
+`SCHILY.devminor` record, which bsdtar reads and GNU tar doesn't. An entry without an mtime
+leaves with the time 0, 1970-01-01.
 
 ## import
 
@@ -537,6 +584,9 @@ The host defaults to this machine's hostname, or to the daemon's own name for a 
 Restores a snapshot into `volume`. The default is the volume the snapshot came from. A missing
 volume is created. The contents of an existing one are replaced. The containers come back as for
 `docker backup`, also after a failed restore.
+
+The root directory of the volume gets the owner, mode and mtime that the snapshot stores, in a new
+volume and in a replaced one. A restore with `--path` leaves the root directory as it is.
 
 | Flag | Meaning |
 |---|---|

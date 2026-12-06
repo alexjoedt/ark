@@ -48,6 +48,13 @@ tasks:
       - go test --cover {{.PKGS}}
       - go mod verify
 
+  test:386:
+    desc: Test the format packages as a 32-bit build, where int has 32 bits (runs on an amd64 Linux host)
+    env:
+      GOARCH: "386"
+    cmds:
+      - go test . ./chunker
+
   bench:
     desc: Chunker, object codec, backup and restore benchmarks; compare runs with benchstat
     cmds:

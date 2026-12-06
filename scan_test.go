@@ -215,11 +215,11 @@ func TestBackupScanTotalsReachStoreEvents(t *testing.T) {
 	if final == nil {
 		t.Fatal("no scan event with totals before the first store event")
 	}
-	if final.FilesTotal != snap.Stats.FileCount || final.BytesTotal != snap.Stats.TotalSize {
+	if final.FilesTotal != int(snap.Stats.FileCount) || final.BytesTotal != snap.Stats.TotalSize {
 		t.Errorf("scan totals %d/%d, snapshot %d/%d",
 			final.FilesTotal, final.BytesTotal, snap.Stats.FileCount, snap.Stats.TotalSize)
 	}
-	log.storeTotals(t, snap.Stats.FileCount, snap.Stats.TotalSize)
+	log.storeTotals(t, int(snap.Stats.FileCount), snap.Stats.TotalSize)
 }
 
 // slowRewalk is a ConcurrentSource whose walks take a few milliseconds per
@@ -265,7 +265,7 @@ func TestBackupScanEventsInterleaveWithoutOverlap(t *testing.T) {
 			}
 			if e.FilesTotal != 0 {
 				done = true
-				if e.FilesTotal != snap.Stats.FileCount || e.BytesTotal != snap.Stats.TotalSize {
+				if e.FilesTotal != int(snap.Stats.FileCount) || e.BytesTotal != snap.Stats.TotalSize {
 					t.Errorf("scan totals %d/%d, snapshot %d/%d",
 						e.FilesTotal, e.BytesTotal, snap.Stats.FileCount, snap.Stats.TotalSize)
 				}
@@ -282,7 +282,7 @@ func TestBackupScanEventsInterleaveWithoutOverlap(t *testing.T) {
 			last, lastAt = e, log.at[i]
 			running++
 		case ark.PhaseStore:
-			if done && (e.FilesTotal != snap.Stats.FileCount || e.BytesTotal != snap.Stats.TotalSize) {
+			if done && (e.FilesTotal != int(snap.Stats.FileCount) || e.BytesTotal != snap.Stats.TotalSize) {
 				t.Errorf("store event after the scan carries %d/%d", e.FilesTotal, e.BytesTotal)
 			}
 			if !done && (e.FilesTotal != 0 || e.BytesTotal != 0) {
@@ -342,7 +342,7 @@ func TestBackupScanCountsLikeTheSnapshot(t *testing.T) {
 		if run == 1 && snap.Stats.FilesUnchanged == 0 {
 			t.Fatal("second backup took no file unchanged")
 		}
-		log.storeTotals(t, snap.Stats.FileCount, snap.Stats.TotalSize)
+		log.storeTotals(t, int(snap.Stats.FileCount), snap.Stats.TotalSize)
 		if snap.Stats.FileCount != 4 {
 			t.Errorf("run %d: snapshot holds %d files, want 4 (excludes applied)", run, snap.Stats.FileCount)
 		}

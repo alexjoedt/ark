@@ -78,19 +78,25 @@ func (p kdfParams) derive(password string, salt []byte) [32]byte {
 }
 
 const (
-	keyFileVersion   = 1
+	// keyFileVersion is 2: v0.4.1 and the builds before it wrote version 1
+	// with the same JSON, and such a key file can fail like a wrong password.
+	keyFileVersion   = 2
 	kdfArgon2id      = "argon2id"
 	kdfNone          = "none"
 	keyFileNameBytes = 16
 	saltBytes        = 16
-	// maxKeyFiles is how many key files Open tries before giving up.
-	maxKeyFiles = 20
+	// maxKeyObjects is how many objects the keys namespace may hold. Open
+	// reads the header of each and refuses a repository with more.
+	maxKeyObjects = 1000
+	// maxKDFRuns is how many key files Open runs argon2id for before giving
+	// up. A key file this build does not read costs no run.
+	maxKDFRuns = 20
 )
 
 // keyFile is the JSON body of an object in the keys namespace. Only the kdf
 // parameters are plaintext; Key is the sealed masterKey in hex.
 type keyFile struct {
-	Version int    `json:"version"`
+	Version uint32 `json:"version"`
 	KDF     string `json:"kdf"`
 	Time    uint32 `json:"time,omitempty"`
 	Memory  uint32 `json:"memory,omitempty"`
@@ -176,10 +182,17 @@ func randomHex(n int) string {
 // errStopList ends a List walk early.
 var errStopList = errors.New("stop listing")
 
-// loadMasterKey tries the first maxKeyFiles key files in listing order and
-// returns the master key of the first that opens under pw and is bound to the
-// config bytes data, with the name of that key file. Nothing but the key files
-// is read.
+// loadMasterKey tries the key files in listing order and returns the master
+// key of the first that opens under pw and is bound to the config bytes data,
+// with the name of that key file. Nothing but the key files is read.
+//
+// It reads the header of up to maxKeyObjects key files and refuses a
+// repository that holds more. A key file this build does not read is passed
+// over, so a later kind of key file beside one of this build locks nobody
+// out. argon2id runs for at most maxKDFRuns key files; the ones after that
+// are not tried, and nothing behind the first of them is read. When nothing
+// opens for a reason another key file could change, the error says how many
+// were passed over and how many were left out.
 //
 // A key that opens but is bound to other bytes is ErrCorruptConfig: the config
 // was changed, or the key file belongs to another repository. The config's
@@ -196,7 +209,7 @@ func loadMasterKey(
 	var names []string
 	err := b.List(ctx, KeyFile, func(info BlobInfo) error {
 		names = append(names, info.Name)
-		if len(names) == maxKeyFiles {
+		if len(names) > maxKeyObjects {
 			return errStopList
 		}
 		return nil
@@ -204,11 +217,14 @@ func loadMasterKey(
 	if err != nil && !errors.Is(err, errStopList) {
 		return nil, "", fmt.Errorf("ark: failed to list key files: %w", err)
 	}
+	if len(names) > maxKeyObjects {
+		return nil, "", fmt.Errorf("%w: the repository holds more than %d key files",
+			ErrUnsupportedFormat, maxKeyObjects)
+	}
 
 	hash := configHash(data)
 	var stored struct {
-		Version int    `json:"version"`
-		ID      string `json:"id"`
+		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(data, &stored) // a zero value only means no id matches
 
@@ -217,15 +233,21 @@ func loadMasterKey(
 	// matching kind of passphrase, a
 	// foreign key, then a password or no-password mismatch, then an
 	// unreadable header.
-	var failed bool
+	var failed, untried bool
+	var runs, skipped, left int
 	var changed, unbound, unknown, foreign, mismatch, unsupported error
-	for _, name := range names {
+	for i, name := range names {
 		kf, err := readKeyFile(ctx, b, name)
 		if errors.Is(err, ErrNotFound) {
 			continue // replaced by ChangePassword since the listing
 		}
 		if errors.Is(err, ErrUnsupportedFormat) {
-			unsupported = err
+			// The refusal that names an earlier build stays: it says more
+			// than that of any other key file this build does not read.
+			if !errors.As(unsupported, new(earlierKeyFileError)) {
+				unsupported = err
+			}
+			skipped++
 			continue
 		}
 		if err != nil {
@@ -238,6 +260,15 @@ func loadMasterKey(
 		case kf.KDF != kdfNone && pw.none:
 			mismatch = ErrPasswordRequired
 			continue
+		}
+		if kf.KDF != kdfNone {
+			// Past the cap nothing more can open: pw is a password here,
+			// and every key file left either needs a run or is not for it.
+			if runs == maxKDFRuns {
+				untried, left = true, len(names)-i
+				break
+			}
+			runs++
 		}
 		mk, err := kf.open(codec, name, pw)
 		switch {
@@ -259,23 +290,59 @@ func loadMasterKey(
 
 	switch {
 	case changed != nil:
-		return nil, "", changed
+		err = changed
 	case unbound != nil:
-		return nil, "", unbound
+		err = unbound
 	case unknown != nil:
-		return nil, "", unknown
+		err = unknown
 	case failed:
-		return nil, "", ErrWrongPassword
+		err = ErrWrongPassword
 	case foreign != nil:
-		return nil, "", foreign
+		err = foreign
 	case mismatch != nil:
-		return nil, "", mismatch
+		err = mismatch
 	case unsupported != nil:
 		return nil, "", unsupported
 	default:
 		return nil, "", fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
+	// A changed config or a key without a binding is the whole cause: the
+	// password opened that key file, and no other key file changes it.
+	if changed != nil || unbound != nil {
+		return nil, "", err
+	}
+	if untried {
+		err = fmt.Errorf("%w; only the first %d key files were tried, key files left out: %d",
+			err, maxKDFRuns, left)
+	}
+	if skipped > 0 {
+		err = fmt.Errorf("%w; key files that this build does not read were passed over: %d", err, skipped)
+	}
+	return nil, "", err
 }
+
+// kdfKeyFiles returns how many of the key files names Open runs argon2id
+// for when it is given a password: the ones this build reads that are sealed
+// under one.
+func kdfKeyFiles(ctx context.Context, b Backend, names []string) (int, error) {
+	var n int
+	for _, name := range names {
+		kf, err := readKeyFile(ctx, b, name)
+		switch {
+		case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnsupportedFormat):
+		case err != nil:
+			return 0, err
+		case kf.KDF != kdfNone:
+			n++
+		}
+	}
+	return n, nil
+}
+
+// earlierKeyFileError is the refusal of a key file of version 1.
+type earlierKeyFileError struct{ error }
+
+func (e earlierKeyFileError) Unwrap() error { return e.error }
 
 // readKeyFile reads and validates the header of the key file name. A header
 // this build cannot use is ErrUnsupportedFormat.
@@ -296,6 +363,11 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: key file %s is not valid JSON: %w", ErrUnsupportedFormat, name, err)
+	}
+	if kf.Version == 1 {
+		return nil, earlierKeyFileError{fmt.Errorf(
+			"%w: key file %s has version 1, which v0.4.1 or an earlier build wrote; this build reads version %d",
+			ErrUnsupportedFormat, name, keyFileVersion)}
 	}
 	if kf.Version != keyFileVersion {
 		return nil, fmt.Errorf("%w: key file %s has version %d, this build reads version %d",

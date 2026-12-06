@@ -1,6 +1,8 @@
 package arkfs
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -33,9 +35,10 @@ import (
 // a directory on that path between the walk and the call leads the node out
 // of the root; the entry then fails, and the node stays where it went.
 type fileSink struct {
-	root string
-	dir  *os.File  // the root, open from Open to Close
-	dirs []dirMeta // deferred directory mode and mtime restoration
+	root  string
+	dir   *os.File  // the root, open from Open to Close
+	owned bool      // Open made the root, so the restore sets its metadata
+	dirs  []dirMeta // deferred directory mode and mtime restoration
 }
 
 type dirMeta struct {
@@ -59,6 +62,19 @@ type dirMeta struct {
 // A directory of the snapshot that the target already holds gets read, write
 // and search permission for its owner until Close sets its mode.
 //
+// The root directory of the snapshot, its owner, mode, mtime and extended
+// attributes, is restored onto root only when Open made root: a directory
+// that was there before, "/" included, keeps its own. Parents that Open makes
+// on the way get the mode 0755 under the umask.
+//
+// A run of zeros that fills a block of 4096 bytes is not written, so the file
+// system leaves a hole there: a snapshot stores the content of a sparse file,
+// not where its holes were. A file that had none and holds such zeros, a swap
+// file or a preallocated image, comes back with holes too.
+//
+// Times are restored best effort, a symlink's own included. A filesystem
+// that cannot set the time of a symlink leaves it at the time of the restore.
+//
 // Owners are restored best effort, which takes root. An entry whose owner
 // could not be set is restored without its setuid and setgid bits. On Linux
 // before 6.6 without /proc a fifo or device node keeps the mode that the umask
@@ -81,16 +97,20 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 		return fmt.Errorf("%w: expected %q, got %q",
 			ark.ErrIncompatibleSourceType, ark.SourceTypeFile, meta.Type)
 	}
-	if err := os.MkdirAll(s.root, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.root), 0o755); err != nil {
 		return err
 	}
-	dir, err := os.Open(s.root)
-	if errors.Is(err, unix.EACCES) {
-		// A root to search and not to read, which is all the walk takes of it.
-		if fd, searchErr := openat(unix.AT_FDCWD, s.root, searchOnly|unix.O_DIRECTORY, 0); searchErr == nil {
-			dir, err = os.NewFile(uintptr(fd), s.root), nil
+	// Mkdir and not a stat before MkdirAll: only the call that made the
+	// directory knows that nobody else did. When it fails, what the target is
+	// decides and not the errno, which for "/" is EISDIR on darwin.
+	err := os.Mkdir(s.root, 0o755)
+	if err != nil {
+		if fi, statErr := os.Stat(s.root); statErr != nil || !fi.IsDir() {
+			return err
 		}
 	}
+	s.owned = err == nil
+	dir, err := openRoot(s.root, s.owned)
 	if err != nil {
 		return err
 	}
@@ -101,10 +121,43 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 	return nil
 }
 
+// openRoot opens the target directory root. One that Open made is opened
+// without following a symlink: the path may name something else since the
+// Mkdir, and the root's owner, mode and extended attributes must not land on
+// what a symlink put there points at. A target that was there before may be
+// a symlink to a directory.
+func openRoot(root string, made bool) (*os.File, error) {
+	nofollow := 0
+	if made {
+		nofollow = unix.O_NOFOLLOW
+	}
+	dir, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|nofollow, 0)
+	if errors.Is(err, unix.EACCES) {
+		// A root to search and not to read, which is all the walk takes of it.
+		if fd, searchErr := openat(unix.AT_FDCWD, root, searchOnly|unix.O_DIRECTORY|nofollow, 0); searchErr == nil {
+			return os.NewFile(uintptr(fd), root), nil
+		}
+	}
+	return dir, err
+}
+
 // Receive writes one filesystem entry to disk.
 func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) error {
 	if entry.Type == ark.FileTypeUnsupported {
 		return nil // the core drops these during backup; nothing reaches a sink
+	}
+	if path.Clean(entry.Path) == "." {
+		// The root's own entry. A target that was there before the restore
+		// keeps its metadata.
+		if !s.owned || entry.Type != ark.FileTypeDirectory {
+			return nil
+		}
+		fd := int(s.dir.Fd())
+		_ = unix.Fchown(fd, entry.UID, entry.GID)
+		writeXattrs(fd, entry.Xattrs)
+		// First in, so Close sets its mode and mtime last, after its children.
+		s.dirs = append(s.dirs, dirMeta{path: ".", mode: entry.Mode, modTime: entry.ModTime})
+		return nil
 	}
 	parent, name, err := s.parent(entry.Path, true)
 	if err != nil {
@@ -139,6 +192,8 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return fmt.Errorf("arkfs: symlink %s -> %s: %w", target, entry.LinkDest, err)
 		}
 		_ = unix.Fchownat(parent, name, entry.UID, entry.GID, unix.AT_SYMLINK_NOFOLLOW)
+		// The link's own time, never its target's.
+		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
 
 	case ark.FileTypeRegular:
 		return writeFile(parent, name, target, entry, r)
@@ -224,7 +279,9 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 		}
 	}()
 	if r != nil {
-		if _, err := io.Copy(f, r); err != nil {
+		w := sparseWriter{f: f}
+		_, err := io.Copy(&w, r)
+		if err = cmp.Or(err, w.finish()); err != nil {
 			_ = f.Close()
 			return fmt.Errorf("arkfs: write %s: %w", path, err)
 		}
@@ -242,6 +299,64 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 		return fmt.Errorf("arkfs: rename %s: %w", path, err)
 	}
 	return nil
+}
+
+// holeBlock is the unit the content is checked in for zeros, the block size
+// of most file systems: a shorter run of zeros takes up its block anyway.
+const holeBlock = 4096
+
+var zeroBlock [holeBlock]byte
+
+// sparseWriter writes the content of a new, empty file and leaves a hole
+// where the content has a block of zeros: it writes none of them, only what
+// lies between, at its offset. What a file was never given reads as zeros, so
+// the content is the same, and a file system without holes stores the zeros
+// itself. A snapshot stores no holes; this finds them again.
+type sparseWriter struct {
+	f    *os.File
+	off  int64 // where the next byte of the content goes
+	hole bool  // the content so far ends in zeros that were not written
+}
+
+func (w *sparseWriter) Write(p []byte) (int, error) {
+	data := 0 // start of the blocks seen and not yet written
+	flush := func(end int) error {
+		if end == data {
+			return nil
+		}
+		_, err := w.f.WriteAt(p[data:end], w.off+int64(data))
+		return err
+	}
+	// The blocks are those of the file, not of p: a write may start and end
+	// anywhere in one, and a hole is only where a whole block stays unwritten.
+	for i := 0; i < len(p); {
+		n := min(holeBlock-int((w.off+int64(i))%holeBlock), len(p)-i)
+		if b := p[i : i+n]; b[0] == 0 && bytes.Equal(b, zeroBlock[:n]) {
+			if err := flush(i); err != nil {
+				return data, err
+			}
+			data = i + n
+		}
+		i += n
+	}
+	if err := flush(len(p)); err != nil {
+		return data, err
+	}
+	if len(p) > 0 {
+		w.hole = data == len(p)
+	}
+	w.off += int64(len(p))
+	return len(p), nil
+}
+
+// finish gives the file its size when the content ends in a hole, with the
+// last zero written: a write past the end extends a file on every system.
+func (w *sparseWriter) finish() error {
+	if !w.hole {
+		return nil
+	}
+	_, err := w.f.WriteAt([]byte{0}, w.off-1)
+	return err
 }
 
 // renameOnto gives the file tmp of the directory dirfd the name name and
@@ -291,6 +406,7 @@ func (s *fileSink) Close() error {
 		_ = unix.Close(fd)
 	}
 	s.dirs = nil
+	s.owned = false
 	if s.dir != nil {
 		_ = s.dir.Close()
 		s.dir = nil

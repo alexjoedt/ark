@@ -64,7 +64,7 @@ func (r *Repository) runRestore(
 	fetcher := r.newChunkFetcher(ctx, chunks, newChunkCache(limit))
 	defer fetcher.close()
 	fetcher.onRead = func(read int) {
-		opts.progress(ProgressEvent{Phase: PhaseFetch, ChunksDone: read, ChunksTotal: m.Stats.ChunksTotal})
+		opts.progress(ProgressEvent{Phase: PhaseFetch, ChunksDone: read, ChunksTotal: eventCount(m.Stats.ChunksTotal)})
 	}
 
 	logger.InfoContext(ctx, "starting restore", "files", m.Stats.FileCount, "chunks", m.Stats.ChunksTotal)
@@ -90,11 +90,11 @@ func (r *Repository) runRestore(
 	stats.Duration = time.Since(start)
 	opts.progress(ProgressEvent{
 		Phase:       PhaseFinalize,
-		FilesTotal:  m.Stats.FileCount,
+		FilesTotal:  eventCount(m.Stats.FileCount),
 		FilesDone:   stats.FilesRestored,
 		BytesTotal:  m.Stats.TotalSize,
 		BytesDone:   stats.BytesRestored,
-		ChunksTotal: m.Stats.ChunksTotal,
+		ChunksTotal: eventCount(m.Stats.ChunksTotal),
 		ChunksDone:  stats.ChunksFetched,
 	})
 	logger.InfoContext(ctx, "restore completed",
@@ -235,7 +235,7 @@ func receive(
 	opts.progress(ProgressEvent{
 		Phase:       PhaseWrite,
 		CurrentPath: fe.Path,
-		FilesTotal:  m.Stats.FileCount,
+		FilesTotal:  eventCount(m.Stats.FileCount),
 		FilesDone:   stats.FilesRestored,
 		BytesTotal:  m.Stats.TotalSize,
 		BytesDone:   stats.BytesRestored,

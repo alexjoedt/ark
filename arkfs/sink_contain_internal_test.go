@@ -330,6 +330,38 @@ func TestSinkLeavesTheTimesOfAnEntryWithoutModTime(t *testing.T) {
 	}
 }
 
+// TestSinkSetsTheMTimeOfASymlink: a symlink gets its own stored mtime, to the
+// nanosecond, whatever it points at, and what it points at keeps its time.
+func TestSinkSetsTheMTimeOfASymlink(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targetTime, linkTime := time.Unix(15e8, 0), time.Unix(1e9, 123456789)
+	if err := os.Chtimes(outside, targetTime, targetTime); err != nil {
+		t.Fatal(err)
+	}
+	link := func(name, dest string) ark.FileInfo {
+		return ark.FileInfo{Path: name, Type: ark.FileTypeSymlink, Mode: 0o777, LinkDest: dest, ModTime: linkTime,
+			UID: os.Getuid(), GID: os.Getgid()}
+	}
+	paths := receiveAll(t, t.TempDir(),
+		ark.FileInfo{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o755, ModTime: targetTime},
+		ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644, ModTime: targetTime},
+		link("to-file", "f"), link("to-dir", "d"), link("dangling", "nowhere"), link("out", outside),
+	)
+	for _, name := range []string{"to-file", "to-dir", "dangling", "out"} {
+		if got := mustStat(t, paths[name]).ModTime(); !got.Equal(linkTime) {
+			t.Errorf("the symlink %s restored with mtime %v, want %v", name, got, linkTime)
+		}
+	}
+	for _, target := range []string{paths["f"], paths["d"], outside} {
+		if got := mustStat(t, target).ModTime(); !got.Equal(targetTime) {
+			t.Errorf("%s has the mtime %v after the restore of a link to it, want %v", target, got, targetTime)
+		}
+	}
+}
+
 // TestSinkGivesAFifoItsModePastTheUmask: mknod cuts the mode by the umask.
 func TestSinkGivesAFifoItsModePastTheUmask(t *testing.T) {
 	paths := receiveAll(t, t.TempDir(), ark.FileInfo{Path: "p", Type: ark.FileTypeFifo, Mode: 0o666,
@@ -388,6 +420,26 @@ func TestSinkFollowsItsRoot(t *testing.T) {
 	}
 }
 
+// TestSinkOpensTheRootItMadeWithoutFollowing: between the Mkdir in Open and
+// the open after it, the path can come to name a symlink. The root's owner,
+// mode and extended attributes must not reach what it points at, so that open
+// fails. A symlink that was there before the restore is the caller's root.
+func TestSinkOpensTheRootItMadeWithoutFollowing(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := openRoot(link, true); err == nil {
+		_ = dir.Close()
+		t.Error("openRoot followed a symlink in the place of the directory Open made")
+	}
+	dir, err := openRoot(link, false)
+	if err != nil {
+		t.Fatalf("a symlink that was there before: %v", err)
+	}
+	_ = dir.Close()
+}
+
 // TestSinkRestoresIntoTheRootDirectory: with / as its root the sink has no
 // prefix to compare a path with, and reaches an entry from the descriptor of
 // / like from any other. The entries name a temporary directory by its path
@@ -401,10 +453,14 @@ func TestSinkRestoresIntoTheRootDirectory(t *testing.T) {
 	mtime := time.Unix(1e9, 0)
 	ctx := context.Background()
 	sink := openSink(t, "/")
+	if sink.(*fileSink).owned {
+		t.Fatal("the sink takes / for a directory it made, and would set its metadata")
+	}
 	for _, e := range []struct {
 		ark.FileInfo
 		content string
 	}{
+		{ark.FileInfo{Path: "./", Type: ark.FileTypeDirectory, Mode: 0o700, ModTime: mtime}, ""},
 		{ark.FileInfo{Path: rel + "/d", Type: ark.FileTypeDirectory, Mode: 0o750, ModTime: mtime}, ""},
 		{ark.FileInfo{Path: rel + "/d/f", Type: ark.FileTypeRegular, Mode: 0o640, ModTime: mtime}, "content"},
 		{ark.FileInfo{Path: rel + "/d/l", Type: ark.FileTypeSymlink, LinkDest: "f"}, ""},

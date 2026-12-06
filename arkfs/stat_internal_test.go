@@ -38,6 +38,9 @@ func TestCloseIgnoresTheCtimeOfADatalessFile(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	closed := map[string]error{}
 	err = src.Walk(context.Background(), func(e ark.FileInfo, open func() (io.ReadCloser, error)) error {
+		if open == nil {
+			return nil // the root directory
+		}
 		rc, err := open()
 		if err != nil {
 			return err

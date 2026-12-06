@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -331,6 +332,18 @@ func TestProgressPhasesOverlapAndSkip(t *testing.T) {
 	if got := pr.lines("⠹", 80, 4*time.Second)[2]; got != "  1 / 4 snapshots   3 / 3 chunks   25%   ETA 12s" {
 		t.Fatalf("check counts %q", got)
 	}
+	// The pack pass has no total: no percentage, and the chunks of the last
+	// snapshot are over.
+	f(ark.ProgressEvent{
+		Operation:   ark.OperationCheck,
+		Phase:       ark.PhaseFetch,
+		CurrentPath: "datapacks/ab",
+		FilesDone:   4,
+		BytesDone:   2048,
+	})
+	if got := pr.lines("⠹", 80, 4*time.Second)[2]; got != "  4 snapshots   2.0 KiB" {
+		t.Fatalf("check counts of the pack pass %q", got)
+	}
 }
 
 func TestProgressPhaseMarksFollowEvents(t *testing.T) {
@@ -572,6 +585,8 @@ func TestFormat(t *testing.T) {
 		Count(12345):                                    "12 345",
 		Count(999):                                      "999",
 		Count(1000000):                                  "1 000 000",
+		Count(-1234):                                    "-1 234",
+		Count(int64(math.MinInt64)):                     "-9 223 372 036 854 775 808",
 		Ratio(0):                                        "1.0x",
 		Ratio(0.93):                                     "14.3x",
 		Ratio(1):                                        "inf",

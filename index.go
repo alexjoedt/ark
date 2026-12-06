@@ -611,19 +611,29 @@ func (x *packIndex) scanPacks(ctx context.Context) (packs []indexedPack, unreada
 
 // scanPack returns the blob table of the pack named name.
 func (x *packIndex) scanPack(ctx context.Context, name string) ([]packEntry, error) {
-	h := Handle{Type: x.space.packs, Name: name}
-	sum, ok := parseName(name)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s object %q has no pack name", x.space.corruptErr, h.Type, name)
-	}
-	pack, err := readWhole(ctx, x.backend, h)
+	pack, err := x.space.readPack(ctx, x.backend, name)
 	if err != nil {
 		return nil, err
 	}
-	// The table of a pack stored under another name still parses: it carries
-	// the hash of the blobs, not the name.
-	if sha256.Sum256(pack) != sum {
-		return nil, fmt.Errorf("%w: %s object %s is not named by its hash", x.space.corruptErr, h.Type, name)
-	}
 	return x.space.parse(pack)
+}
+
+// readPack returns the bytes of the pack named name. One that is not named by
+// the SHA-256 of its bytes fails with the corrupt error of its namespace:
+// the table of a pack stored under another name still parses, as it carries
+// the hash of the blobs, not the name.
+func (s *packSpace) readPack(ctx context.Context, b Backend, name string) ([]byte, error) {
+	h := Handle{Type: s.packs, Name: name}
+	sum, ok := parseName(name)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s object %q has no pack name", s.corruptErr, h.Type, name)
+	}
+	pack, err := readWhole(ctx, b, h)
+	if err != nil {
+		return nil, err
+	}
+	if sha256.Sum256(pack) != sum {
+		return nil, fmt.Errorf("%w: %s object %s is not named by its hash", s.corruptErr, h.Type, name)
+	}
+	return pack, nil
 }

@@ -157,7 +157,7 @@ func dryRunRestore(
 		return false
 	}
 	err := repo.Walk(ctx, id, func(f ark.FileInfo) error {
-		if !keep(f.Path) {
+		if isRootEntry(f) || !keep(f.Path) {
 			return nil
 		}
 		if p.Mode().JSON {

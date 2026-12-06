@@ -106,7 +106,7 @@ func TestBackupOfSmallFilesWritesAFewObjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	if snap.Stats.ChunksNew != len(src.files) {
+	if int(snap.Stats.ChunksNew) != len(src.files) {
 		t.Fatalf("backup stored %d chunks, want one per file, %d", snap.Stats.ChunksNew, len(src.files))
 	}
 	got := b.take()
@@ -168,7 +168,7 @@ func TestUnchangedBackupReadsNoDataIndex(t *testing.T) {
 		t.Errorf("unchanged backup issued %d Exists, want 2 for the lost-pack marker, before the walk and "+
 			"before the trees", exists)
 	}
-	if snap.Stats.FilesUnchanged != len(files) || len(src.opens) != 0 {
+	if int(snap.Stats.FilesUnchanged) != len(files) || len(src.opens) != 0 {
 		t.Fatalf("second backup took %d of %d files unread, opened %v",
 			snap.Stats.FilesUnchanged, len(files), src.opens)
 	}
@@ -306,7 +306,7 @@ func TestBackupCheckpointsItsIndex(t *testing.T) {
 	}
 	// Every chunk is distinct, so the new ones are exactly those the
 	// checkpoint did not list.
-	if snap.Stats.ChunksNew != snap.Stats.ChunksTotal-blobs {
+	if int(snap.Stats.ChunksNew) != int(snap.Stats.ChunksTotal)-blobs {
 		t.Errorf("rerun stored %d of %d chunks, want all but the %d the checkpoint lists",
 			snap.Stats.ChunksNew, snap.Stats.ChunksTotal, blobs)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	"github.com/urfave/cli/v3"
@@ -13,13 +14,20 @@ func checkCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "check",
 		Usage: "verify every snapshot",
-		UsageText: `ark check
+		UsageText: `ark check [--read-packs]
 
    Verifies every snapshot and reports missing or corrupt objects. Exit 5 on problems.
    A pack no index lists, which an unfinished backup leaves, and an index object that
    does not open are reported as warnings; prune removes both. So is an aside file a
    failed write over an object can leave on an SFTP server without posix-rename, with
-   the mv that restores the object if it is missing.`,
+   the mv that restores the object if it is missing.
+
+   --read-packs also reads every pack whole and compares its SHA-256 with its name.
+   That finds damage no snapshot reads: in the table of a pack, in an object no
+   snapshot uses, a pack that was cut or grew. It reads the whole repository.`,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "read-packs", Usage: "also read every pack whole and compare its hash with its name"},
+		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			repo, err := openRepo(ctx, cmd)
 			if err != nil {
@@ -29,7 +37,11 @@ func checkCommand() *cli.Command {
 
 			p := printer(cmd)
 			pr := startProgress(p, "check")
-			res, err := repo.Check(ctx)
+			var opts []ark.CheckOption
+			if cmd.Bool("read-packs") {
+				opts = append(opts, ark.WithCheckReadPacks())
+			}
+			res, err := repo.Check(ctx, opts...)
 			if err != nil {
 				pr.Fail()
 				return fmt.Errorf("check: %w", err)
