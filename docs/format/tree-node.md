@@ -262,12 +262,26 @@ reader takes it for a root node.
 
 ## How the format grows
 
-The version byte is the only way the node changes. There are no reserved bytes and no optional
-fields beyond the two flags. Any change to the layout is node version 2. A build that writes it
-into an existing repository first marks the repository as requiring it, in the
+A node has no reserved bytes and no optional fields beyond the two flags. It changes in three
+ways, and a reader of version 1 refuses each with `ErrUnsupportedFormat` at the byte that carries
+it, before it reads what follows:
+
+- A type byte above `0x07` is a new kind of entry. The fields of its type are the later build's
+  to define.
+- A flag bit from bit 2 to bit 7 is a new field of an entry. A reader refuses the entry at its
+  flags, so the later build also defines where the field lies.
+- A version byte other than `0x01` is every other change to the layout: node version 2.
+
+An earlier build refuses the node and nothing beside it. A snapshot that doesn't reach the node
+restores as before. What walks every snapshot, such as a check or a prune, stops at the node and
+deletes nothing.
+
+A new type byte and a new flag bit need nothing else: a build writes one into the nodes that use
+it, once the user has turned on what needs it. A build that writes node version 2 into an
+existing repository first marks the repository as requiring it, in the
 [features](../format.md#features) object, so an earlier build refuses the repository before it
-reads a node. A reader of version 1 that meets another version byte returns
-`ErrUnsupportedFormat`.
+reads a node. The other ways version 1 changes are in
+[How version 1 grows](../format.md#how-version-1-grows).
 
 ## Worked example
 

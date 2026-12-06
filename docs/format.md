@@ -15,8 +15,11 @@ The `config` object carries `version`.
 
 - A build opens only its own version. It refuses any other with `ErrUnsupportedFormat`; the
   message names the version found and the version the build reads.
-- Version 1 is the first stable format and is frozen with `v1.1.0`. Later changes are additive or
-  come with a version bump.
+- Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
+  1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
+  unless the user turns it on.
+- A later release changes version 1 only in ways an earlier build refuses or never reads, see
+  [How version 1 grows](#how-version-1-grows). Anything else is another format version.
 - ark doesn't migrate an older format. Create a new repository with `ark init` and back up again.
 
 ## Errors
@@ -978,6 +981,29 @@ renames the old object aside before it renames the new one into place, so a lock
 round trip at every refresh. Don't run a prune, repair index, or key passwd there while another
 operation runs.
 
+### What a later build may change
+
+Nothing stored tells one build the timings of another, and a later release may work on a
+repository beside a `v1.1.0` build. Such a release keeps four rules:
+
+- The stale age only goes up. A `v1.1.0` holder goes on until its lock has gone 22m30s without a
+  write, so no later build counts a lock as stale before its `time` is 30m0s old.
+- The self-timeout only goes down. A `v1.1.0` build counts a lock as stale once its `time` is
+  30m0s old, so a later holder aborts once its lock has gone 22m30s without a write, or sooner,
+  as [Refreshing](#refreshing) says.
+- The margin is never relaxed. A higher stale age or a lower self-timeout widens the margin
+  between later builds only. Beside a `v1.1.0` build it stays 7m30s, and so does what the clocks
+  of the hosts may differ by.
+- An operation's lock only gets stricter. One that takes the shared lock may take the exclusive
+  lock in a later build, and one that takes none may take one, never the other way round: a
+  `v1.1.0` operation relies on what the classes under
+  [Which lock an operation takes](#which-lock-an-operation-takes) keep away from it. A new
+  operation takes the lock that those reasons ask of what it writes and deletes.
+
+A lock with a key that a `v1.1.0` build doesn't know loosens none of this for that build. It
+stops the build for as long as the lock is there, see
+[How version 1 grows](#how-version-1-grows).
+
 ## Prune
 
 Prune runs under the exclusive lock.
@@ -1071,3 +1097,55 @@ what the old one listed, except for blobs that a pack which opens holds as well.
 
 A rebuild needs the repository to itself, like prune, and it downloads every pack. The format
 doesn't require that: a table opens from the tail of its pack (see [Packs](#packs)).
+
+## How version 1 grows
+
+ark migrates no repository, so a format version 2 would be a new repository for every user.
+Version 1 therefore grows in place, and only by the moves below. Each is something a `v1.1.0`
+build refuses with `ErrUnsupportedFormat`, never reads, or carries without giving it a meaning,
+so an earlier build never misreads, repairs, or deletes what a later one stored.
+
+A release doesn't make these moves on its own. It stores what an earlier release refuses only
+once the user has turned on what needs it, and until then every 1.x release works on the
+repository beside every other.
+
+| Move | What an earlier build does |
+|---|---|
+| a key added to a JSON object, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
+| a later kind of key file: a key, another `version`, another `kdf` | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
+| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type |
+| a type byte, a flag bit, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
+| a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
+| a label under `ark/`, an extended attribute | keeps it with the snapshot and gives it no meaning |
+| a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
+| a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
+
+- A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
+  added only where earlier builds have to stop. What they may ignore goes into the three places
+  of the table that they never read or give no meaning: a namespace, a label under `ark/`, an
+  extended attribute.
+- A later format byte keeps the envelope of a [sealed object](#sealed-objects): one byte, the
+  nonce, XChaCha20-Poly1305 under the same key, and the same associated data. Only then does the
+  tag verify for an earlier build, which tells a later codec from damage by nothing else. `0x01`
+  is never assigned again.
+- Pack tables and index objects have no version field and no reserved byte. Another layout of
+  either goes under a new format byte on the sealed table or object, or behind a feature.
+- A feature is for a change to what the whole repository means, where refusing single objects
+  isn't enough: `required` when an earlier build would misread what it restores,
+  `required_to_write` when it would only write wrongly. A change to the envelope of a sealed
+  object is one for `required`. The build that turns a feature on stores `features` under the
+  exclusive lock, before the first object that depends on it.
+- The config never changes: its bytes are written once and the master key seals their hash. A
+  key added to it exists only in a repository created with it, which every earlier build refuses.
+
+The following aren't moves. An earlier build wouldn't refuse them. It would take them for
+something version 1 describes:
+
+| Not a move | What an earlier build would do |
+|---|---|
+| another layout under a format byte that version 1 reads | reads it as this page says, or finds that it doesn't open. The blobs of an index object that doesn't open count as missing, and a prune or an index rebuild deletes the object. An index rebuild names a pack whose table doesn't open as damaged. |
+| an object in `datapacks/` or `treepacks/` that no index lists, or one in `dataindex/` or `treeindex/` that isn't sealed under its name as an index object is | takes the first for a pack that no index lists, which the next prune deletes unread, and the second for an index object that doesn't open, which a prune or an index rebuild deletes |
+| a lost-pack marker under another format byte, or with content | counts it as the marker of version 1: only its presence is read, and the next prune that finds every chunk in place removes it |
+
+What binds builds that run at the same time is under
+[What a later build may change](#what-a-later-build-may-change) of the lock protocol.

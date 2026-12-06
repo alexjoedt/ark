@@ -17,7 +17,8 @@ import (
 
 // repoFormatVersion is the on-disk format version this build writes and is the
 // only one it reads. Open rejects anything else with ErrUnsupportedFormat.
-// The format is frozen with v1.1.0; later changes are additive or bump it.
+// The format is frozen with v1.1.0; docs/format.md, How version 1 grows, says
+// what a later build may change.
 const repoFormatVersion = 1
 
 // configName is the name of the repository config object in the config

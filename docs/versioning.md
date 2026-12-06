@@ -18,7 +18,8 @@ There are no migrations. A repository that an older format wrote has to be creat
 version with a clear error instead of misreading it.
 
 The format version changes only when it has to: when an older build would misread a repository,
-or when a newer build needs a field unconditionally. Additive, optional fields keep the number.
+or when a newer build needs a field unconditionally. A key added to a stored object keeps the
+number, and an older build refuses that object.
 
 ## From v1.1.0
 
@@ -27,7 +28,7 @@ The first stable release will be `v1.1.0`. From then on:
 | Area | Promise |
 |---|---|
 | Go API | follows the Go compatibility rules: minor releases add, only a major release removes |
-| repository format | every 1.x release reads what any earlier 1.x release wrote; an older release refuses what it doesn't know with `ErrUnsupportedFormat` |
+| repository format | every 1.x release reads what any earlier 1.x release wrote, and writes nothing that an earlier one refuses unless you turn it on; an older release refuses what it doesn't know with `ErrUnsupportedFormat` |
 | CLI flags | keep their meaning |
 | `--json` output | only gains fields |
 | `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it |
@@ -36,6 +37,12 @@ The API promise covers the exported API of `ark`, `arkfs`, `arkglob`, `arklocal`
 `arkuri`, `arkmem`, `arktest`, `chunker`, and `arkdocker`.
 
 Repository format version 1 is frozen with `v1.1.0`. See [Repository format](format.md).
+
+Releases of the 1.x line can therefore share a repository. A later release that offers something
+an older one can't read writes it only once you turn it on. From then on, the older release
+refuses the objects that use it, or the whole repository, and never misreads them. What a later
+release may add, and what an older one does with each addition, is in
+[How version 1 grows](format.md#how-version-1-grows).
 
 Dependency versions, including the Docker SDK, aren't covered.
 

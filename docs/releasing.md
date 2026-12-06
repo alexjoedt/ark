@@ -13,7 +13,9 @@ For the maintainer:
 
 - Minor tags are cut by hand when a release is due. No change requires one.
 - `repoFormatVersion` (config.go) is bumped only when an older build would misread a repository or
-  a newer build needs a field unconditionally. Additive, optional fields keep the number.
+  a newer build needs a field unconditionally. A key added to a stored object keeps the number,
+  and every older build refuses that object: from `v1.1.0` on, the format changes only by the
+  moves in [How version 1 grows](format.md#how-version-1-grows).
 - `v1.0.0` can never be tagged again, because the proxy keeps the old content.
 
 ## Tag order
