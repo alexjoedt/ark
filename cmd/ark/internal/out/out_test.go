@@ -332,6 +332,18 @@ func TestProgressPhasesOverlapAndSkip(t *testing.T) {
 	if got := pr.lines("⠹", 80, 4*time.Second)[2]; got != "  1 / 4 snapshots   3 / 3 chunks   25%   ETA 12s" {
 		t.Fatalf("check counts %q", got)
 	}
+	// The pack pass has no total: no percentage, and the chunks of the last
+	// snapshot are over.
+	f(ark.ProgressEvent{
+		Operation:   ark.OperationCheck,
+		Phase:       ark.PhaseFetch,
+		CurrentPath: "datapacks/ab",
+		FilesDone:   4,
+		BytesDone:   2048,
+	})
+	if got := pr.lines("⠹", 80, 4*time.Second)[2]; got != "  4 snapshots   2.0 KiB" {
+		t.Fatalf("check counts of the pack pass %q", got)
+	}
 }
 
 func TestProgressPhaseMarksFollowEvents(t *testing.T) {

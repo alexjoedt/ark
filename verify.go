@@ -295,6 +295,7 @@ func (s *objectStore) checkSuspects(ctx context.Context, result *CheckResult) er
 		if sum := sha256.Sum256(whole); hex.EncodeToString(sum[:]) != pack {
 			advice = fmt.Sprintf("it is not named by its hash but holds the pack %x, "+
 				"so an index rebuild takes nothing from it", sum)
+			s.misnamed = append(s.misnamed, pack)
 		}
 		result.Errors = append(result.Errors, fmt.Sprintf(
 			"%s object %s: its own table disagrees with the index about %s objects %s; %s",
@@ -305,9 +306,12 @@ func (s *objectStore) checkSuspects(ctx context.Context, result *CheckResult) er
 
 // readPacks reads every stored pack of s whole and reports each that is not
 // named by the SHA-256 of its bytes, or that cannot be read, with one event
-// per pack. A pack that comes back damaged is asked for once more, as a
-// rebuild does: a read that came back short looks the same. Only the caller's
-// cancellation and a listing that fails are returned as an error.
+// per pack it read. A pack that comes back damaged is asked for once more, as
+// a rebuild does: a read that came back short looks the same. An object whose
+// name is no pack name is reported unread. A pack checkSuspects reported as
+// not named by its hash and one that is gone since the listing are passed
+// over. Only the caller's cancellation and a listing that fails are returned
+// as an error.
 func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progress func(pack string, size int)) error {
 	space := s.space
 	names, err := s.index.names(ctx, space.packs)
@@ -315,6 +319,15 @@ func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progre
 		return err
 	}
 	for _, name := range names {
+		if slices.Contains(s.misnamed, name) {
+			continue
+		}
+		if _, ok := parseName(name); !ok {
+			result.Errors = append(result.Errors, fmt.Sprintf(
+				"%s object %q has no pack name, so it is no pack that ark stored; "+
+					"an index rebuild takes nothing from it", space.packs, name))
+			continue
+		}
 		pack, err := space.readPack(ctx, s.backend, name)
 		if errors.Is(err, space.corruptErr) {
 			pack, err = space.readPack(ctx, s.backend, name)
@@ -322,6 +335,8 @@ func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progre
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err() //nolint:wrapcheck // the caller's own cancellation
+		case errors.Is(err, ErrNotFound):
+			continue
 		case errors.Is(err, space.corruptErr):
 			result.Errors = append(result.Errors, fmt.Sprintf(
 				"%s object %s is not named by the hash of its bytes: it changed after it was stored; "+

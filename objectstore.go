@@ -237,6 +237,9 @@ type objectStore struct {
 	// suspects, when set, collects the blobs Get could not open, by pack.
 	// Check sets it: nothing that reads concurrently does.
 	suspects map[string][]packEntry
+	// misnamed collects the suspect packs checkSuspects reported as not
+	// named by their hash, so that readPacks does not report them again.
+	misnamed []string
 	// held and writer take what putNamed stores. They are set on the stores
 	// of a packSession; any other store only reads.
 	held   *heldBlobs

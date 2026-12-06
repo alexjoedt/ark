@@ -405,6 +405,11 @@ func TestCheckReportsAPackThatDisagreesWithTheIndex(t *testing.T) {
 				t.Errorf("Check reports %d errors, want one per pack and one per snapshot: %v",
 					len(check.Errors), check.Errors)
 			}
+			// Reading the packs reports no pack a second time for its name.
+			res, err := repo.Check(ctx, ark.WithCheckReadPacks())
+			if err != nil || len(res.Errors) != 4 {
+				t.Errorf("Check reading the packs = %+v, %v; want the same four errors", res, err)
+			}
 		})
 	}
 }
@@ -790,10 +795,58 @@ func TestCheckReadsPacksAgainstTheirNames(t *testing.T) {
 			if !named {
 				t.Errorf("no fetch event names datapacks/%s", victim)
 			}
+			// Without a total: the packs are not counted, and the snapshots
+			// are all checked before the first pack is read.
+			totals := slices.ContainsFunc(events, func(e ark.ProgressEvent) bool {
+				return strings.Contains(e.CurrentPath, "packs/") && e.FilesTotal+int(e.BytesTotal) != 0
+			})
+			if totals {
+				t.Errorf("a pack event carries a total: %+v", events)
+			}
 			if last := events[len(events)-1]; last.Phase != ark.PhaseFinalize {
 				t.Errorf("last event %q, want finalize", last.Phase)
 			}
 		})
+	}
+}
+
+// TestCheckReadPacksNamesAnObjectThatIsNoPack: a file that a tool left in a
+// pack namespace is no pack that changed, and the finding does not say so.
+func TestCheckReadPacksNamesAnObjectThatIsNoPack(t *testing.T) {
+	b := arkmem.New()
+	repo := openRepo(t, b)
+	mustBackup(t, repo, smallFiles("app", 3))
+	putObject(t, b, ark.DataPackFile, "foo.partial", []byte("left by a tool"))
+
+	res, err := repo.Check(context.Background(), ark.WithCheckReadPacks())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(res.Errors) != 1 || !naming(res.Errors, `datapacks object "foo.partial" has no pack name`) ||
+		naming(res.Errors, "changed after") {
+		t.Errorf("Check errors %q, want one saying that foo.partial has no pack name", res.Errors)
+	}
+}
+
+// TestCheckReadPacksPassesOverAPackThatIsGone: a pack that was listed and is
+// removed before it is read is not damage. The snapshots that miss what it
+// held say so on their own.
+func TestCheckReadPacksPassesOverAPackThatIsGone(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	mustBackup(t, openRepo(t, b), smallFiles("app", 3))
+	repo, err := ark.Open(ctx, vanishingPacksBackend{b}, testPassword)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+
+	res, err := repo.Check(ctx, ark.WithCheckReadPacks())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !naming(res.Errors, "missing chunk") || naming(res.Errors, "datapacks object") {
+		t.Errorf("Check errors %q, want the missing chunks and no finding about a data pack", res.Errors)
 	}
 }
 

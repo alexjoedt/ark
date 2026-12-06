@@ -29,7 +29,9 @@ import "math"
 //     the resolved snapshot ID, empty on PhaseLoad
 //   - check: PhaseLoad, then per snapshot the PhaseFetch events of its verify
 //     and one PhaseFetch with FilesDone = snapshots checked, PhaseFinalize;
-//     CurrentPath is the snapshot ID
+//     CurrentPath is the snapshot ID. With WithCheckReadPacks one PhaseFetch
+//     per pack read follows the snapshots, with the pack as CurrentPath,
+//     BytesDone = bytes of the packs read so far and no total
 type Phase string
 
 const (

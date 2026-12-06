@@ -860,9 +860,9 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 		for _, s := range stores {
 			err := s.readPacks(ctx, result, func(pack string, size int) {
 				read += int64(size)
-				progress(ProgressEvent{
-					Phase: PhaseFetch, CurrentPath: pack, FilesDone: len(ids), FilesTotal: len(ids), BytesDone: read,
-				})
+				// No total: the packs are not counted, and one of the
+				// snapshots would read as this pass being finished.
+				progress(ProgressEvent{Phase: PhaseFetch, CurrentPath: pack, FilesDone: len(ids), BytesDone: read})
 			})
 			if err != nil {
 				return nil, err

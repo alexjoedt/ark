@@ -1102,9 +1102,15 @@ It's off by default.
 - After the snapshots, `Check` lists `datapacks` and `treepacks` once more and reads every stored
   pack whole, also one that no index lists.
 - It compares the SHA-256 of the bytes with the name of the pack, and nothing else: it opens no
-  table and no blob. A name that isn't 64 lowercase hex digits fails the comparison.
+  table and no blob.
+- An object whose name isn't 64 lowercase hex digits fails without a read. The error says that
+  it has no pack name.
 - A pack that fails is read a second time before it's reported, because a read that came back
   short looks the same.
+- A pack that was listed and is gone when it's read is passed over. The next check compares it
+  with the index.
+- A pack that the check already reported as not named by its hash, because a referenced blob in
+  it didn't open, isn't read or reported a second time.
 - This is on top of the reads above, so the bytes of a referenced blob are read twice.
 - The comparison needs no key. `sha256sum` on the storage host finds the same packs (see
   [Check packs without ark](#check-packs-without-ark)).
