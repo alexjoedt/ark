@@ -434,6 +434,7 @@ const (
 	rowMasterKey = "a master key whose `data_key`, `id_key`, " +
 		"or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty"
 	rowVersion  = "a `version` from 0 to 4294967295 other than 1"
+	rowKeyFile  = "a `version` from 0 to 4294967295 other than 2"
 	rowPlainCap = "a config, key file, or `features` object above 65536 bytes as stored"
 	rowLaterKey = "a key the reader has no field for"
 	rowRoots    = "both `root` and `root_tree`, or neither"
@@ -490,10 +491,17 @@ var formatRefusals = []struct {
 		},
 	},
 	{
-		"key file of version 2",
-		rowVersion,
+		"key file of version 3",
+		rowKeyFile,
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			return storeKeyFile(t, r, func(kf *keyFile) { kf.Version = 2 })
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Version = 3 })
+		},
+	},
+	{
+		"key file of version 1",
+		rowKeyFile,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Version = 1 })
 		},
 	},
 	{

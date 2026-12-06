@@ -70,7 +70,7 @@ Rejected:
 ## Consequences
 
 A repository or an export archive from a build before this change does not open. It's created
-again.
+again. How `Open` reports such a repository is decided in 0049: its key file has version 1.
 
 This supersedes the part of 0022 that keeps the manifest key `source_meta`, and the sentence of
 0006 that has Open report a master key without `config_hash` as an older format.

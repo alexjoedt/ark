@@ -243,7 +243,8 @@ such an object and never reports it as damaged.
 |---|---|
 | a format byte other than `0x02` or `0x03`, on an object whose tag verifies | every sealed object |
 | a key the reader has no field for | every JSON object on this page |
-| a `version` from 0 to 4294967295 other than 1 | config, key file, manifest |
+| a `version` from 0 to 4294967295 other than 1 | config, manifest |
+| a `version` from 0 to 4294967295 other than 2 | key file |
 | a `kdf` other than `argon2id` or `none` | key file |
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
@@ -415,6 +416,10 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   no run and doesn't count. A writer stores no key file sealed under a password in a repository
   that holds 20 of them: the name is random, so the new one could be the 21st.
 - The first key file that opens and is bound to the config wins.
+- A key file of `version` 1 is what a build before `v1.1.0` wrote. It has the keys of the table
+  below, and its `key` can be sealed in a way that fails here like a wrong password, so the
+  number is all that tells it apart. A reader passes it over like any other key file it
+  refuses, and the error for a repository that holds no other names the earlier build.
 - A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
   [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
@@ -428,7 +433,7 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number, 0 to 4294967295 | no | 1 |
+| `version` | number, 0 to 4294967295 | no | 2 |
 | `kdf` | string | no | `argon2id`, or `none` for a repository without a password |
 | `time` | number, 1 to 16 | yes, absent with `none` | argon2id passes |
 | `memory` | number, 8 to 1048576 | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |

@@ -104,6 +104,22 @@ func initProtected(t *testing.T, pw string) string {
 	return dir
 }
 
+// The message for a repository of v0.4.1 names its format: the password
+// is right, and "wrong password" would send the user after it.
+func TestRepositoryOfAnEarlierBuildIsNamedAsSuch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../testdata/repo-v0.4.1")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARK_INSECURE_NO_PASSWORD", "")
+	t.Setenv("ARK_PASSWORD", "v0.4.1")
+	code, _, logs := runCaptureAll(t, "-r", dir, "snapshots")
+	if code != 1 || !strings.Contains(logs, "unsupported repository format") ||
+		!strings.Contains(logs, "a build before v1.1.0") || strings.Contains(logs, "password") {
+		t.Errorf("exit %d, stderr %q, want exit 1 naming the format of a build before v1.1.0", code, logs)
+	}
+}
+
 func TestRunExitCodes(t *testing.T) {
 	repo := initRepo(t)
 	protected := initProtected(t, "right")

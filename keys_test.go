@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
 )
 
@@ -131,8 +133,8 @@ func TestInitWritesOneKeyFile(t *testing.T) {
 			if err := json.Unmarshal(body, &kf); err != nil {
 				t.Fatalf("key file: %v", err)
 			}
-			if kf.Version != 1 || kf.KDF != tc.kdf {
-				t.Errorf("version %d kdf %q, want 1 and %q", kf.Version, kf.KDF, tc.kdf)
+			if kf.Version != 2 || kf.KDF != tc.kdf {
+				t.Errorf("version %d kdf %q, want 2 and %q", kf.Version, kf.KDF, tc.kdf)
 			}
 			if salt, _ := hex.DecodeString(kf.Salt); tc.kdf == "argon2id" && len(salt) != 16 {
 				t.Errorf("salt %q, want 16 bytes in hex", kf.Salt)
@@ -287,20 +289,21 @@ func TestKeyFileDoesNotOpenElsewhere(t *testing.T) {
 
 func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 	cases := map[string]string{
-		"future version":  `{"version":2,"kdf":"none","key":"00"}`,
-		"unknown kdf":     `{"version":1,"kdf":"scrypt","key":"00"}`,
-		"zero time":       `{"version":1,"kdf":"argon2id","time":0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"huge memory":     `{"version":1,"kdf":"argon2id","time":1,"memory":4294967295,"threads":1,"salt":"00","key":"00"}`,
-		"too much time":   `{"version":1,"kdf":"argon2id","time":17,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"too much memory": `{"version":1,"kdf":"argon2id","time":1,"memory":1048577,"threads":1,"salt":"00","key":"00"}`,
+		"future version":  `{"version":3,"kdf":"none","key":"00"}`,
+		"earlier version": `{"version":1,"kdf":"none","key":"00"}`,
+		"unknown kdf":     `{"version":2,"kdf":"scrypt","key":"00"}`,
+		"zero time":       `{"version":2,"kdf":"argon2id","time":0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"huge memory":     `{"version":2,"kdf":"argon2id","time":1,"memory":4294967295,"threads":1,"salt":"00","key":"00"}`,
+		"too much time":   `{"version":2,"kdf":"argon2id","time":17,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"too much memory": `{"version":2,"kdf":"argon2id","time":1,"memory":1048577,"threads":1,"salt":"00","key":"00"}`,
 		"not json":        `not a key file`,
-		// 2^32 + 1: version 1 to a reader that keeps the low 32 bits.
-		"version beyond 32 bits":  `{"version":4294967297,"kdf":"none","key":"00"}`,
-		"version with a fraction": `{"version":1.0,"kdf":"none","key":"00"}`,
-		"time with an exponent":   `{"version":1,"kdf":"argon2id","time":1e0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"negative memory":         `{"version":1,"kdf":"argon2id","time":1,"memory":-64,"threads":1,"salt":"00","key":"00"}`,
-		"threads beyond 8 bits":   `{"version":1,"kdf":"argon2id","time":1,"memory":4096,"threads":257,"salt":"00","key":"00"}`,
-		"unknown key":             `{"version":1,"kdf":"none","key":"00","later":true}`,
+		// 2^32 + 2: version 2 to a reader that keeps the low 32 bits.
+		"version beyond 32 bits":  `{"version":4294967298,"kdf":"none","key":"00"}`,
+		"version with a fraction": `{"version":2.0,"kdf":"none","key":"00"}`,
+		"time with an exponent":   `{"version":2,"kdf":"argon2id","time":1e0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"negative memory":         `{"version":2,"kdf":"argon2id","time":1,"memory":-64,"threads":1,"salt":"00","key":"00"}`,
+		"threads beyond 8 bits":   `{"version":2,"kdf":"argon2id","time":1,"memory":4096,"threads":257,"salt":"00","key":"00"}`,
+		"unknown key":             `{"version":2,"kdf":"none","key":"00","later":true}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -334,6 +337,26 @@ func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 			t.Errorf("Open = %v, want ark.ErrUnsupportedFormat", err)
 		}
 	})
+}
+
+// testdata/repo-v0.4.1 is the config and the key file that `ark init` of
+// v0.4.1 wrote under the password "v0.4.1". The key file has the keys of a
+// current one and is sealed another way, so its version is all that tells
+// it apart from a key file the password does not open.
+func TestOpenNamesARepositoryOfAnEarlierBuild(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("testdata/repo-v0.4.1")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := arklocal.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	_, err = ark.Open(context.Background(), b, ark.NewPassword("v0.4.1"))
+	if !errors.Is(err, ark.ErrUnsupportedFormat) || !strings.Contains(err.Error(), "a build before v1.1.0") {
+		t.Errorf("Open = %v, want ark.ErrUnsupportedFormat naming a build before v1.1.0", err)
+	}
 }
 
 // A salt of 16 bytes passes the length check and is fed to argon2id, so a
@@ -403,9 +426,9 @@ func (b *orderedKeys) put(t *testing.T, body []byte) {
 // unreadKeyFiles are key files a later build could write: this build reads
 // none of them and runs no KDF for them.
 var unreadKeyFiles = []string{
-	`{"version":1,"kdf":"scrypt","key":"00"}`,
-	`{"version":2,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-	`{"version":1,"kdf":"none","key":"00","later":true}`,
+	`{"version":2,"kdf":"scrypt","key":"00"}`,
+	`{"version":3,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+	`{"version":2,"kdf":"none","key":"00","later":true}`,
 }
 
 // keyRepo returns a repository whose own key file is not listed yet, with

@@ -78,7 +78,9 @@ func (p kdfParams) derive(password string, salt []byte) [32]byte {
 }
 
 const (
-	keyFileVersion   = 1
+	// keyFileVersion is 2: a build before v1.1.0 wrote version 1 with the
+	// same JSON, and such a key file can fail like a wrong password.
+	keyFileVersion   = 2
 	kdfArgon2id      = "argon2id"
 	kdfNone          = "none"
 	keyFileNameBytes = 16
@@ -352,6 +354,11 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: key file %s is not valid JSON: %w", ErrUnsupportedFormat, name, err)
+	}
+	if kf.Version == 1 {
+		return nil, fmt.Errorf(
+			"%w: key file %s has version 1, which a build before v1.1.0 wrote; this build reads version %d",
+			ErrUnsupportedFormat, name, keyFileVersion)
 	}
 	if kf.Version != keyFileVersion {
 		return nil, fmt.Errorf("%w: key file %s has version %d, this build reads version %d",
