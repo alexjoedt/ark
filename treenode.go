@@ -77,9 +77,7 @@ var (
 )
 
 // unixNano is t in nanoseconds since the epoch. A time outside the range of
-// an int64, the zero Time among them, becomes the nearest bound. The lowest
-// value is therefore what an entry without an mtime stores, and the decoder
-// reads it back as the zero Time.
+// an int64, the zero Time among them, becomes the nearest bound.
 func unixNano(t time.Time) int64 {
 	switch {
 	case t.Before(minNodeTime):
@@ -88,6 +86,19 @@ func unixNano(t time.Time) int64 {
 		return math.MaxInt64
 	}
 	return t.UnixNano()
+}
+
+// mtimeNano is an mtime as stored. The lowest value is what an entry without
+// an mtime, the zero Time, stores, and the decoder reads it back as the zero
+// Time. Any other time at or below the range stops one above it, so an early
+// mtime never reads back as no mtime. A ctime has its flag for that and keeps
+// the bound: the decoder takes the lowest value there as a time, and a node
+// encodes back to the bytes it was read from.
+func mtimeNano(t time.Time) int64 {
+	if !t.IsZero() && !t.After(minNodeTime) {
+		return math.MinInt64 + 1
+	}
+	return unixNano(t)
 }
 
 // id32 is a uid or gid as stored: the 32 bits of v. Where int has 32 bits an
@@ -175,7 +186,7 @@ func appendTreeEntry(b []byte, e *treeEntry) ([]byte, error) {
 	b = binary.LittleEndian.AppendUint16(b, uint16(e.Mode))
 	b = binary.AppendUvarint(b, uint64(uid))
 	b = binary.AppendUvarint(b, uint64(gid))
-	b = binary.LittleEndian.AppendUint64(b, uint64(unixNano(e.ModTime)))
+	b = binary.LittleEndian.AppendUint64(b, uint64(mtimeNano(e.ModTime)))
 	if flags&nodeFlagChangeTime != 0 {
 		b = binary.LittleEndian.AppendUint64(b, uint64(unixNano(e.ChangeTime)))
 	}

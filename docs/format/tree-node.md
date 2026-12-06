@@ -85,9 +85,11 @@ The xattrs, when flag bit 1 is set, are a count (uvarint) followed by that many 
 - **uid** and **gid** are 32-bit ids. `4294967295` means no owner is known: a source without
   owners stores it.
 - **mtime** and **ctime** carry no time zone. A time an int64 of nanoseconds can't hold, before
-  1677-09-21 or after 2262-04-11, is stored as the nearest bound and doesn't survive. The lowest
-  value, `-9223372036854775808`, as mtime means the source knew no mtime. An entry without a ctime
-  leaves flag bit 0 clear.
+  1677-09-21 or after 2262-04-11, doesn't survive: a writer stores the nearest bound, with
+  one exception. The lowest value, `-9223372036854775808`, as mtime means the source knew no
+  mtime, and a writer stores it for nothing else: an mtime before the range is stored as the
+  lowest value plus one, `-9223372036854775807`. An entry without a ctime leaves flag bit 0
+  clear, so a ctime before the range is the lowest value.
 - **inode** and **ctime** let a later backup tell an unchanged file from a changed one. A source
   that knows neither, such as a tar stream, stores neither. ark's directory backup stores both
   for a regular file only. Every other entry, a hardlink too, has inode 0 and no ctime.
@@ -234,7 +236,8 @@ reader takes it for a root node.
 ## Limits
 
 - uid, gid and device numbers have 32 bits. A backup that meets a larger uid or gid fails.
-- A time outside 1677-09-21 to 2262-04-11 is stored as the nearest bound.
+- A time outside 1677-09-21 to 2262-04-11 is stored as the nearest bound. An mtime before it is
+  stored as `-9223372036854775807`, one above the lowest value, which as mtime means no mtime.
 - A node is one blob, and the writer refuses a sealed blob of 4 GiB or more. A chunk ref takes
   about 36 bytes, so with the default average chunk of 1 MiB a file can hold about 100 TiB.
 - Chunk lists are stored inline. A file of 1 TiB has about a million chunks, so a backup that

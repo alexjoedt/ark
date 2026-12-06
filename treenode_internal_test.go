@@ -468,11 +468,14 @@ func TestTreeNodeTimesHaveNoZoneAndSaturate(t *testing.T) {
 		mtime, ctime time.Time
 		wantM, wantC int64
 	}{
-		"in range":      {nodeMTime.In(tokyo), nodeCTime.In(tokyo), nodeMTime.UnixNano(), nodeCTime.UnixNano()},
-		"before":        {early, early, math.MinInt64, math.MinInt64},
-		"after":         {late, late, math.MaxInt64, math.MaxInt64},
-		"zero mtime":    {time.Time{}, late, math.MinInt64, math.MaxInt64},
-		"at the bounds": {time.Unix(0, math.MinInt64), time.Unix(0, math.MaxInt64), math.MinInt64, math.MaxInt64},
+		"in range": {nodeMTime.In(tokyo), nodeCTime.In(tokyo), nodeMTime.UnixNano(), nodeCTime.UnixNano()},
+		// An early mtime stops one above the lowest value, which is no mtime.
+		"before":         {early, early, math.MinInt64 + 1, math.MinInt64},
+		"after":          {late, late, math.MaxInt64, math.MaxInt64},
+		"zero mtime":     {time.Time{}, late, math.MinInt64, math.MaxInt64},
+		"zero in a zone": {time.Time{}.In(tokyo), late, math.MinInt64, math.MaxInt64},
+		"at the bounds":  {time.Unix(0, math.MinInt64), time.Unix(0, math.MaxInt64), math.MinInt64 + 1, math.MaxInt64},
+		"above the low":  {time.Unix(0, math.MinInt64+1), nodeCTime, math.MinInt64 + 1, nodeCTime.UnixNano()},
 	} {
 		got, err := decodeTreeNode(mustEncodeNode(t, entry(tc.mtime, tc.ctime)))
 		if err != nil {

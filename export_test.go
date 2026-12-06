@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -381,6 +382,46 @@ func TestImportSkipsATarTypeArkDoesNotModel(t *testing.T) {
 	}
 	if _, ok := tarHeaders(t, exportSnapshot(t, target, imported.ID))["data/vendor"]; ok {
 		t.Error("the entry of an unknown tar type came back in the export")
+	}
+}
+
+// TestImportKeepsAnMTimeBelowTheStoredRange: a tar entry dated before 1677
+// is stored as the earliest time a node holds, not as an entry without an
+// mtime.
+func TestImportKeepsAnMTimeBelowTheStoredRange(t *testing.T) {
+	ctx := context.Background()
+	repo := openRepo(t, arkmem.New())
+	snap, err := repo.Backup(ctx, stubSource{name: "app", content: "payload"})
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	archive := repackExport(t, exportSnapshot(t, repo, snap.ID), func(tw *tar.Writer, _ io.Writer) {
+		err := tw.WriteHeader(&tar.Header{
+			Name: "data/old", Typeflag: tar.TypeReg, Mode: 0o644, Format: tar.FormatPAX,
+			ModTime: time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatalf("WriteHeader: %v", err)
+		}
+	})
+
+	target := openRepo(t, arkmem.New())
+	imported, err := target.Import(ctx, bytes.NewReader(archive))
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	var got *time.Time
+	err = target.Walk(ctx, imported.ID, func(fi ark.FileInfo) error {
+		if fi.Path == "old" {
+			got = &fi.ModTime
+		}
+		return nil
+	})
+	if err != nil || got == nil {
+		t.Fatalf("Walk: %v, entry found: %v", err, got != nil)
+	}
+	if want := time.Unix(0, math.MinInt64+1); !got.Equal(want) {
+		t.Errorf("the year-1000 entry has the mtime %v, want %v", got, want)
 	}
 }
 
