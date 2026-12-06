@@ -502,6 +502,12 @@ ark export <id> [file]
 Writes a snapshot as an uncompressed tar stream to `file` or stdout: `metadata.json` first, then
 `data/<path>`. Pipe it through `gzip` to compress it.
 
+The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
+read. An entry carries its mtime to the nanosecond, also one before 1970, and its xattrs as
+`SCHILY.xattr.` records. A device number above 2097151 leaves as a `SCHILY.devmajor` or
+`SCHILY.devminor` record, which bsdtar reads and GNU tar doesn't. An entry without an mtime
+leaves with the time 0, 1970-01-01.
+
 ## import
 
 ```

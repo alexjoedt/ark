@@ -652,7 +652,8 @@ func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, err
 	return r.runRebuildIndex(ctx)
 }
 
-// Export writes a portable tar.gz archive of one snapshot to w. snapshotID
+// Export writes one snapshot to w as an uncompressed tar archive in the PAX
+// format, which carries each mtime to the nanosecond. snapshotID
 // is a full snapshot ID or a unique prefix.
 func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer) error {
 	ctx, lock, err := r.acquire(ctx, false)

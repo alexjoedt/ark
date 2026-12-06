@@ -385,6 +385,67 @@ func TestImportSkipsATarTypeArkDoesNotModel(t *testing.T) {
 	}
 }
 
+// TestExportKeepsMTimesToTheNanosecond: an archive carries every mtime as it
+// is stored, so an import stores the tree that was exported.
+func TestExportKeepsMTimesToTheNanosecond(t *testing.T) {
+	ctx := context.Background()
+	fraction := time.Unix(1600000002, 648000001).UTC() // rounds up to the next second
+	early := time.Date(1960, 2, 3, 4, 5, 6, 7, time.UTC)
+	root := rootInfo(".")
+	root.Xattrs = nil // every entry here leaves without a record of its own
+	root.ModTime = early
+	want := map[string]time.Time{
+		"data/": early, "data/d/": fraction, "data/d/f": fraction, "data/l": early, "data/old": early,
+	}
+
+	repo := openRepo(t, arkmem.New())
+	snap := backupEntries(t, repo, []ark.FileInfo{
+		root,
+		{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o755, ModTime: fraction},
+		{Path: "d/f", Type: ark.FileTypeRegular, Mode: 0o644, Size: 5, ModTime: fraction},
+		{Path: "l", Type: ark.FileTypeSymlink, Mode: 0o777, LinkDest: "d/f", ModTime: early},
+		{Path: "old", Type: ark.FileTypeRegular, Mode: 0o644, Size: 3, ModTime: early},
+	})
+	first := exportSnapshot(t, repo, snap.ID)
+	check := func(name string, archive []byte) {
+		t.Helper()
+		headers := tarHeaders(t, archive)
+		for path, mtime := range want {
+			if h, ok := headers[path]; !ok || !h.ModTime.Equal(mtime) {
+				t.Errorf("%s: %s has the mtime %v, want %v", name, path, h.ModTime, mtime)
+			}
+		}
+	}
+	check("export", first)
+
+	target := openRepo(t, arkmem.New())
+	imported, err := target.Import(ctx, bytes.NewReader(first))
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	check("export of the import", exportSnapshot(t, target, imported.ID))
+
+	// Under the same keys the imported snapshot is the exported one.
+	wantRoot, wantTree, err := ark.ManifestRoots(ctx, repo, snap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{snap.ID}}); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	again, err := repo.Import(ctx, bytes.NewReader(first))
+	if err != nil {
+		t.Fatalf("Import into the exporting repository: %v", err)
+	}
+	gotRoot, gotTree, err := ark.ManifestRoots(ctx, repo, again.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantRoot == "" || gotRoot != wantRoot || gotTree != wantTree {
+		t.Errorf("the import has root %q and root_tree %q, want %q and %q", gotRoot, gotTree, wantRoot, wantTree)
+	}
+}
+
 // TestImportKeepsAnMTimeBelowTheStoredRange: a tar entry dated before 1677
 // is stored as the earliest time a node holds, not as an entry without an
 // mtime.
@@ -520,8 +581,8 @@ func TestImportReadsContiguousAndSparseEntriesAsFiles(t *testing.T) {
 }
 
 // TestExportCarriesALargeDeviceNumberBesideXattrs: a device number beyond the
-// header field leaves in a PAX record when the entry has xattrs, which rule
-// out the GNU format, and an import reads it back.
+// header field leaves in a PAX record, with or without xattrs beside it, and
+// an import reads it back.
 func TestExportCarriesALargeDeviceNumberBesideXattrs(t *testing.T) {
 	ctx := context.Background()
 	repo := openRepo(t, arkmem.New())
@@ -541,8 +602,9 @@ func TestExportCarriesALargeDeviceNumberBesideXattrs(t *testing.T) {
 		t.Errorf("labelled exported as %d,%d with records %v, want major 1, the minor and the xattr in records",
 			h.Devmajor, h.Devminor, h.PAXRecords)
 	}
-	if h := got["data/plain"]; h.Devmajor != large || h.Devminor != 1 {
-		t.Errorf("plain exported as %d,%d, want %d,1", h.Devmajor, h.Devminor, large)
+	if h := got["data/plain"]; h.PAXRecords["SCHILY.devmajor"] != "3145728" || h.Devminor != 1 {
+		t.Errorf("plain exported as %d,%d with records %v, want the major in a record and minor 1",
+			h.Devmajor, h.Devminor, h.PAXRecords)
 	}
 
 	target := openRepo(t, arkmem.New())

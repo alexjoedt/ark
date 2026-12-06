@@ -76,21 +76,21 @@ var (
 // paxDevice holds the PAX keys for a device major and minor beyond the seven
 // octal digits of the header fields, written and read by libarchive and star.
 // PAX has no record of its own for them, and the GNU format that holds such a
-// number in the field carries no PAX records, so no xattrs.
+// number in the field carries no PAX records, so no xattrs and no mtime to
+// the nanosecond.
 var paxDevice = [2]string{"SCHILY.devmajor", "SCHILY.devminor"}
 
 const tarDeviceFieldMax = 0o7777777
 
-// setTarDevice writes the device numbers into a header. A PAX header gets a
-// record for a number its field cannot hold; any other header is left to
-// archive/tar, which picks the GNU format for such a number.
+// setTarDevice writes the device numbers into a PAX header, with a record for
+// a number its field cannot hold.
 func setTarDevice(h *tar.Header, major, minor uint32) {
 	h.Devmajor, h.Devminor = int64(major), int64(minor)
-	if h.Format != tar.FormatPAX {
-		return
-	}
 	for i, field := range [2]*int64{&h.Devmajor, &h.Devminor} {
 		if *field > tarDeviceFieldMax {
+			if h.PAXRecords == nil {
+				h.PAXRecords = make(map[string]string, 1)
+			}
 			h.PAXRecords[paxDevice[i]] = strconv.FormatInt(*field, 10)
 			*field = 0
 		}
@@ -156,9 +156,10 @@ func (r *Repository) runExport(ctx context.Context, snapshotID SnapshotID, w io.
 			Gid:        fe.GID,
 			ModTime:    fe.ModTime,
 			PAXRecords: xattrsToPAX(fe.Xattrs),
-		}
-		if len(header.PAXRecords) > 0 {
-			header.Format = tar.FormatPAX
+			// PAX carries an mtime to the nanosecond and one before 1970;
+			// any other format rounds it to the second, and the import
+			// would then store another tree than the one exported.
+			Format: tar.FormatPAX,
 		}
 		switch fe.Type {
 		case FileTypeDirectory:
