@@ -395,3 +395,386 @@ func TestEveryJSONObjectRefusesAKeyWithoutAField(t *testing.T) {
 		}
 	}
 }
+
+// editJSON returns the JSON object data after change ran on its keys.
+func editJSON(t *testing.T, data []byte, change func(map[string]json.RawMessage)) []byte {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("parse %s: %v", data, err)
+	}
+	change(fields)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Rows of "What a reader refuses" that several cases of formatRefusals share.
+const (
+	rowKDF = "with `argon2id`, a `time`, `memory`, " +
+		"or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex"
+	rowChunker = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
+		"an `avg` above `max`, or an `avg` that isn't a power of two"
+	rowMasterKey = "a master key whose `data_key`, `id_key`, " +
+		"or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty"
+	rowVersion  = "a `version` from 0 to 4294967295 other than 1"
+	rowPlainCap = "a config, key file, or `features` object above 65536 bytes as stored"
+	rowLaterKey = "a key the reader has no field for"
+	rowRoots    = "both `root` and `root_tree`, or neither"
+)
+
+// formatRefusals are inputs of the rows of "What a reader refuses" in
+// docs/format.md. A case stores its input in r, a repository without a
+// password whose one snapshot id has the manifest JSON m, and returns the
+// error of the reader that meets it.
+var formatRefusals = []struct {
+	name, row string
+	refuse    func(t *testing.T, r *Repository, id SnapshotID, m []byte) error
+}{
+	{
+		"manifest under format byte 0x04",
+		"a format byte other than `0x02` or `0x03`, on an object whose tag verifies",
+		func(t *testing.T, r *Repository, id SnapshotID, _ []byte) error {
+			h := Handle{Type: SnapshotFile, Name: string(id)}
+			obj, err := readWhole(context.Background(), r.backend, h)
+			if err == nil {
+				obj, err = retag((*[32]byte)(&r.key.DataKey), objectAAD(h), obj, 0x04)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			putObject(t, r.backend, h, obj)
+			return loadRefused(r, id)
+		},
+	},
+	{
+		"manifest with a later key",
+		rowLaterKey,
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			m = editJSON(t, m, func(f map[string]json.RawMessage) { f["later"] = json.RawMessage(`true`) })
+			return storeManifest(t, r, id, m)
+		},
+	},
+	{
+		"config with a later key",
+		rowLaterKey,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfigBytes(t, r.backend, func(data []byte) []byte {
+				return editJSON(t, data, func(f map[string]json.RawMessage) { f["later"] = json.RawMessage(`true`) })
+			})
+			return openRefused(r)
+		},
+	},
+	{
+		"config of version 2",
+		rowVersion,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.Version = 2 })
+			return openRefused(r)
+		},
+	},
+	{
+		"key file of version 2",
+		rowVersion,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Version = 2 })
+		},
+	},
+	{
+		"manifest of version 2",
+		rowVersion,
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			return storeManifest(t, r, id, setNumber(t, m, "version", "2"))
+		},
+	},
+	{
+		"key file with the kdf scrypt",
+		"a `kdf` other than `argon2id` or `none`",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.KDF = "scrypt" })
+		},
+	},
+	{
+		"key file with an argon2id time of 17",
+		rowKDF,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) {
+				*kf = keyFile{keyFileVersion, kdfArgon2id, 17, 65536, 4, strings.Repeat("00", saltBytes), kf.Key}
+			})
+		},
+	},
+	{
+		"key file with a salt of 15 bytes",
+		rowKDF,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) {
+				*kf = keyFile{keyFileVersion, kdfArgon2id, 3, 65536, 4, strings.Repeat("00", saltBytes-1), kf.Key}
+			})
+		},
+	},
+	{
+		"chunker max above its range",
+		rowChunker,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.Chunker.Max = MaxChunkerMax + 1 })
+			return openRefused(r)
+		},
+	},
+	{
+		"chunker min above avg",
+		rowChunker,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.Chunker.Min = c.Chunker.Avg + 1 })
+			return openRefused(r)
+		},
+	},
+	{
+		"chunker avg that is no power of two",
+		rowChunker,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.Chunker.Avg++ })
+			return openRefused(r)
+		},
+	},
+	{
+		"config of 65537 bytes",
+		rowPlainCap,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putObject(t, r.backend, Handle{Type: ConfigFile, Name: configName}, make([]byte, maxPlainObject+1))
+			return openRefused(r)
+		},
+	},
+	{
+		"key file of 65537 bytes",
+		rowPlainCap,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putObject(t, r.backend, Handle{Type: KeyFile, Name: r.keyName}, make([]byte, maxPlainObject+1))
+			return openRefused(r)
+		},
+	},
+	{
+		"features of 65537 bytes",
+		rowPlainCap,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putObject(t, r.backend, Handle{Type: ConfigFile, Name: featuresName}, make([]byte, maxPlainObject+1))
+			return openRefused(r)
+		},
+	},
+	{
+		"1001 objects in keys",
+		"more than 1000 objects in `keys/`",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			for i := range maxKeyObjects {
+				putObject(t, r.backend, Handle{Type: KeyFile, Name: "k" + strconv.Itoa(i)}, []byte(`{}`))
+			}
+			return openRefused(r)
+		},
+	},
+	{
+		"no key file",
+		"no object in `keys/`",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			if err := r.backend.Delete(context.Background(), Handle{Type: KeyFile, Name: r.keyName}); err != nil {
+				t.Fatal(err)
+			}
+			return openRefused(r)
+		},
+	},
+	{
+		"master key without data_key",
+		rowMasterKey,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeMasterKey(t, r, func(f map[string]json.RawMessage) { delete(f, "data_key") })
+		},
+	},
+	{
+		"master key with a chunker_seed of zeros",
+		rowMasterKey,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeMasterKey(t, r, func(f map[string]json.RawMessage) {
+				f["chunker_seed"] = json.RawMessage(`"` + strings.Repeat("0", 64) + `"`)
+			})
+		},
+	},
+	{
+		"master key with an empty repository_id",
+		rowMasterKey,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeMasterKey(t, r, func(f map[string]json.RawMessage) {
+				f["repository_id"] = json.RawMessage(`""`)
+			})
+		},
+	},
+	{
+		"required feature",
+		"a name in `required`",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putFeatures(t, r.backend, `{"required":["later"]}`)
+			return openRefused(r)
+		},
+	},
+	{
+		"feature required to write, at a backup",
+		"a name in `required_to_write`, in an operation that writes",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putFeatures(t, r.backend, `{"required":[],"required_to_write":["later"]}`)
+			again, err := Open(context.Background(), r.backend, NoPassword())
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer again.Close()
+			_, err = again.Backup(context.Background(), NewStreamSource("g", strings.NewReader("more")))
+			return err
+		},
+	},
+	{
+		"manifest under a name that is no ID",
+		"a name that isn't 32 lowercase hex characters",
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			return storeManifest(t, r, SnapshotID(strings.ToUpper(string(id))), m)
+		},
+	},
+	{
+		"manifest with root and root_tree",
+		rowRoots,
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			return storeManifest(t, r, id, editJSON(t, m, func(f map[string]json.RawMessage) {
+				f["root"] = f["root_tree"]
+			}))
+		},
+	},
+	{
+		"manifest without root and root_tree",
+		rowRoots,
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			return storeManifest(t, r, id, editJSON(t, m, func(f map[string]json.RawMessage) {
+				delete(f, "root_tree")
+			}))
+		},
+	},
+}
+
+func openRefused(r *Repository) error {
+	again, err := Open(context.Background(), r.backend, NoPassword())
+	if err == nil {
+		_ = again.Close()
+	}
+	return err
+}
+
+func loadRefused(r *Repository, id SnapshotID) error {
+	_, err := r.loadManifest(context.Background(), id)
+	return err
+}
+
+func storeManifest(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+	t.Helper()
+	if err := r.putSealed(context.Background(), Handle{Type: SnapshotFile, Name: string(id)}, m); err != nil {
+		t.Fatal(err)
+	}
+	return loadRefused(r, id)
+}
+
+func storeKeyFile(t *testing.T, r *Repository, change func(*keyFile)) error {
+	t.Helper()
+	kf, err := readKeyFile(context.Background(), r.backend, r.keyName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(kf)
+	data, err := json.Marshal(kf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putObject(t, r.backend, Handle{Type: KeyFile, Name: r.keyName}, data)
+	return openRefused(r)
+}
+
+func storeMasterKey(t *testing.T, r *Repository, change func(map[string]json.RawMessage)) error {
+	t.Helper()
+	blob, err := json.Marshal(r.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resealMasterKey(t, r.backend, r, editJSON(t, blob, change))
+	return openRefused(r)
+}
+
+// TestFormatPageStatesEveryRefusal ties the table "What a reader refuses" of
+// docs/format.md to formatRefusals, both ways: every row has an input that a
+// reader refuses with ErrUnsupportedFormat, and every input names a row of
+// the page.
+func TestFormatPageStatesEveryRefusal(t *testing.T) {
+	rows := map[string]bool{}
+	for line := range strings.Lines(formatSection(t, "### What a reader refuses")) {
+		cells := strings.Split(strings.TrimSpace(line), " | ")
+		if len(cells) == 2 && strings.HasPrefix(cells[0], "| ") && cells[0] != "| Input" {
+			rows[strings.TrimPrefix(cells[0], "| ")] = false
+		}
+	}
+	for _, tc := range formatRefusals {
+		if _, ok := rows[tc.row]; !ok {
+			t.Errorf("refusal %q: docs/format.md has no row %q", tc.name, tc.row)
+			continue
+		}
+		rows[tc.row] = true
+		t.Run(tc.name, func(t *testing.T) {
+			r, id, m := numbersRepo(t)
+			if bytes.Contains(m, []byte(`"root":`)) || !bytes.Contains(m, []byte(`"root_tree":`)) {
+				t.Fatalf("the manifest %s does not name its tree under root_tree alone", m)
+			}
+			if err := tc.refuse(t, r, id, m); !errors.Is(err, ErrUnsupportedFormat) {
+				t.Errorf("%s: %v, want ErrUnsupportedFormat", tc.row, err)
+			}
+		})
+	}
+	for row, tested := range rows {
+		if !tested {
+			t.Errorf("docs/format.md states the refusal %q, which no case of formatRefusals tests", row)
+		}
+	}
+	if len(rows) == 0 {
+		t.Error("docs/format.md: the section has no table")
+	}
+}
+
+// A key file whose key is no sealed object is tried like one sealed under
+// another password, not passed over as one of a later build.
+func TestKeyThatIsNoSealedObjectIsAWrongPassword(t *testing.T) {
+	for name, key := range map[string]string{
+		"not hex":  "zz",
+		"empty":    "",
+		"40 bytes": strings.Repeat("00", sealOverhead-1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, _ := numbersRepo(t)
+			err := storeKeyFile(t, r, func(kf *keyFile) { kf.Key = key })
+			if !errors.Is(err, ErrWrongPassword) || errors.Is(err, ErrUnsupportedFormat) {
+				t.Errorf("Open = %v, want ErrWrongPassword alone", err)
+			}
+		})
+	}
+}
+
+// A key that is left out reads as its zero value, so a lock without a time
+// is of the year 1 and stale: it holds nothing back.
+func TestLockWithoutATimeIsStale(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := numbersRepo(t)
+	h := Handle{Type: LockFile, Name: generateID(r.lockNow())}
+	if err := r.putSealed(ctx, h, []byte(`{"exclusive":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Backup(ctx, NewStreamSource("g", strings.NewReader("more"))); err != nil {
+		t.Errorf("Backup beside an exclusive lock without a time = %v, want it to pass as stale", err)
+	}
+	now := `{"exclusive":true,"time":"` + r.lockNow().Format(time.RFC3339) + `"}`
+	if err := r.putSealed(ctx, h, []byte(now)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Backup(ctx, NewStreamSource("g", strings.NewReader("more"))); !errors.Is(err, ErrRepoLocked) {
+		t.Errorf("Backup beside an exclusive lock taken now = %v, want ErrRepoLocked", err)
+	}
+}

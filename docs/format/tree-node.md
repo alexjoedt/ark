@@ -96,17 +96,33 @@ The xattrs, when flag bit 1 is set, are a count (uvarint) followed by that many 
 - **file**: the content is the chunks in order. A chunk id is the name of a chunk blob in the data
   packs. The length is the chunk's plaintext length, at least 1. The size of the file is the sum
   of its lengths, and the offset of a chunk in the file is the sum of the lengths before it.
-  Neither is stored. A file without content has a chunk count of 0.
+  Neither is stored. A file without content has a chunk count of 0. A chunk that opens under its
+  id and whose plaintext has another length than the node gives fails the read of the file with
+  `ErrCorruptTree`: the chunk is what its id names, so the node is wrong. ark compares the two
+  where it reads the content of a file: in a restore, an export, and a mount. `Check` and
+  `ark verify` read each chunk by its id and don't compare the length.
 - **directory**: the tree hash is the name of the node that lists the directory's entries.
 - **symlink**: the target is the raw bytes of the link, never empty, as the source read them. A
   reader checks a target for nothing else: a sink that writes to a file system judges it itself.
 - **hardlink**: the entry is a second name of another regular file of the same snapshot.
   The target is that file's path from the snapshot root, its names joined by `/`, never empty,
-  with no leading `/`: `dir/x`, not `/dir/x`. ark refuses a source's hardlink with a leading `/`
-  and writes no leading `./` and no trailing `/`; its reader drops both when it follows a target.
-  The content is stored once, under the target. A target that names no regular file of the
-  snapshot is `ErrCorruptTree` when a reader follows it; the node reader itself checks only that
-  it isn't empty.
+  with no leading `/`: `dir/x`, not `/dir/x`. A writer writes no leading `./` and no trailing `/`;
+  ark's reader drops both when it follows a target. The content is stored once, under the target.
+  A target that names no regular file of the snapshot is `ErrCorruptTree` when a reader follows
+  it; the node reader itself checks only that it isn't empty.
+- **hardlink**, what a writer stores: the target of every hardlink entry is a regular file that
+  the walk reached before the link. ark's writer fails a backup or an import at a hardlink that
+  it can't store that way, and stores no snapshot. That is a target that
+  - is absolute, as `/dir/x`
+  - isn't clean: it holds `.`, `..` or an empty name, as `./x`, `a/../x` or `a//x`. One trailing
+    `/` is dropped
+  - the source hasn't yielded before the link: it comes later in the walk, is of a type no node
+    stores, or isn't there
+  - is a directory
+
+  A hardlink to a hardlink is stored with the target of that one, the regular file, so no target
+  names another hardlink. A hardlink to a symlink, a fifo or a device node isn't stored as a
+  hardlink: the entry is a copy of the target's entry under the link's name.
 - **hardlink**, which name: of the names of one file, the first that the walk reaches is the file
   entry, and every later one is a hardlink to it. ark's directory backup walks depth first, each
   directory's entries in [order](#order) and each directory before the entries below it, so

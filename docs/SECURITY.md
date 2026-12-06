@@ -48,14 +48,16 @@ writer, every accepted risk included.
 
 ## Format
 
-- Chunks, trees, index objects, manifests, locks and the lost-pack marker are sealed under the
-  data key as `format byte | 24-byte nonce | XChaCha20-Poly1305(payload)` with the associated data
-  `format byte | <namespace>/<name>`. Under format byte `0x02` the payload is the zstd frame of
-  the content. Under `0x03` it is the content as it is, which the writer picks when the zstd frame
-  would not be smaller. An object that authenticates under any other format byte is refused with
-  `ErrUnsupportedFormat`, and one whose format byte was changed, to the other or to any byte,
-  does not open: `TestUnknownFormatByteIsRejected`,
-  `TestWriterStoresABlobRawWhenZstdIsNotSmaller`. A key file's `key` field is sealed the same way.
+- Chunks, trees, the table of every pack, index objects, manifests, locks, the lost-pack marker
+  and the `features` object are sealed under the data key as
+  `format byte | 24-byte nonce | XChaCha20-Poly1305(payload)` with the associated data
+  `format byte | <namespace>/<name>`, for the table of a pack the fixed name `table`. Under format
+  byte `0x02` the payload is the zstd frame of the content. Under `0x03` it is the content as it
+  is, which the writer picks when the zstd frame would not be smaller. An object that
+  authenticates under any other format byte is refused with `ErrUnsupportedFormat`, and one whose
+  format byte was changed, to the other or to any byte, does not open:
+  `TestUnknownFormatByteIsRejected`, `TestWriterStoresABlobRawWhenZstdIsNotSmaller`. A key file's
+  `key` field is sealed the same way.
 - Chunks and trees are stored inside pack objects: each one sealed on its own as above, followed
   by a sealed table of their names and lengths that carries the SHA-256 of the bytes before
   it. A pack is named by the SHA-256 of its bytes, which are ciphertext throughout. The layout

@@ -52,11 +52,11 @@ type seriesKey struct {
 func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceName, s.Host} }
 
 // SnapshotStats holds deduplication and compression statistics for a snapshot.
-// Skipped counts entries the source yielded that the v1 format does not model:
-// device nodes, fifos and sockets. FilesUnchanged counts the regular files a
-// backup took from the parent snapshot without reading them. Warnings counts
-// the entries the backup dropped or stored as read because they changed while
-// it ran (ErrEntryChanged); a dropped one counts nowhere else.
+// Skipped counts entries the source yielded that the v1 format does not model,
+// such as sockets. FilesUnchanged counts the regular files a backup took from
+// the parent snapshot without reading them. Warnings counts the entries the
+// backup dropped or stored as read because they changed while it ran
+// (ErrEntryChanged); a dropped one counts nowhere else.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
 // bytes of the regular files, so the content of a hardlinked file counts once.

@@ -64,7 +64,9 @@ lostpacks/   at most one sealed marker, see below
 
 The directory and SFTP backends shard `datapacks/` and `treepacks/` one level deep by the first two
 characters of the name. A pack is `datapacks/3f/3f9a...`. That makes at most 256 directories per
-namespace, created when first needed. All other namespaces are flat.
+namespace, created when first needed. All other namespaces are flat. A name of one character has
+no shard and is stored next to the shard directories. No object of the format has such a name: a
+pack name is 64 characters.
 
 Sharding is a property of those backends, not of the format. The memory backend and any other
 implementation of `ark.Backend` store the same names.
@@ -78,11 +80,14 @@ only copy of the object, which belongs at the same path without the prefix. No o
 has a name that starts with `.`, and no name is empty or holds `/` or `\`. A backend refuses such a
 name, so none can reach outside its namespace or shard (`ark.CheckName`).
 
-The listings of both backends skip every name that starts with `.`, and so does a reader of their
-layout. They also skip every entry outside the layout: a directory in a flat namespace, a file next
-to the shards, a directory in a shard, a shard directory whose name isn't two characters, and a file
-in a shard whose name doesn't start with the shard's name. That covers what other tools leave, such
-as `@eaDir`, `.DS_Store`, or `lost+found`. A listing follows symbolic links and Windows junctions,
+The listings of both backends skip every name that a backend refuses: one that starts with `.`, and
+one that holds `\`, which a file name can on Linux. So does a reader of their layout. They also
+skip every entry outside the layout: a directory in a flat namespace, a file next to the shards
+whose name has two characters or more, a directory next to the shards whose name isn't two
+characters, a directory in a shard, and a file in a shard whose name doesn't start with the shard's
+name. That covers what other tools leave, such as `@eaDir`, `.DS_Store`, or `lost+found`. A file of
+one character next to the shards is inside the layout, so a listing names it as an object: to ark,
+a pack that no index lists. A listing follows symbolic links and Windows junctions,
 so a namespace or a shard can live on another disk.
 
 ## Sealed objects
@@ -174,6 +179,11 @@ ark reads more than that, because it decodes with Go's `encoding/json`:
   from an existing one only in case.
 - a key twice: the last one counts
 - `null`: the field keeps its zero value
+- a key left out that isn't optional: the field keeps its zero value too, which is the empty
+  string, 0, `false`, an object of zero values, or the time `0001-01-01T00:00:00Z`. Where a rule
+  of this page refuses that value, the object is refused: a `version` of 0, an empty `kdf`, a
+  chunker size of 0, a master key without `data_key`. Nothing else fails. A lock without `time`
+  therefore carries the year 1 and is [stale](#stale-locks) for every reader at once.
 - a string that isn't valid UTF-8: each invalid byte reads as U+FFFD
 - `-0` for a number of the [statistics](#statistics): it reads as 0. Every other number refuses
   it.
@@ -230,8 +240,9 @@ such an object and never reports it as damaged.
 | a `kdf` other than `argon2id` or `none` | key file |
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
-| a config or key file above 65536 bytes | config, key file |
+| a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
 | more than 1000 objects in `keys/` | repository |
+| no object in `keys/` | repository |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name in `required_to_write`, in an operation that writes | features |
@@ -244,7 +255,8 @@ such an object and never reports it as damaged.
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
-  namespace, for example `ErrCorruptManifest`.
+  namespace, for example `ErrCorruptManifest`. The one exception is a `features` object above
+  65536 bytes: a reader refuses it by its size, before it checks the tag.
 - A key file is the one object a reader passes over when it refuses it: another key file may
   open the repository, see [Key file](#key-file).
 - A lock that a reader refuses stops every operation that would take a lock, and it's never
@@ -396,6 +408,12 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   no run and doesn't count. A writer stores no key file sealed under a password in a repository
   that holds 20 of them: the name is random, so the new one could be the 21st.
 - The first key file that opens and is bound to the config wins.
+- A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
+  [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
+  doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
+  without a password.
+- A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
+  whose key files all vanished since the listing.
 - When none opens, the error names how many key files were passed over and, when the 20 runs
   were used up, how many were left out behind them. An error about a changed config or a key
   file without a binding names neither. Only when no key file was tried at all is the error the
@@ -570,6 +588,8 @@ in `required_to_write` leaves it to an earlier build to read.
 - Unlock takes no lock and reads it with one `Get` before it removes anything. Every other
   operation that takes no lock writes nothing and is checked at `Open` only.
 - A tag that doesn't verify is `ErrCorruptConfig`.
+- A reader reads at most 65536 bytes of the stored object, like the config and a key file, and
+  refuses a larger one with `ErrUnsupportedFormat` before it checks the tag.
 - `Init` refuses a backend that holds a `features` object with `ErrAlreadyInitialized`.
 
 ## Packs
@@ -903,7 +923,9 @@ margin.
 ### Stale locks
 
 A lock is stale when its `time` is the stale age old or older, by the reader's clock. Nothing
-else makes a lock stale, also not on the holder's own host.
+else makes a lock stale, also not on the holder's own host. A lock that has no `time` key reads as
+the year 1 (see [Spelling](#spelling)), so it's stale from the start: it conflicts with nothing,
+and `ark unlock` removes it. A writer always writes `time`.
 
 `hostname`, `username`, and `pid` name the holder for `ark unlock` and error messages. A reader
 never asks whether that process still runs: a host name and a process ID don't identify a
@@ -998,15 +1020,34 @@ references through the index, and compares the index with the packs that are sto
 
 | Finding | Reported as |
 |---|---|
+| a manifest whose tag doesn't verify | error |
 | a referenced blob that is missing or doesn't open | error |
-| a pack that the index lists and that is gone | error |
+| a hardlink whose target names no regular file of its snapshot, so that no restore can resolve it | error |
+| a pack that the index lists and that is gone, when it held a blob that no stored pack holds | error |
+| a pack that the index lists and that is gone, when stored packs hold every blob it listed | warning |
 | a pack whose own table lists a referenced blob elsewhere, or not at all | error |
+| a pack in which a referenced blob didn't open and that can't be read whole for that comparison | warning |
 | a pack that no index lists | warning |
 | an index object that doesn't open | warning |
+| a lock that doesn't open: one whose tag doesn't verify, or an old one of zero bytes | warning |
+| an aside file outside `locks/`, on a backend that can list them | warning |
+| a listing of the aside files that fails | warning |
 
-The third row needs an explanation. A pack in which a referenced blob didn't open is read whole,
-and its own table is compared with the index. If they disagree, the index is wrong and the pack
-may be intact.
+- A pack in which a referenced blob didn't open is read whole, and its own table is compared with
+  the index. If they disagree, the index is wrong and the pack may be intact.
+- A hardlink is checked like a restore follows it (see [Tree node](format/tree-node.md#fields)).
+  The check goes on with the rest of the snapshot.
+- An aside file is one whose name starts with `.ark-old-` (see [Sharding](#sharding)). The warning
+  names the path the file belongs at. An aside file in `locks/` is passed over: the refresh of
+  another operation's lock leaves one for a moment. ark's directory and SFTP backends list aside
+  files; the memory backend has none.
+- A lock that doesn't open is passed over, as [Reading locks](#reading-locks) says, and
+  `ark unlock --force` removes it. A lock of zero bytes counts as a write in flight, and draws no
+  warning, until the time in its name is the stale age old; one whose name holds no time draws
+  the warning at once.
+- `Check` reports nothing and stops with `ErrUnsupportedFormat` when it meets a lock, a manifest,
+  an index object, or a blob that a reader refuses: a build that doesn't read what is stored can't
+  say whether it's sound.
 
 `Check` opens no other pack table. A changed table in a pack whose referenced blobs all open, or
 whose blobs no snapshot references, is found by `sha256sum` on the pack, not by `Check`.
