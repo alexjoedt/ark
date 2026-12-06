@@ -375,11 +375,7 @@ func maybeGunzip(reader io.Reader) (io.Reader, func(), error) {
 // dropped on the way would be gone for every later reader.
 func parseArchiveMetadata(data []byte) (*manifest, error) {
 	var m manifest
-	err := decodeStrict("the archive metadata", data, &m)
-	if err == nil {
-		err = m.Stats.validate()
-	}
-	if err != nil {
+	if err := decodeStrict("the archive metadata", data, &m); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, fmt.Errorf("import: %w", err)
 		}
@@ -389,6 +385,9 @@ func parseArchiveMetadata(data []byte) (*manifest, error) {
 		// Saved as is, it would be a manifest no reader loads.
 		return nil, fmt.Errorf("import: %w: the archive metadata has manifest version %d, this build reads version %d",
 			ErrUnsupportedFormat, m.Version, manifestVersion)
+	}
+	if err := m.Stats.validate(); err != nil {
+		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
 	return &m, nil
 }

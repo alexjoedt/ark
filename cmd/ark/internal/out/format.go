@@ -76,10 +76,10 @@ func TimeLong(t time.Time) string {
 // Count renders n with thin-space thousands separators, as in "12 345".
 func Count[T int | int64](n T) string {
 	s := strconv.FormatInt(int64(n), 10)
-	if n < 0 {
-		return "-" + Count(-n)
-	}
 	var out []byte
+	if n < 0 { // the sign is cut from the digits: -n is negative too for the smallest int64
+		out, s = append(out, '-'), s[1:]
+	}
 	for i, c := range []byte(s) {
 		if i > 0 && (len(s)-i)%3 == 0 {
 			out = append(out, ' ')

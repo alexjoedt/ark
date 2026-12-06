@@ -167,7 +167,8 @@ func (s SnapshotStats) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads what MarshalJSON writes. An unparsable duration leaves
-// the field zero. A key the shape does not have is ErrUnsupportedFormat.
+// the field zero. A key the shape does not have is ErrUnsupportedFormat, a
+// counter below 0 is an error as in a manifest.
 func (s *SnapshotStats) UnmarshalJSON(data []byte) error {
 	var raw statsJSON
 	if err := decodeStrict("stats", data, &raw); err != nil {
@@ -180,7 +181,7 @@ func (s *SnapshotStats) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		d = 0
 	}
-	*s = SnapshotStats{
+	stats := SnapshotStats{
 		FileCount:          raw.FileCount,
 		DirCount:           raw.DirCount,
 		Skipped:            raw.Skipped,
@@ -196,6 +197,10 @@ func (s *SnapshotStats) UnmarshalJSON(data []byte) error {
 		CompressionRatio:   raw.CompressionRatio,
 		Duration:           d,
 	}
+	if err := storedStats(stats).validate(); err != nil {
+		return fmt.Errorf("ark: failed to parse stats: %w", err)
+	}
+	*s = stats
 	return nil
 }
 
@@ -259,20 +264,21 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 		return nil, fmt.Errorf("snapshot %s: %w: the name is not 32 lowercase hex characters", id, ErrUnsupportedFormat)
 	}
 	var m manifest
-	err = decodeStrict("manifest", data, &m)
-	if err == nil {
-		// A number outside its range fails like one that does not decode.
-		err = m.Stats.validate()
-	}
-	if err != nil {
+	if err := decodeStrict("manifest", data, &m); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, fmt.Errorf("snapshot %s: %w", id, err)
 		}
 		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
 	}
+	// The version is judged before the numbers: what a later version stores
+	// in them is unknown here.
 	if m.Version != manifestVersion {
 		return nil, fmt.Errorf("snapshot %s: %w: manifest has version %d, this build reads version %d",
 			id, ErrUnsupportedFormat, m.Version, manifestVersion)
+	}
+	// A number outside its range fails like one that does not decode.
+	if err := m.Stats.validate(); err != nil {
+		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
 	}
 	if (m.Root == "") == (m.RootTree == "") {
 		return nil, fmt.Errorf("snapshot %s: %w: the manifest has both or neither of root and root_tree",

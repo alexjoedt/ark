@@ -278,7 +278,9 @@ func (r *Repository) runBackup(
 	if err := r.saveManifest(ctx, m); err != nil {
 		return nil, nil, err
 	}
-	opts.progress(ProgressEvent{Phase: PhaseFinalize, FilesDone: int(stats.FileCount), BytesDone: stats.TotalSize})
+	opts.progress(ProgressEvent{
+		Phase: PhaseFinalize, FilesDone: eventCount(stats.FileCount), BytesDone: stats.TotalSize,
+	})
 
 	logger.InfoContext(ctx, "backup completed",
 		"id", m.ID,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -572,6 +573,8 @@ func TestFormat(t *testing.T) {
 		Count(12345):                                    "12 345",
 		Count(999):                                      "999",
 		Count(1000000):                                  "1 000 000",
+		Count(-1234):                                    "-1 234",
+		Count(int64(math.MinInt64)):                     "-9 223 372 036 854 775 808",
 		Ratio(0):                                        "1.0x",
 		Ratio(0.93):                                     "14.3x",
 		Ratio(1):                                        "inf",

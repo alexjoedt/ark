@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -211,6 +212,49 @@ func TestManifestNumberOutsideItsRangeDoesNotDecode(t *testing.T) {
 	}
 	if m, err := repo.loadManifest(ctx, id); err != nil || m.Stats.Skipped != 0 {
 		t.Errorf("loadManifest of a -0 = %v, want it read as 0", err)
+	}
+}
+
+// A later version may store another meaning in a number, so the version is
+// what the reader names, not the number.
+func TestManifestOfALaterVersionIsUnsupportedWhateverItsNumbers(t *testing.T) {
+	ctx := context.Background()
+	repo, id, good := numbersRepo(t)
+	data := setNumber(t, setNumber(t, good, "version", "2"), "chunks_total", "-1")
+	if err := repo.putSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)}, data); err != nil {
+		t.Fatalf("putSealed: %v", err)
+	}
+	_, err := repo.loadManifest(ctx, id)
+	if !errors.Is(err, ErrUnsupportedFormat) || errors.Is(err, ErrCorruptManifest) {
+		t.Errorf("loadManifest = %v, want ErrUnsupportedFormat", err)
+	}
+	if _, err := parseArchiveMetadata(data); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("parseArchiveMetadata = %v, want ErrUnsupportedFormat", err)
+	}
+}
+
+func TestSnapshotStatsJSONRefusesANegativeCounter(t *testing.T) {
+	good, err := json.Marshal(SnapshotStats{FileCount: 5})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	stats := SnapshotStats{FileCount: 7}
+	err = json.Unmarshal(setNumber(t, good, "total_files", "-5"), &stats)
+	if err == nil || !strings.Contains(err.Error(), "below 0") || stats.FileCount != 7 {
+		t.Errorf("Unmarshal = %v with FileCount %d, want the counter refused and 7 kept", err, stats.FileCount)
+	}
+	if err := json.Unmarshal(good, &stats); err != nil || stats.FileCount != 5 {
+		t.Errorf("Unmarshal = %v with FileCount %d, want 5", err, stats.FileCount)
+	}
+}
+
+// A count above the largest int of a 32-bit build must not wrap in an event.
+func TestEventCountHoldsACountToInt(t *testing.T) {
+	if got := eventCount(math.MaxInt64); got != math.MaxInt {
+		t.Errorf("eventCount(MaxInt64) = %d, want %d", got, math.MaxInt)
+	}
+	if got := eventCount(3); got != 3 {
+		t.Errorf("eventCount(3) = %d", got)
 	}
 }
 
