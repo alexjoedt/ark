@@ -1,11 +1,9 @@
 package ark_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -218,24 +216,94 @@ func TestLockGoneBeforeItsReadIsPassedOver(t *testing.T) {
 	}
 }
 
-// TestLockWithUndecodableJSONIsPassedOver: a lock that opens and whose JSON
-// does not decode guards nothing anyone can name; it is passed over with a
-// warning, as one whose tag does not verify.
-func TestLockWithUndecodableJSONIsPassedOver(t *testing.T) {
-	ctx := context.Background()
-	b := arkmem.New()
-	openRepo(t, b)
-	var logs bytes.Buffer
-	repo := openOn(t, b, ark.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
-	h := ark.Handle{Type: ark.LockFile, Name: "garbled"}
-	if err := ark.PutObject(ctx, repo, h, []byte(`{"exclusive":tru`)); err != nil {
-		t.Fatalf("store the lock: %v", err)
-	}
-	if _, err := repo.Prune(ctx); err != nil {
-		t.Fatalf("Prune beside a lock whose JSON does not decode: %v", err)
-	}
-	if !strings.Contains(logs.String(), "lock=garbled") {
-		t.Errorf("no warning names the garbled lock, logs:\n%s", logs.String())
+// TestLockThatDoesNotDecodeStopsTheOperation: a lock whose tag verifies was
+// stored that way by a holder of the key, so one whose JSON does not decode is
+// no torn write, and what it guards is unknown. Every operation that takes a
+// lock stops, also under a lock wait. The lock never goes stale, since its
+// time is not read; only a forced Unlock removes it.
+func TestLockThatDoesNotDecodeStopsTheOperation(t *testing.T) {
+	const old = `"time":"2026-01-01T00:00:00Z"` // stale long ago, were it read
+	for name, body := range map[string]string{
+		"not JSON":      `{"exclusive":tru`,
+		"another type":  `{` + old + `,"exclusive":"yes"}`,
+		"not an object": `[]`,
+		"trailing data": `{` + old + `,"exclusive":true}{}`,
+		// What a build wrote on a platform without user IDs, before the ids
+		// had a range.
+		"uid and gid of -1": `{` + old + `,"exclusive":false,"hostname":"h","username":"u","pid":1,"uid":-1,"gid":-1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := arkmem.New()
+			plain := prunable(t, b)
+			snaps, err := plain.Snapshots(ctx, ark.SnapshotFilter{})
+			if err != nil || len(snaps) != 1 {
+				t.Fatalf("Snapshots = %v, %v, want one snapshot", snaps, err)
+			}
+			id := []ark.SnapshotID{snaps[0].ID}
+			h := ark.Handle{Type: ark.LockFile, Name: "crafted"}
+			if err := ark.PutObject(ctx, plain, h, []byte(body)); err != nil {
+				t.Fatalf("store the lock: %v", err)
+			}
+			before := stored(t, b)
+
+			repo := openOn(t, b, ark.WithLockWait(time.Minute))
+			start := time.Now()
+			for op, run := range map[string]func() error{
+				"Backup": func() error {
+					_, err := repo.Backup(ctx, smallFiles("three", 1))
+					return err
+				},
+				"Prune": func() error {
+					_, err := repo.Prune(ctx)
+					return err
+				},
+				"Forget": func() error {
+					_, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: id})
+					return err
+				},
+				"Forget, dry run": func() error {
+					_, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: id}, ark.WithForgetDryRun())
+					return err
+				},
+				"OpenReader": func() error {
+					rd, err := repo.OpenReader(ctx)
+					if err == nil {
+						rd.Close()
+					}
+					return err
+				},
+				"Locks": func() error {
+					_, err := repo.Locks(ctx)
+					return err
+				},
+			} {
+				err := run()
+				wantUnsupported(t, op, err, "lock crafted does not decode")
+				if errors.Is(err, ark.ErrRepoLocked) {
+					t.Errorf("%s = %v, which a lock wait retries", op, err)
+				}
+			}
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("the operations returned after %s, want at once: no wait for this lock", d)
+			}
+			if after := stored(t, b); !maps.EqualFunc(before, after, slices.Equal[[]string]) {
+				t.Errorf("objects changed beside the lock:\nbefore %v\nafter  %v", before, after)
+			}
+
+			if n, err := repo.Unlock(ctx); n != 0 || err != nil {
+				t.Errorf("Unlock removed %d locks and returned %v, want it to leave the lock", n, err)
+			}
+			if locks := objectNames(t, b, ark.LockFile); !slices.Equal(locks, []string{h.Name}) {
+				t.Fatalf("locks after Unlock: %v, want the crafted one alone", locks)
+			}
+			if n, err := repo.Unlock(ctx, ark.WithForce()); n != 1 || err != nil {
+				t.Fatalf("Unlock WithForce removed %d locks and returned %v, want 1", n, err)
+			}
+			if _, err := repo.Prune(ctx); err != nil {
+				t.Errorf("Prune after the forced Unlock: %v", err)
+			}
+		})
 	}
 }
 

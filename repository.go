@@ -439,8 +439,10 @@ func (r *Repository) deleteSnapshot(ctx context.Context, id SnapshotID) error {
 //
 // Removing named ids without a policy reads only those manifests, and one
 // that fails with ErrCorruptManifest is still removed, reported with its ID
-// alone. So is one stored under a name that is not a snapshot ID of this
-// format. This is how such a manifest leaves the repository.
+// alone. So is one whose tag verifies and whose JSON does not decode, which
+// fails with ErrUnsupportedFormat everywhere else, and one stored under a
+// name that is not a snapshot ID of this format. This is how such a manifest
+// leaves the repository.
 func (r *Repository) Forget(
 	ctx context.Context,
 	policy ForgetPolicy,
@@ -547,7 +549,7 @@ func (r *Repository) forgetNamed(ctx context.Context, filter SnapshotFilter) (*F
 			continue
 		}
 		m, err := r.loadManifest(ctx, full)
-		if errors.Is(err, ErrCorruptManifest) {
+		if errors.Is(err, ErrCorruptManifest) || errors.Is(err, errManifestUndecodable) {
 			result.Remove = append(result.Remove, &Snapshot{ID: full})
 			continue
 		}

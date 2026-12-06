@@ -244,12 +244,18 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 	return nil
 }
 
+// errManifestUndecodable marks, beside ErrUnsupportedFormat, a manifest whose
+// tag verifies and whose JSON does not decode. It is the one unsupported
+// manifest a Forget by id removes unread.
+var errManifestUndecodable = errors.New("manifest does not decode")
+
 // loadManifest reads and opens a manifest. One that was changed or moved
 // from another snapshot id fails with ErrCorruptManifest, one with a format
 // byte, a JSON key or a version this build does not know with
 // ErrUnsupportedFormat. So does one that opens under a name that is not a
-// snapshot ID of this format, or that names both or neither of root and
-// root_tree: no build of it wrote that object.
+// snapshot ID of this format, that names both or neither of root and
+// root_tree, or whose JSON does not decode: no build of it wrote that object,
+// and no damage authenticates.
 func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest, error) {
 	data, err := r.getSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)})
 	if errors.Is(err, errSealBroken) {
@@ -268,7 +274,7 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, fmt.Errorf("snapshot %s: %w", id, err)
 		}
-		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
+		return nil, fmt.Errorf("snapshot %s: %w: %w: %w", id, ErrUnsupportedFormat, errManifestUndecodable, err)
 	}
 	// The version is judged before the numbers: what a later version stores
 	// in them is unknown here.
@@ -278,7 +284,7 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	}
 	// A number outside its range fails like one that does not decode.
 	if err := m.Stats.validate(); err != nil {
-		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
+		return nil, fmt.Errorf("snapshot %s: %w: %w: %w", id, ErrUnsupportedFormat, errManifestUndecodable, err)
 	}
 	if (m.Root == "") == (m.RootTree == "") {
 		return nil, fmt.Errorf("snapshot %s: %w: the manifest has both or neither of root and root_tree",

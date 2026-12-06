@@ -118,8 +118,8 @@ func TestLockNumberOutsideItsRangeDoesNotDecode(t *testing.T) {
 			if err := repo.putSealed(ctx, h, setNumber(t, good, key, value)); err != nil {
 				t.Fatalf("putSealed: %v", err)
 			}
-			if _, err := repo.loadLock(ctx, h.Name); !errors.Is(err, errLockUndecodable) {
-				t.Errorf("loadLock = %v, want a lock that does not decode", err)
+			if _, err := repo.loadLock(ctx, h.Name); !errors.Is(err, ErrUnsupportedFormat) {
+				t.Errorf("loadLock = %v, want ErrUnsupportedFormat", err)
 			}
 		})
 	}
@@ -198,8 +198,8 @@ func TestManifestNumberOutsideItsRangeDoesNotDecode(t *testing.T) {
 				t.Fatalf("putSealed: %v", err)
 			}
 			_, err := repo.loadManifest(ctx, id)
-			if !errors.Is(err, ErrCorruptManifest) || errors.Is(err, ErrUnsupportedFormat) {
-				t.Errorf("loadManifest = %v, want ErrCorruptManifest", err)
+			if !errors.Is(err, ErrUnsupportedFormat) || errors.Is(err, ErrCorruptManifest) {
+				t.Errorf("loadManifest = %v, want ErrUnsupportedFormat", err)
 			}
 			if _, err := parseArchiveMetadata(setNumber(t, good, key, value)); err == nil {
 				t.Error("parseArchiveMetadata read the manifest")

@@ -204,13 +204,15 @@ such an object and never reports it as damaged.
 
 - An object can also fail to decode: it isn't valid JSON, a value has another type, a number has
   a fraction or an exponent or lies outside the range its row gives, or data follows its JSON
-  value. A config, key file, master key, or features object like that is
-  `ErrUnsupportedFormat` too, the sealed ones once their tag verifies. Such a manifest is
-  `ErrCorruptManifest`. Such a lock is passed over, like one whose tag doesn't verify.
+  value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
+  tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
   namespace, for example `ErrCorruptManifest`.
-- A lock that a reader refuses stops every operation that would take a lock. A lock whose tag
-  doesn't verify is passed over.
+- A lock that a reader refuses stops every operation that would take a lock, and it's never
+  stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
+- A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
+  deletes one that doesn't decode or whose name isn't 32 lowercase hex characters, unread, as it
+  deletes one whose tag doesn't verify. It deletes no other refused manifest.
 
 ### Config
 
@@ -827,14 +829,15 @@ warn about one object twice:
 |---|---|
 | zero bytes long | ignores it: another writer's write in flight |
 | gone between listing and reading, or gone once a read of it fails | ignores it: released since the listing |
-| a tag that doesn't verify, or JSON that doesn't decode | passes over it and warns |
+| a tag that doesn't verify | passes over it and warns |
 | a read that fails, for any other reason | stops with the read's error, also under a lock wait: the lock may be one that conflicts. In step 4, it deletes its own lock first |
-| refused (see [What a reader refuses](#what-a-reader-refuses)) | stops with `ErrUnsupportedFormat`: a later build holds it, and what it guards is unknown here |
+| refused (see [What a reader refuses](#what-a-reader-refuses)), which includes JSON that doesn't decode under a tag that verifies | stops with `ErrUnsupportedFormat`, also under a lock wait and whatever its age: a holder of the key wrote it, and what it guards is unknown here. In step 4, it deletes its own lock first |
 
 `ark unlock --force` removes every object the listing of `locks/` names without reading it, so the
 passed-over, refused and unreadable ones go too, and every zero-byte object. It also removes locks that
 running operations hold, so no operation of any build may run. `ark unlock` alone removes only
-stale locks.
+stale locks: it leaves a refused lock, which is never stale, and fails with that lock's
+`ErrUnsupportedFormat`.
 
 ### What a backend must guarantee
 

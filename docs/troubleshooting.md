@@ -43,7 +43,7 @@ there, you don't need to initialize it again.
 
 The repository was written by a build with another format version, or it holds something a later
 release stored that this release doesn't know. The message names what it is: a format version, an
-object format byte, a file type, or a JSON key.
+object format byte, a file type, a JSON key, or an object that doesn't decode.
 
 - For another format version, read the repository with the build that wrote it, or create a new
   repository and back up again. ark doesn't migrate repositories.
@@ -51,7 +51,9 @@ object format byte, a file type, or a JSON key.
   instead of skipping it.
 - If the message names a lock, a newer release holds it or left it behind. `ark unlock --force`
   removes it together with every other lock. Run it only when no ark command of any release is
-  using the repository.
+  using the repository. `ark unlock` alone leaves such a lock and prints the same message.
+- If the message names a snapshot that doesn't decode and the newer release doesn't read it
+  either, `ark forget <id>` removes the snapshot.
 
 ## Passwords
 

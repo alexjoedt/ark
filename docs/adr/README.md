@@ -59,3 +59,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0042 | [A source signals a changed entry with ErrEntryChanged](0042-a-source-signals-a-changed-entry.md) | accepted | 2026-11-24 |
 | 0043 | [A docker host is never ssh](0043-a-docker-host-is-never-ssh.md) | accepted | 2026-12-04 |
 | 0044 | [A root node stores the root directory](0044-a-root-node-stores-the-root-directory.md) | accepted | 2026-12-06 |
+| 0045 | [An object that authenticates and does not decode is unsupported](0045-an-object-that-authenticates-and-does-not-decode-is-unsupported.md) | accepted | 2026-12-06 |

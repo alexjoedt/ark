@@ -161,20 +161,22 @@ func (r *Repository) putLock(ctx context.Context, name string, l lockObject) err
 // loadLocks reads every lock object in the repository, newest first.
 //
 // A zero-byte object is another writer's Put in flight, not a lock, and is
-// skipped; so is one whose tag does not verify or whose JSON does not decode,
-// which would otherwise block the repository forever. Those are returned by
-// name for the warnings, and so is a zero-byte object named older than
-// lockStaleAge or not named like a lock: that is a truncated lock (or,
-// briefly, a refresh in flight on a backend whose Put is not atomic).
+// skipped; so is one whose tag does not verify, which would otherwise block
+// the repository forever. Those are returned by name for the warnings, and so
+// is a zero-byte object named older than lockStaleAge or not named like a
+// lock: that is a truncated lock (or, briefly, a refresh in flight on a
+// backend whose Put is not atomic).
 //
 // Any other failed read is returned, unless the object is gone by then: a
 // lock that could not be read may be one that conflicts, and passing over it
 // would let a prune delete what a running backup needs.
 //
-// A lock under a format byte or with a JSON key this build does not know is
-// not skipped: a later build holds it, and what it guards is unknown here. It
-// is returned by name like the others and as refused, the ErrUnsupportedFormat
-// of the first one, which stops every caller but Unlock.
+// A lock whose tag verifies and that this build does not read is not skipped:
+// one under a format byte or with a JSON key it does not know, or whose JSON
+// does not decode. Only a holder of the key wrote it, and what it guards is
+// unknown here. It is returned by name like the others and as refused, the
+// ErrUnsupportedFormat of the first one, which stops every caller but Unlock.
+// Its time is not read, so it never counts as stale.
 func (r *Repository) loadLocks(ctx context.Context) (
 	locks map[string]lockObject, unreadable []string, refused, err error,
 ) {
@@ -202,11 +204,11 @@ func (r *Repository) loadLocks(ctx context.Context) (
 			continue // released since the listing
 		case errors.Is(err, ErrUnsupportedFormat) && refused == nil:
 			refused = fmt.Errorf(
-				"%w; Unlock with WithForce removes it with every other lock, so no operation of any build may be running",
+				"%w; a forced unlock removes it with every other lock, so no operation of any build may be running",
 				err,
 			)
 			fallthrough
-		case errors.Is(err, ErrUnsupportedFormat), errors.Is(err, errSealBroken), errors.Is(err, errLockUndecodable):
+		case errors.Is(err, ErrUnsupportedFormat), errors.Is(err, errSealBroken):
 			unreadable = append(unreadable, name)
 			continue
 		case err != nil:
@@ -222,10 +224,9 @@ func (r *Repository) loadLocks(ctx context.Context) (
 	return locks, unreadable, refused, nil
 }
 
-// errLockUndecodable marks a lock object that opens and whose JSON does not
-// decode, which loadLocks passes over like one whose tag does not verify.
-var errLockUndecodable = errors.New("lock JSON does not decode")
-
+// loadLock reads and opens one lock. One whose tag verifies and whose JSON
+// does not decode is ErrUnsupportedFormat, like one with an unknown key: no
+// torn write authenticates, so a holder of the key stored it that way.
 func (r *Repository) loadLock(ctx context.Context, name string) (lockObject, error) {
 	data, err := r.getSealed(ctx, Handle{Type: LockFile, Name: name})
 	if err != nil {
@@ -236,7 +237,7 @@ func (r *Repository) loadLock(ctx context.Context, name string) (lockObject, err
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return lockObject{}, err
 		}
-		return lockObject{}, fmt.Errorf("lock: failed to parse %s: %w: %w", name, errLockUndecodable, err)
+		return lockObject{}, fmt.Errorf("%w: lock %s does not decode: %w", ErrUnsupportedFormat, name, err)
 	}
 	l.Time = l.Time.UTC()
 	return l, nil

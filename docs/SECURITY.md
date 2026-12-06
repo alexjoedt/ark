@@ -134,13 +134,15 @@ writer, every accepted risk included.
   `TestTamperedLockIsIgnoredUntilForced`.
 - What a build does not know is refused with `ErrUnsupportedFormat`, never skipped and never
   reported as corrupt: a sealed object under an unknown format byte, a tree entry of an unknown
-  file type, and a config, key file, manifest or lock with a JSON key the build does not know.
+  file type, and a config, key file, manifest or lock with a JSON key the build does not know
+  or whose JSON does not decode.
   Restore, Verify, Check, Export, a Reader and prune stop at such a chunk, tree entry or
   manifest, and no operation starts while such a lock is stored. Only a holder of the key can
   store one of these, the key file header aside, which is plaintext:
   `TestUnknownFormatByteIsRejected`, `TestUnknownFileTypeFailsEveryReader`,
   `TestManifestIsDecodedStrictly`, `TestLockWithAnUnknownKeyStopsTheOperation`,
-  `TestOpenRefusesUnknownKeys`.
+  `TestOpenRefusesUnknownKeys`, `TestLockThatDoesNotDecodeStopsTheOperation`,
+  `TestManifestThatDoesNotDecodeIsUnsupported`.
 - A key file with any byte changed, or one from another repository, does not open:
   `TestEveryFlippedKeyFileByteFailsOpen`, `TestKeyFileDoesNotOpenElsewhere`.
 - A config that is flipped, truncated, reformatted or replaced by another repository's fails Open

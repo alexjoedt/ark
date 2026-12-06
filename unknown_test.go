@@ -329,6 +329,60 @@ func TestManifestIsDecodedStrictly(t *testing.T) {
 	}
 }
 
+// TestManifestThatDoesNotDecodeIsUnsupported: a manifest whose tag verifies
+// was stored that way by a holder of the key, so one whose JSON does not
+// decode is not damage. Every reader refuses it and none calls it corrupt;
+// a forget by id still removes it unread, which is how it leaves.
+func TestManifestThatDoesNotDecodeIsUnsupported(t *testing.T) {
+	version := func(v string) func([]byte) []byte {
+		return func(m []byte) []byte { return bytes.Replace(m, []byte(`"version":1`), []byte(`"version":`+v), 1) }
+	}
+	for name, edit := range map[string]func(m []byte) []byte{
+		"not JSON":                 func(m []byte) []byte { return m[:len(m)/2] },
+		"another type":             version(`"1"`),
+		"trailing data":            func(m []byte) []byte { return append(m, "{}"...) },
+		"number outside its range": version("4294967296"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := arkmem.New()
+			repo, id := backupFixture(t, b)
+			h := ark.Handle{Type: ark.SnapshotFile, Name: string(id)}
+			m, err := ark.OpenObject(ctx, repo, h.Type, h.Name)
+			if err != nil {
+				t.Fatalf("open the manifest: %v", err)
+			}
+			edited := edit(bytes.Clone(m))
+			if bytes.Equal(edited, m) {
+				t.Fatal("the edit changed nothing")
+			}
+			if err := ark.PutObject(ctx, repo, h, edited); err != nil {
+				t.Fatalf("store the manifest: %v", err)
+			}
+
+			const names = "manifest does not decode"
+			for op, read := range readers(repo, id) {
+				wantUnsupported(t, op, read(ctx), names)
+			}
+			_, err = repo.Snapshots(ctx, ark.SnapshotFilter{})
+			wantUnsupported(t, "Snapshots", err, names)
+			_, err = repo.Forget(ctx, ark.ForgetPolicy{KeepLast: 1}, ark.SnapshotFilter{})
+			wantUnsupported(t, "Forget with a policy", err, names)
+
+			res, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}})
+			if err != nil || len(res.Remove) != 1 || res.Remove[0].ID != id {
+				t.Fatalf("Forget %s = %+v, %v, want it removed", id, res, err)
+			}
+			if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
+				t.Errorf("manifest after Forget: %v, want ErrNotFound", err)
+			}
+			if _, err := repo.Prune(ctx); err != nil {
+				t.Errorf("Prune after the Forget: %v", err)
+			}
+		})
+	}
+}
+
 // TestManifestIDIsTheObjectName: the tag binds the name, not the id key, so
 // a manifest whose id key names another snapshot is listed and forgotten
 // under its name.
