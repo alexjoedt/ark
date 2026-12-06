@@ -33,9 +33,10 @@ import (
 // a directory on that path between the walk and the call leads the node out
 // of the root; the entry then fails, and the node stays where it went.
 type fileSink struct {
-	root string
-	dir  *os.File  // the root, open from Open to Close
-	dirs []dirMeta // deferred directory mode and mtime restoration
+	root  string
+	dir   *os.File  // the root, open from Open to Close
+	owned bool      // Open made the root, so the restore sets its metadata
+	dirs  []dirMeta // deferred directory mode and mtime restoration
 }
 
 type dirMeta struct {
@@ -59,6 +60,11 @@ type dirMeta struct {
 // A directory of the snapshot that the target already holds gets read, write
 // and search permission for its owner until Close sets its mode.
 //
+// The root directory of the snapshot, its owner, mode, mtime and extended
+// attributes, is restored onto root only when Open made root: a directory
+// that was there before, "/" included, keeps its own. Parents that Open makes
+// on the way get the mode 0755 under the umask.
+//
 // Owners are restored best effort, which takes root. An entry whose owner
 // could not be set is restored without its setuid and setgid bits. On Linux
 // before 6.6 without /proc a fifo or device node keeps the mode that the umask
@@ -81,9 +87,19 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 		return fmt.Errorf("%w: expected %q, got %q",
 			ark.ErrIncompatibleSourceType, ark.SourceTypeFile, meta.Type)
 	}
-	if err := os.MkdirAll(s.root, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.root), 0o755); err != nil {
 		return err
 	}
+	// Mkdir and not a stat before MkdirAll: only the call that made the
+	// directory knows that nobody else did. When it fails, what the target is
+	// decides and not the errno, which for "/" is EISDIR on darwin.
+	err := os.Mkdir(s.root, 0o755)
+	if err != nil {
+		if fi, statErr := os.Stat(s.root); statErr != nil || !fi.IsDir() {
+			return err
+		}
+	}
+	s.owned = err == nil
 	dir, err := os.Open(s.root)
 	if errors.Is(err, unix.EACCES) {
 		// A root to search and not to read, which is all the walk takes of it.
@@ -107,7 +123,17 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 		return nil // the core drops these during backup; nothing reaches a sink
 	}
 	if path.Clean(entry.Path) == "." {
-		return nil // the root's own entry: the target directory keeps its metadata
+		// The root's own entry. A target that was there before the restore
+		// keeps its metadata.
+		if !s.owned || entry.Type != ark.FileTypeDirectory {
+			return nil
+		}
+		fd := int(s.dir.Fd())
+		_ = unix.Fchown(fd, entry.UID, entry.GID)
+		writeXattrs(fd, entry.Xattrs)
+		// First in, so Close sets its mode and mtime last, after its children.
+		s.dirs = append(s.dirs, dirMeta{path: ".", mode: entry.Mode, modTime: entry.ModTime})
+		return nil
 	}
 	parent, name, err := s.parent(entry.Path, true)
 	if err != nil {
@@ -294,6 +320,7 @@ func (s *fileSink) Close() error {
 		_ = unix.Close(fd)
 	}
 	s.dirs = nil
+	s.owned = false
 	if s.dir != nil {
 		_ = s.dir.Close()
 		s.dir = nil

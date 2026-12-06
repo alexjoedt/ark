@@ -178,6 +178,13 @@ Owners are restored when the restore may set them, usually as root. An entry oth
 directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
 program doesn't run as the user who restored it. A directory keeps them.
 
+The directory the snapshot was taken of comes back too, with its mode, owner, mtime and extended
+attributes, when the restore creates `<dest>`. A `<dest>` that already exists keeps its own, `/`
+included, and so does every `<dest>` of a restore with `--path`. Parent directories that the
+restore creates above `<dest>` get the mode 0755 under the umask. A snapshot of a build that
+stored no root directory, and one read from stdin, restores as before: `<dest>` is created with
+the mode 0755 under the umask.
+
 A device node needs the privilege to create one, usually root, and a fifo or device node needs a
 filesystem that holds them; vfat, exFAT and SMB shares don't. Otherwise the restore skips each such
 entry with a warning on stderr, restores everything else, and exits 0. `--json` lists the skipped
@@ -542,6 +549,9 @@ The host defaults to this machine's hostname, or to the daemon's own name for a 
 Restores a snapshot into `volume`. The default is the volume the snapshot came from. A missing
 volume is created. The contents of an existing one are replaced. The containers come back as for
 `docker backup`, also after a failed restore.
+
+The root directory of the volume gets the owner, mode and mtime that the snapshot stores, in a new
+volume and in a replaced one. A restore with `--path` leaves the root directory as it is.
 
 | Flag | Meaning |
 |---|---|

@@ -103,9 +103,10 @@ func (s *dockerVolumeSource) Meta() ark.SourceMeta {
 
 // Walk streams the volume's tar archive and calls fn for every entry. The
 // "data/" prefix the helper container adds is stripped from paths and from
-// hardlink targets. Fifos and devices are yielded with their type and device
-// numbers; any other tar type, and a device number beyond 32 bits, is yielded
-// as ark.FileTypeUnsupported so the core can count it.
+// hardlink targets, and the root of the volume, the entry "data/" itself, is
+// yielded as the directory ".". Fifos and devices are yielded with their type
+// and device numbers; any other tar type, and a device number beyond 32 bits,
+// is yielded as ark.FileTypeUnsupported so the core can count it.
 func (s *dockerVolumeSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 	rc, err := s.client.streamVolume(ctx, s.volume)
 	if err != nil {
@@ -125,7 +126,10 @@ func (s *dockerVolumeSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 
 		path := stripRoot(hdr.Name)
 		if path == "" {
-			continue // the root directory itself
+			if hdr.Typeflag != tar.TypeDir {
+				continue // no volume root: the daemon archives a directory
+			}
+			path = "." // the root directory itself
 		}
 
 		entry := tarEntry(hdr, path)

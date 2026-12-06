@@ -75,8 +75,8 @@ ln -s ../a.txt "$src/dir/link"
 ln "$src/a.txt" "$src/dir/hardlink"
 mkfifo "$src/dir/pipe"
 : > "$src/dir/sub/empty"
-chmod 750 "$src/dir/sub"
-touch -d '2026-01-02 03:04:05.123456789' "$src/a.txt" "$src/dir/sub"
+chmod 750 "$src/dir/sub" "$src"
+touch -d '2026-01-02 03:04:05.123456789' "$src/a.txt" "$src/dir/sub" "$src"
 
 "$ark" -r "$repo" init > /dev/null
 "$ark" -q -r "$repo" backup --source /data/src --host h --tag t "$src" > /dev/null
@@ -89,10 +89,10 @@ printf 'new\n' > "$src/new.txt"
 start
 
 # meta prints path, type, mode, size (regular files only) and mtime of every
-# entry below $1, sorted by path. The mtime of the root and of symlinks is left
-# out: ark restore sets neither.
+# entry below $1 and of $1 itself, the root directory of the snapshot, sorted
+# by path. The mtime of symlinks is left out: ark restore sets none.
 meta() {
-	(cd "$1" && find . \( -path . -o -type l \) -printf '%p %y %m\n' \
+	(cd "$1" && find . -type l -printf '%p %y %m\n' \
 		-o -type f -printf '%p %y %m %s %T@\n' -o -printf '%p %y %m %T@\n' | sort)
 }
 

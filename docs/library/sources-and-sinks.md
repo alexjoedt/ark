@@ -291,6 +291,10 @@ the restore owns, such as a directory the sink created. Any other target keeps i
 and times, and a sink without a root directory ignores the entry. `Repository.Walk` yields the
 entry the same way, first and under `./`.
 
+The `arkfs` sink applies it to a directory that its `Open` created, and sets mode and mtime in
+`Close`. The `arkdocker` sink replaces what the volume holds, so it applies owner, mode and mtime
+to the root of every volume it restores into.
+
 An entry skipped with `ark.ErrEntrySkipped` doesn't fail the restore: `RestoreResult.Skipped`
 lists one error per such entry, and every other entry is restored. `arkfs` skips a device node this
 way when the restore runs without the privilege to create one, and a fifo or device node when the

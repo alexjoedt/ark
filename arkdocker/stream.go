@@ -183,6 +183,41 @@ func (c *Client) extractVolume(ctx context.Context, volume string, r io.Reader) 
 	return nil
 }
 
+// setVolumeRoot gives the root directory of the volume the owner, mode and
+// mtime of root. The daemon sets them from a directory entry named after the
+// mount point, extracted into the directory above it: an entry "./" extracted
+// into the mount point itself is passed over.
+func (c *Client) setVolumeRoot(ctx context.Context, volume string, root ark.FileInfo) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	resp, err := c.cli.ContainerCreate(
+		ctx,
+		dockerclient.ContainerCreateOptions{Config: c.helperConfig("true"), HostConfig: volumeMount(volume)},
+	)
+	if err != nil {
+		return fmt.Errorf("arkdocker: failed to create the container that sets the root of volume %s: %w", volume, err)
+	}
+	defer c.removeContainer(resp.ID)
+
+	root.Path = "data"
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	if err := tw.WriteHeader(fileInfoToTarHeader(root)); err != nil {
+		return fmt.Errorf("arkdocker: root header: %w", err)
+	}
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("arkdocker: root archive: %w", err)
+	}
+	if _, err := c.cli.CopyToContainer(ctx, resp.ID, dockerclient.CopyToContainerOptions{
+		DestinationPath: "/",
+		Content:         &archive,
+	}); err != nil {
+		return fmt.Errorf("arkdocker: failed to set owner, mode and mtime of the root of volume %s: %w", volume, err)
+	}
+	return nil
+}
+
 // specialFiles reports which of fifo, character device and block device the
 // daemon creates in the volume. It extracts one of each through the archive
 // endpoint, the way a restore does, and looks for it afterwards: a daemon in

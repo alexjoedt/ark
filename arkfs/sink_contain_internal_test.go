@@ -401,10 +401,14 @@ func TestSinkRestoresIntoTheRootDirectory(t *testing.T) {
 	mtime := time.Unix(1e9, 0)
 	ctx := context.Background()
 	sink := openSink(t, "/")
+	if sink.(*fileSink).owned {
+		t.Fatal("the sink takes / for a directory it made, and would set its metadata")
+	}
 	for _, e := range []struct {
 		ark.FileInfo
 		content string
 	}{
+		{ark.FileInfo{Path: "./", Type: ark.FileTypeDirectory, Mode: 0o700, ModTime: mtime}, ""},
 		{ark.FileInfo{Path: rel + "/d", Type: ark.FileTypeDirectory, Mode: 0o750, ModTime: mtime}, ""},
 		{ark.FileInfo{Path: rel + "/d/f", Type: ark.FileTypeRegular, Mode: 0o640, ModTime: mtime}, "content"},
 		{ark.FileInfo{Path: rel + "/d/l", Type: ark.FileTypeSymlink, LinkDest: "f"}, ""},

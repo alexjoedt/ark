@@ -307,30 +307,37 @@ func TestRootNodeHoldsOneDirectoryNamedRoot(t *testing.T) {
 }
 
 // TestExportAndImportKeepTheRoot: the root travels as the directory entry at
-// the data prefix.
+// the data prefix, and an export of the imported snapshot writes that entry
+// again as the first export did.
 func TestExportAndImportKeepTheRoot(t *testing.T) {
 	ctx := context.Background()
+	// export returns the archive of the snapshot and its entries named data/.
+	export := func(repo *ark.Repository, id ark.SnapshotID) (*bytes.Buffer, []*tar.Header) {
+		var archive bytes.Buffer
+		if err := repo.Export(ctx, id, &archive); err != nil {
+			t.Fatalf("Export: %v", err)
+		}
+		var roots []*tar.Header
+		for tr := tar.NewReader(bytes.NewReader(archive.Bytes())); ; {
+			h, err := tr.Next()
+			if err != nil {
+				break
+			}
+			if h.Name == "data/" {
+				roots = append(roots, h)
+			}
+		}
+		return &archive, roots
+	}
+
 	repo := openRepo(t, arkmem.New())
 	snap := backupEntries(t, repo, rootedEntries(rootInfo(".")))
-	var archive bytes.Buffer
-	if err := repo.Export(ctx, snap.ID, &archive); err != nil {
-		t.Fatalf("Export: %v", err)
-	}
-	names := 0
-	for tr := tar.NewReader(bytes.NewReader(archive.Bytes())); ; {
-		h, err := tr.Next()
-		if err != nil {
-			break
-		}
-		if h.Name == "data/" && h.Typeflag == tar.TypeDir {
-			names++
-		}
-	}
-	if names != 1 {
-		t.Errorf("the archive holds %d directory entries named data/, want 1", names)
+	archive, first := export(repo, snap.ID)
+	if len(first) != 1 || first[0].Typeflag != tar.TypeDir {
+		t.Fatalf("the archive holds %d entries named data/, want 1 directory", len(first))
 	}
 	target := openRepo(t, arkmem.New())
-	imported, err := target.Import(ctx, &archive)
+	imported, err := target.Import(ctx, archive)
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
@@ -340,5 +347,8 @@ func TestExportAndImportKeepTheRoot(t *testing.T) {
 	wantRoot(t, "import", restoredEntries(t, target, imported.ID)[0])
 	if imported.Stats.DirCount != 1 {
 		t.Errorf("total_dirs is %d after the import, want 1", imported.Stats.DirCount)
+	}
+	if _, again := export(target, imported.ID); !reflect.DeepEqual(again, first) {
+		t.Errorf("the export of the imported snapshot writes the root as\n %+v, the first as\n %+v", again, first)
 	}
 }

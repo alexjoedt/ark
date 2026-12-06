@@ -60,9 +60,12 @@ Every reader of a manifest resolves the top-level node through one function, `sn
 a manifest that names neither key no longer reads as an empty snapshot.
 
 A sink written before this decision receives an entry `./` it did not expect once a source yields
-a root. The file and the docker volume source do not yield their root yet, so their snapshots stay
-rootless, and their sinks ignore the entry; yielding the root and applying it to a target the
-restore owns is a change of its own.
+a root. The file and the docker volume source yield their root. The file sink applies it to a
+directory its `Open` made and to no other, `/` included; the docker volume sink, which replaces
+what the volume holds, applies it to every volume, through a directory entry named after the mount
+point that the daemon extracts above it, since the daemon passes over an entry `./`. Both set the
+mtime after everything below the root is written. A snapshot written before the sources yielded
+their root stays rootless.
 
 `TestSnapshotStoresItsRootDirectory`, `TestReaderShowsTheStoredRoot`,
 `TestRootlessSourceStoresNoRoot`, `TestBackupRefusesARootItCannotStore`,

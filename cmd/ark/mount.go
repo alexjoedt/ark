@@ -88,7 +88,7 @@ func mountCommand() *cli.Command {
 			}
 			root := &mountRoot{layout: buildLayout(snaps), fsys: map[ark.SnapshotID]*lazyFS{}}
 			for _, s := range snaps {
-				root.fsys[s.ID] = &lazyFS{rd: rd, id: s.ID, created: s.CreatedAt}
+				root.fsys[s.ID] = &lazyFS{rd: rd, id: s.ID}
 			}
 
 			p := printer(cmd)
@@ -484,9 +484,8 @@ func dirAttr(a *fuse.Attr, perm uint32, t time.Time) {
 // serves without loading every manifest first and a snapshot that fails to
 // open fails alone. A failed open is retried at the next use.
 type lazyFS struct {
-	rd      *ark.Reader
-	id      ark.SnapshotID
-	created time.Time
+	rd *ark.Reader
+	id ark.SnapshotID
 
 	mu   sync.Mutex
 	fsys *ark.SnapshotFS
@@ -626,15 +625,10 @@ func (n *snapNode) Readdir(context.Context) (gofs.DirStream, syscall.Errno) {
 	return gofs.NewListDirStream(entries), 0
 }
 
+// Getattr of a snapshot's directory reports the root the snapshot stores, so
+// a stat of it opens the snapshot: its manifest and its root node. Listing the
+// directory above it does not.
 func (n *snapNode) Getattr(_ context.Context, _ gofs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	if n.name == "." {
-		// What SnapshotFS reports for a snapshot without a stored root,
-		// without opening it: listing the layout's snapshot directories loads
-		// no manifest. A stored root's own mode, owner and times do not show.
-		dirAttr(&out.Attr, 0o755, n.snap.created)
-		out.Ino = n.root
-		return 0
-	}
 	info, ino, err := n.stat(n.name)
 	if err != nil {
 		return errno(n.name, err)

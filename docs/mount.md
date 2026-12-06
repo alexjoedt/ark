@@ -98,6 +98,14 @@ reaches the device of your machine. Opening a fifo blocks: the kernel opens it a
 nothing writes to. A tool that reads every file, such as `diff -r` or `sha256sum`, hangs on one;
 leave fifos out, for example with `find -type f`.
 
+## Details: the directory of a snapshot
+
+The directory of a snapshot, such as `ids/<id>/`, shows the mode, owner and mtime of the directory
+the snapshot was taken of, so `cp -a` of it carries them along. A snapshot that stores no root
+directory, such as one read from stdin, shows the mode 0755 and the time of the snapshot. The
+first `stat` of a snapshot's directory opens the snapshot, so `ls -l ids/` reads from the
+repository once per snapshot.
+
 ## Details: link counts and sizes
 
 Every entry shows a link count of 1, also a file with hardlinks in the snapshot. A hardlink shares

@@ -51,13 +51,13 @@ func TestExcludeCloudFiles(t *testing.T) {
 	}
 
 	all := []string{
-		"..icloud", ".doc.pdf.icloud", ".icloud", ".icloud.txt", "cloud", "cloud/a.txt", "cloud/deep",
+		".", "..icloud", ".doc.pdf.icloud", ".icloud", ".icloud.txt", "cloud", "cloud/a.txt", "cloud/deep",
 		"cloud/deep/b.txt", "gone.txt", "icloud", "keep.txt", "sub", "sub/.x.icloud", "sub/ok.txt",
 	}
 	if got := walk(); !slices.Equal(got, all) {
 		t.Errorf("without option: %v", got)
 	}
-	want := []string{"..icloud", ".icloud", ".icloud.txt", "icloud", "keep.txt", "sub", "sub/ok.txt"}
+	want := []string{".", "..icloud", ".icloud", ".icloud.txt", "icloud", "keep.txt", "sub", "sub/ok.txt"}
 	if got := walk(WithExcludeCloudFiles()); !slices.Equal(got, want) {
 		t.Errorf("with option: %v, want %v", got, want)
 	}

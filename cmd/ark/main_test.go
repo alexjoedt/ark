@@ -1299,7 +1299,8 @@ func TestRepairIndex(t *testing.T) {
 		}
 		return res
 	}
-	if res := repair(0); res.PacksIndexed != 2 || res.BlobsIndexed != 2 || res.UnreadablePacks == nil {
+	// One chunk, the node of the top-level entries and the root node.
+	if res := repair(0); res.PacksIndexed != 2 || res.BlobsIndexed != 3 || res.UnreadablePacks == nil {
 		t.Fatalf("healthy repository: %+v", res)
 	}
 

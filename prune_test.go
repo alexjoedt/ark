@@ -64,9 +64,10 @@ func TestPruneSweepsBothNamespaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
-	// One orphaned chunk and one orphaned tree node.
-	if result.BlobsRemoved != 2 {
-		t.Errorf("prune removed %d objects, want 2", result.BlobsRemoved)
+	// One orphaned chunk, the orphaned node of the top-level entries and the
+	// root node that named it.
+	if result.BlobsRemoved != 3 {
+		t.Errorf("prune removed %d objects, want 3", result.BlobsRemoved)
 	}
 
 	vr, err := repo.Verify(ctx, second.ID)
