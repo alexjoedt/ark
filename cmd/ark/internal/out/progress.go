@@ -2,12 +2,13 @@ package out
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/alexjoedt/ark"
@@ -26,7 +27,9 @@ type Progress struct {
 	once  sync.Once
 	stop  chan struct{}
 	done  chan struct{}
-	drawn []int // columns of each line of the block on screen, owned by spin
+	wmu   sync.Mutex // serialises writes to the terminal, guards drawn
+	drawn []int      // columns of each line of the block on screen
+	frame string     // spinner frame of the last draw
 
 	mu     sync.Mutex
 	last   ark.ProgressEvent
@@ -47,6 +50,10 @@ type phaseSeen struct {
 	first, last int
 	at          time.Duration
 }
+
+// block is the live block now drawn, if any. A process draws one at a time,
+// and every Printer routes its lines above it.
+var block atomic.Pointer[Progress]
 
 var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -75,6 +82,7 @@ func (p *Printer) Progress(label string) *Progress {
 		pr.live = true
 		pr.stop = make(chan struct{})
 		pr.done = make(chan struct{})
+		block.Store(pr)
 		go pr.spin()
 	}
 	return pr
@@ -102,7 +110,11 @@ func (pr *Progress) handle(ev ark.ProgressEvent) {
 		return
 	case m.Verbose:
 		if ev.CurrentPath != "" {
-			fmt.Fprintf(pr.p.stderr, "%s %s\n", ev.Phase, printable(ev.CurrentPath))
+			path := ev.CurrentPath
+			if pr.p.ttyErr {
+				path = EscapeName(path)
+			}
+			fmt.Fprintf(pr.p.stderr, "%s %s\n", ev.Phase, path)
 		} else if !seen || ev.Phase != prev.Phase {
 			fmt.Fprintln(pr.p.stderr, Line(ev))
 		}
@@ -173,20 +185,54 @@ func (pr *Progress) spin() {
 	for i := 0; ; i++ {
 		select {
 		case <-pr.stop:
+			pr.wmu.Lock()
 			fmt.Fprint(pr.p.stderr, pr.erase(pr.p.termWidth()))
+			pr.drawn = pr.drawn[:0]
+			pr.wmu.Unlock()
 			return
 		case <-t.C:
-			w := pr.p.termWidth()
-			lines := pr.lines(frames[i%len(frames)], w, time.Since(pr.start))
-			// Autowrap is off while the block is written, so a line the rune
-			// count underestimates (wide runes) is clipped, not wrapped.
-			fmt.Fprint(pr.p.stderr, pr.erase(w)+"\033[?7l"+strings.Join(lines, "\n")+"\033[?7h")
-			pr.drawn = pr.drawn[:0]
-			for _, l := range lines {
-				pr.drawn = append(pr.drawn, min(utf8.RuneCountInString(l), w))
-			}
+			pr.wmu.Lock()
+			pr.draw(frames[i%len(frames)])
+			pr.wmu.Unlock()
 		}
 	}
+}
+
+// draw replaces the block on screen with a fresh one; wmu is held.
+func (pr *Progress) draw(frame string) {
+	pr.frame = frame
+	w := pr.p.termWidth()
+	lines := pr.lines(frame, w, time.Since(pr.start))
+	// Autowrap is off while the block is written, so a line the rune
+	// count underestimates (wide runes) is clipped, not wrapped.
+	fmt.Fprint(pr.p.stderr, pr.erase(w)+"\033[?7l"+strings.Join(lines, "\n")+"\033[?7h")
+	pr.drawn = pr.drawn[:0]
+	for _, l := range lines {
+		pr.drawn = append(pr.drawn, min(utf8.RuneCountInString(l), w))
+	}
+}
+
+// Write prints b as lines to stderr above the block: the block is erased,
+// b stays on screen, and the block is drawn again below it. Without
+// a drawn block it writes plainly. A final newline is added when b lacks one.
+func (pr *Progress) Write(b []byte) (int, error) {
+	pr.wmu.Lock()
+	defer pr.wmu.Unlock()
+	redraw := len(pr.drawn) > 0
+	if redraw {
+		fmt.Fprint(pr.p.stderr, pr.erase(pr.p.termWidth()))
+		pr.drawn = pr.drawn[:0]
+		defer pr.draw(pr.frame)
+	}
+	if _, err := pr.p.stderr.Write(b); err != nil {
+		return 0, err
+	}
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		if _, err := io.WriteString(pr.p.stderr, "\n"); err != nil {
+			return 0, err
+		}
+	}
+	return len(b), nil
 }
 
 // erase moves the cursor to the first line of the drawn block and clears to
@@ -376,6 +422,7 @@ func (pr *Progress) stopSpinner() {
 		if pr.live {
 			close(pr.stop)
 			<-pr.done
+			block.CompareAndSwap(pr, nil)
 		}
 	})
 }
@@ -416,11 +463,12 @@ func Line(ev ark.ProgressEvent) string {
 	return strings.Join(append([]string{string(ev.Phase)}, countParts(ev, false)...), " ")
 }
 
-// printable replaces control characters, which would move the cursor or
-// start an escape sequence, and invalid UTF-8 with a placeholder.
+// printable replaces the characters unsafeRune rejects, which would move the
+// cursor, start an escape sequence or reorder the text, and invalid UTF-8 with
+// a placeholder.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unsafeRune(r) {
 			return '?'
 		}
 		return r

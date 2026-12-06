@@ -78,6 +78,13 @@ The password comes from the first source that is set:
 | 5 | a prompt, on a terminal only | every command asks once, `ark init` twice |
 
 - A file or command output loses one trailing `\n` or `\r\n`.
+- A password file that group or others can read, mode `0644` for example, gets a warning on stderr
+  and is still read. Only the warning for others advises `chmod 600`; a file only its group can
+  read, such as `root:backup 0640` for a service user, gets a warning without it. `--quiet` hides
+  it. It applies to every file source: `--password-file`, `ARK_PASSWORD_FILE`, a profile's
+  `password-file`, and `--new-password-file`. Docker and Kubernetes secret files are `0444` or
+  `0644` by default, so they trigger it; set a `mode` of `0400` on the secret where you can. An
+  `--env-file` is not checked for readability.
 - A command runs with `sh -c` and shares stdin and stderr. A non-zero exit fails the ark command.
 - A file and a command on the same level conflict. Exit 2.
 - Without a source and without a terminal, a command exits 2.
@@ -111,9 +118,25 @@ are the same.
 | `--json`, `-j` | machine-readable output on stdout, logs on stderr |
 | `--verbose`, `-v` | debug logs and progress per file |
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
-| `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins |
+| `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
 | `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0 |
 | `--concurrency N` | the most repository operations at a time; default twice the CPU count |
+
+### Env file
+
+An env file can set `ARK_PASSWORD_COMMAND`, so ark refuses one that someone else could have
+written. A missing file, a file that doesn't parse, and the files below exit 2 before any variable
+is set:
+
+- a file writable by the group or by others
+- a file owned by someone other than you or root
+- an entry with a NUL byte in its value
+
+Under `sudo`, you're root, so the env file must belong to root: a file of the user who ran `sudo`
+is refused. A file on a file system without Unix permissions, such as FAT, exFAT, or SMB, reports
+every file as writable by all and is refused, and so is a file mounted into a container from a host
+user other than the container's. Copy the file to a Unix file system you own instead.
+`/dev/null` and other character devices skip the check.
 
 ## Environment variables
 
@@ -201,5 +224,13 @@ it was read, or was swapped before it was opened, is left out or stored as far a
 `backup` prints one `warning: <path>: <reason>` line per entry on stderr, also with `--json`
 and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it saw such
 entries prints the same lines before its error. `restore` with skipped entries still exits 0.
+
+Ctrl-C, SIGTERM and SIGHUP, which a dropped ssh session sends, stop the command the same way: it
+releases its lock, `docker` restarts the containers it stopped, and ark exits 1. `mount` unmounts
+and exits 0. A second Ctrl-C or SIGTERM quits at once. A second SIGHUP changes nothing: a dropped
+session sends more than one. Started with SIGHUP ignored, as `nohup` does, ark keeps running
+through it. When the reader of stdout or stderr goes away, as in `ark export ID | head`, the
+command stops the same way and exits 1 without an error line. A command that had already failed
+with an exit code of its own keeps that code.
 
 [Troubleshooting](../troubleshooting.md) lists the common errors by message.

@@ -175,6 +175,33 @@ func TestProgressBlockOnTerminal(t *testing.T) {
 	}
 }
 
+func TestProgressLinesStayAboveTheBlock(t *testing.T) {
+	p, _, se := newTest(Mode{}, "")
+	p.SetTTY(true)
+	pr := p.Progress("backup")
+	pr.Func()(ark.ProgressEvent{Operation: ark.OperationBackup, Phase: ark.PhaseStore, FilesDone: 1, FilesTotal: 2})
+	pr.wmu.Lock()
+	pr.draw("⠋")
+	pr.wmu.Unlock()
+	pr.Write([]byte("level=WARN msg=log\n"))
+	p.Warnf("note")
+	pr.Done(R("snapshot", "x"))
+	rest := se.String()
+	for _, line := range []string{"level=WARN msg=log\n", "warning: note\n"} {
+		before, after, ok := strings.Cut(rest, line)
+		if !ok {
+			t.Fatalf("line %q missing or out of order: %q", line, rest)
+		}
+		if !strings.HasSuffix(before, "\r\033[2A\033[J") {
+			t.Fatalf("block not erased before %q: %q", line, before)
+		}
+		if !strings.HasPrefix(after, "\033[?7l") {
+			t.Fatalf("block not drawn again below %q: %q", line, after)
+		}
+		rest = after
+	}
+}
+
 func TestProgressBlockLines(t *testing.T) {
 	p, _, _ := newTest(Mode{}, "")
 	p.SetTTY(true)
@@ -498,24 +525,24 @@ func TestConfirm(t *testing.T) {
 	}
 
 	p, _, _ := newTest(Mode{Yes: true}, "")
-	if err := p.Confirm("delete"); err != nil {
+	if err := p.Confirm(t.Context(), "delete"); err != nil {
 		t.Fatalf("--yes: %v", err)
 	}
 
 	p, _, _ = newTest(Mode{}, "y\n")
-	if err := p.Confirm("delete"); !errors.Is(err, errUsage(err)) {
+	if err := p.Confirm(t.Context(), "delete"); !errors.Is(err, errUsage(err)) {
 		t.Fatalf("no terminal must be a usage error, got %v", err)
 	}
 	p, _, _ = newTest(Mode{JSON: true}, "y\n")
 	p.SetTTY(true)
-	if code, _ := exitcode.Of(p.Confirm("delete")); code != exitcode.Usage {
+	if code, _ := exitcode.Of(p.Confirm(t.Context(), "delete")); code != exitcode.Usage {
 		t.Fatal("--json without --yes must be a usage error")
 	}
 
 	for in, want := range map[string]error{"y\n": nil, "YES\n": nil, "n\n": ErrDeclined, "\n": ErrDeclined, "": ErrDeclined} {
 		tp, _, se := newTest(Mode{}, in)
 		tp.SetTTY(true)
-		err := tp.Confirm("delete 3 snapshots")
+		err := tp.Confirm(t.Context(), "delete 3 snapshots")
 		if !errors.Is(err, want) {
 			t.Errorf("input %q: got %v, want %v", in, err, want)
 		}

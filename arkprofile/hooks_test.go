@@ -103,6 +103,27 @@ func TestHooksSeeTheEnvironmentAndDirectory(t *testing.T) {
 	}
 }
 
+func TestHooksDoNotSeeSecrets(t *testing.T) {
+	secrets := []string{"ARK_PASSWORD", "ARK_NEW_PASSWORD", "ARK_SFTP_PASSWORD", "ARK_SFTP_KEY_PASSPHRASE"}
+	for _, name := range secrets {
+		t.Setenv(name, "hunter2")
+	}
+	t.Setenv("ARK_PASSWORD_FILE", "/run/secret")
+	t.Setenv("ARK_OTHER", "kept")
+	t.Setenv("BACKUP_PW", "hunter2")
+	var out bytes.Buffer
+	const script = `env | grep -E '^ARK_(COMMAND|OTHER|PASSWORD|NEW_PASSWORD|SFTP_PASSWORD|SFTP_KEY_PASSPHRASE|PASSWORD_FILE|PROFILE)=|hunter2' | sort`
+	h := arkprofile.Hooks{RunBefore: script}
+	env := arkprofile.HookEnv{Profile: "docs", Command: "backup", Output: &out, Secrets: []string{"BACKUP_PW"}}
+	if err := h.Run(t.Context(), env, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	want := "ARK_COMMAND=backup\nARK_OTHER=kept\nARK_PASSWORD_FILE=/run/secret\nARK_PROFILE=docs\n"
+	if out.String() != want {
+		t.Errorf("hook saw %q, want %q", out.String(), want)
+	}
+}
+
 func TestHooksStopWhenTheContextIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)

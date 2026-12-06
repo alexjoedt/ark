@@ -12,7 +12,9 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
+	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	"github.com/urfave/cli/v3"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -122,8 +124,10 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 	case insecure.label != "":
 		return ark.NoPassword(), nil
 	case from.layer == "profile":
+		warnReadablePasswordFile(cmd, pp.PasswordFile)
 		return profilePassword(prof)
 	case from.file != "":
+		warnReadablePasswordFile(cmd, from.file)
 		pw, err := readPasswordFile(from.file)
 		if err != nil {
 			return ark.Password{}, err
@@ -139,8 +143,7 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 		return ark.NewPassword(os.Getenv(s.envVar)), nil
 	}
 
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		flags := "--" + s.fileFlag
 		if s.commandFlag != "" {
 			flags += ", --" + s.commandFlag
@@ -153,12 +156,12 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 			s.insecureFlag,
 		)
 	}
-	pw, err := promptPassword(fd, "Enter "+s.prompt+": ")
+	pw, err := promptPassword(ctx, os.Stdin, "Enter "+s.prompt+": ")
 	if err != nil {
 		return ark.Password{}, err
 	}
 	if confirm {
-		again, err := promptPassword(fd, "Repeat "+s.prompt+": ")
+		again, err := promptPassword(ctx, os.Stdin, "Repeat "+s.prompt+": ")
 		if err != nil {
 			return ark.Password{}, err
 		}
@@ -167,6 +170,28 @@ func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool
 		}
 	}
 	return ark.NewPassword(pw), nil
+}
+
+// warnReadablePasswordFile warns on stderr about a password file that group
+// or others can read. It still gets read: Docker and Kubernetes secret files
+// are 0444 or 0644 by default. Only the warning for others advises chmod 600:
+// a file readable by its group, root:backup 0640 for a service user, is often
+// meant to be. A path that is not a regular file, such as /dev/stdin, is not
+// checked.
+func warnReadablePasswordFile(cmd *cli.Command, path string) {
+	if path == "" {
+		return
+	}
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	switch perm := fi.Mode().Perm(); {
+	case perm&0o004 != 0:
+		printer(cmd).Warnf("password file %s is readable by others (mode %04o), run chmod 600 on it", path, perm)
+	case perm&0o040 != 0:
+		printer(cmd).Warnf("password file %s is readable by its group (mode %04o)", path, perm)
+	}
 }
 
 // readPasswordFile reads the file as a profile's password-file is read; an
@@ -200,17 +225,37 @@ func runPasswordCommand(ctx context.Context, command string) (string, error) {
 	return pw, nil
 }
 
-func promptPassword(fd int, prompt string) (string, error) {
+// promptPassword reads a password with echo off. A cancelled ctx, as the
+// first Ctrl-C, returns at once: the read does not end on SIGINT, and a
+// second Ctrl-C would kill ark with echo still off. Echo is switched off and
+// back on here, around a read that ends with ctx, so no path leaves it off.
+func promptPassword(ctx context.Context, tty *os.File, prompt string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	fd := int(tty.Fd())
+	saved, err := unix.IoctlGetTermios(fd, getTermios)
+	if err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	noEcho := *saved
+	noEcho.Lflag &^= unix.ECHO
+	noEcho.Lflag |= unix.ICANON | unix.ISIG
+	noEcho.Iflag |= unix.ICRNL
+	if err := unix.IoctlSetTermios(fd, setTermios, &noEcho); err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
 	fmt.Fprint(os.Stderr, prompt)
-	b, err := term.ReadPassword(fd)
+	pw, err := out.ReadLine(ctx, tty)
+	err = errors.Join(err, unix.IoctlSetTermios(fd, setTermios, saved))
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return "", fmt.Errorf("read password: %w", err)
 	}
-	if len(b) == 0 {
+	if pw == "" {
 		return "", exitcode.Usagef("empty password")
 	}
-	return string(b), nil
+	return pw, nil
 }
 
 func keyCommand() *cli.Command {

@@ -69,13 +69,13 @@ func verifyCommand() *cli.Command {
 				return nil
 			}
 			for _, b := range res.BrokenEntries {
-				p.Linef("%s", b)
+				p.Linef("%s", p.Text(b))
 			}
 			if !res.OK {
 				return exitcode.Verify(fmt.Errorf("snapshot %s: %d missing, %d corrupt chunks, %d broken hardlinks",
 					res.SnapshotID, len(res.MissingChunks), len(res.CorruptChunks), len(res.BrokenEntries)))
 			}
-			p.Linef("snapshot %s ok, %d chunks", res.SnapshotID, res.ChunksChecked)
+			p.Linef("snapshot %s ok, %d chunks", p.Name(string(res.SnapshotID)), res.ChunksChecked)
 			return nil
 		},
 	}

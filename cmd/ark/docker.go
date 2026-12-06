@@ -535,14 +535,14 @@ func dockerRestoreCommand() *cli.Command {
 						"containers_affected": nonNil(plan.ContainersAffected),
 					})
 				}
-				p.Linef("%s", describeRestore(snap.ID, volume, plan))
+				p.Linef("%s", p.Text(describeRestore(snap.ID, volume, plan)))
 				for _, c := range plan.ContainersAffected {
-					p.Linef("  stop and restart %s", c)
+					p.Linef("  stop and restart %s", p.Name(c))
 				}
 				return nil
 			}
 
-			if err := p.Confirm(describeRestore(snap.ID, volume, plan)); err != nil {
+			if err := p.Confirm(ctx, describeRestore(snap.ID, volume, plan)); err != nil {
 				return err
 			}
 			pr := startProgress(p, "restore "+out.ShortID(snap.ID)+" into volume "+volume)

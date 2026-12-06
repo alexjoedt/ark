@@ -2,9 +2,9 @@
 # Mounts a local repository with two snapshots and checks the mount against
 # ark restore: every snapshot's tree, mode, size and mtime, a read of a large
 # file at a random offset, the sources/ and tags/ layout with latest,
-# that SIGINT unmounts and leaves no lock behind, and that a second SIGINT
-# quits a busy mount. Linux only; needs go, fuse3 (fusermount3) and
-# /dev/fuse. Run from anywhere.
+# that SIGINT and SIGHUP unmount and leave no lock behind, and that a second
+# SIGINT quits a busy mount and a second SIGHUP does not. Linux only; needs
+# go, fuse3 (fusermount3) and /dev/fuse. Run from anywhere.
 set -eu
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -168,4 +168,32 @@ fusermount3 -u "$mnt" 2>/dev/null || true
 locks=$(ls -A "$repo/locks")
 [ -z "$locks" ] || bad "locks left after quitting a busy mount: $locks"
 if [ "$fail" = "$before" ]; then echo "ok: a second SIGINT quits a busy mount"; fi
+
+# A dropped ssh session sends SIGHUP: it unmounts like SIGINT.
+before=$fail
+start
+stop HUP
+[ "$code" = 0 ] || bad "ark mount exited $code after SIGHUP, want 0"
+if mountpoint -q "$mnt"; then bad "$mnt is still mounted after SIGHUP"; fi
+locks=$(ls -A "$repo/locks")
+[ -z "$locks" ] || bad "locks left after SIGHUP: $locks"
+if [ "$fail" = "$before" ]; then echo "ok: SIGHUP unmounts and leaves no lock"; fi
+
+# The session sends SIGHUP twice, the kernel and the shell: a busy mount keeps
+# serving through both and unmounts once it is free.
+before=$fail
+start
+exec 3< "$series/latest/a.txt"
+kill -HUP "$pid"
+sleep 1
+kill -HUP "$pid"
+sleep 1
+kill -0 "$pid" 2>/dev/null || bad "busy mount exited after a second SIGHUP"
+exec 3<&-
+stop HUP
+[ "$code" = 0 ] || bad "ark mount exited $code after the mount was free, want 0"
+if mountpoint -q "$mnt"; then bad "$mnt is still mounted after the second SIGHUP"; fi
+locks=$(ls -A "$repo/locks")
+[ -z "$locks" ] || bad "locks left after the second SIGHUP: $locks"
+if [ "$fail" = "$before" ]; then echo "ok: a second SIGHUP does not quit a busy mount"; fi
 [ "$fail" = 0 ]

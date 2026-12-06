@@ -66,12 +66,14 @@ sources/
 
 ## Unmount
 
-Press Ctrl-C in the shell that runs `ark mount`.
+Press Ctrl-C in the shell that runs `ark mount`. SIGTERM and SIGHUP, which a dropped ssh session
+sends, unmount the same way.
 
 If a process still uses the mount, for example a shell whose working directory is inside it, ark
 keeps serving and tries again every second. Leave the directory, and the unmount goes through. A
 second Ctrl-C, or SIGTERM, quits at once with exit code 1 and leaves the mount point for you to
-unmount by hand.
+unmount by hand. A second SIGHUP doesn't: after a dropped session ark keeps trying until the mount
+is free.
 
 ## Mount and prune
 
@@ -95,6 +97,14 @@ minor number. A device number the kernel can't hold (on Linux a major above 4095
 reaches the device of your machine. Opening a fifo blocks: the kernel opens it as a pipe that
 nothing writes to. A tool that reads every file, such as `diff -r` or `sha256sum`, hangs on one;
 leave fifos out, for example with `find -type f`.
+
+## Details: link counts and sizes
+
+Every entry shows a link count of 1, also a file with hardlinks in the snapshot. A hardlink shares
+the inode of its target, but nothing in the mount says the file has several links. `cp -a` out of
+the mount therefore makes independent copies. To keep hardlinks, restore with `ark restore`. Every
+entry reports its size in 512-byte blocks, the same on every platform. `du` therefore counts a
+hardlinked file once per name, so its total can exceed what `ark restore` writes.
 
 ## Details: directory names
 

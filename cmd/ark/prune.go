@@ -30,7 +30,7 @@ func pruneCommand() *cli.Command {
 			defer repo.Close()
 			dryRun := cmd.Bool("dry-run")
 			if !dryRun {
-				if err := printer(cmd).Confirm("delete unreferenced packs"); err != nil {
+				if err := printer(cmd).Confirm(ctx, "delete unreferenced packs"); err != nil {
 					return err
 				}
 			}

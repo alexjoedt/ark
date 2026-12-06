@@ -31,14 +31,15 @@ const envCLIChild = "ARK_TEST_CLI_CHILD"
 
 // TestMain runs every test without a password: argon2id costs a noticeable
 // fraction of a second per run. Password tests clear the variable. Stdin is
-// not a terminal, so no test ever prompts.
+// not a terminal, so no test ever prompts. A CLI child inherits the
+// variables from the test that starts it, which may clear them.
 func TestMain(m *testing.M) {
-	os.Setenv("ARK_INSECURE_NO_PASSWORD", "1")
-	os.Unsetenv("ARK_CPUPROFILE")
-	os.Unsetenv("ARK_MEMPROFILE")
 	if os.Getenv(envCLIChild) != "" {
 		os.Exit(run(os.Args))
 	}
+	os.Setenv("ARK_INSECURE_NO_PASSWORD", "1")
+	os.Unsetenv("ARK_CPUPROFILE")
+	os.Unsetenv("ARK_MEMPROFILE")
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {
 		panic(err)
@@ -501,6 +502,11 @@ func TestExportImportRoundTrip(t *testing.T) {
 	}
 	if fi, err := os.Stat(file); err != nil || fi.Size() != int64(len(tarball)) {
 		t.Fatalf("file %v, size %d, want %d", err, fi.Size(), len(tarball))
+	}
+	if _, err := os.Stat(os.DevNull); err == nil {
+		if code, out := runCapture(t, "-r", repo, "export", snap.ID, os.DevNull); code != 0 {
+			t.Fatalf("export to %s: exit %d, %q", os.DevNull, code, out)
+		}
 	}
 	if code, _ := runCapture(t, "-r", repo, "export", "nope", file); code != 4 {
 		t.Fatalf("export unknown id: exit %d, want 4", code)

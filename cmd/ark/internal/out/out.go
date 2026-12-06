@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -30,16 +31,18 @@ type Printer struct {
 	stdin  io.Reader
 	tty    bool // stderr and stdin are terminals: prompts are allowed
 	live   bool // stderr and stdout are terminals: the live display is allowed
-	ttyOut bool // stdout is a terminal: results carry a label
+	ttyOut bool // stdout is a terminal: results carry a label, cells are escaped
+	ttyErr bool // stderr is a terminal: lines are escaped
 	width  func() int
 }
 
 // New builds a Printer on the process streams.
 func New(mode Mode) *Printer {
-	p := NewWriter(mode, os.Stdout, os.Stderr, os.Stdin)
+	p := NewWriter(mode, Stdout, Stderr, os.Stdin)
 	p.tty = term.IsTerminal(int(os.Stderr.Fd())) && term.IsTerminal(int(os.Stdin.Fd()))
 	p.ttyOut = term.IsTerminal(int(os.Stdout.Fd()))
-	p.live = p.ttyOut && term.IsTerminal(int(os.Stderr.Fd()))
+	p.ttyErr = term.IsTerminal(int(os.Stderr.Fd()))
+	p.live = p.ttyOut && p.ttyErr
 	p.width = func() int {
 		w, _, err := term.GetSize(int(os.Stderr.Fd()))
 		if err != nil || w <= 0 {
@@ -98,7 +101,7 @@ func (p *Printer) Infof(format string, args ...any) {
 	if p.mode.Quiet || p.mode.JSON {
 		return
 	}
-	fmt.Fprintf(p.stderr, format+"\n", args...)
+	p.errLinef(format, args...)
 }
 
 // Notef writes a line to stderr unless --quiet is set. Unlike Infof it
@@ -107,7 +110,7 @@ func (p *Printer) Notef(format string, args ...any) {
 	if p.mode.Quiet {
 		return
 	}
-	fmt.Fprintf(p.stderr, format+"\n", args...)
+	p.errLinef(format, args...)
 }
 
 // Warnf writes a line to stderr unless --quiet is set. Warnings are for
@@ -119,7 +122,20 @@ func (p *Printer) Warnf(format string, args ...any) {
 // WarnAlwaysf writes a warning line to stderr in every mode. It is for the
 // warnings that explain a non-zero exit status, which --quiet must not hide.
 func (p *Printer) WarnAlwaysf(format string, args ...any) {
-	fmt.Fprintf(p.stderr, "warning: "+format+"\n", args...)
+	p.errLinef("warning: "+format, args...)
+}
+
+// errLinef writes a line to stderr, escaped per line on a terminal.
+func (p *Printer) errLinef(format string, args ...any) {
+	s := fmt.Sprintf(format, args...)
+	if p.ttyErr {
+		s = EscapeLines(s)
+	}
+	if pr := block.Load(); pr != nil {
+		_, _ = pr.Write([]byte(s + "\n"))
+		return
+	}
+	fmt.Fprintln(p.stderr, s)
 }
 
 // Linef writes a line of human output to stdout. Nothing is written with
@@ -143,17 +159,26 @@ func (p *Printer) Result(label, value string) {
 }
 
 // Table writes an aligned table to stdout, header first. An empty header
-// renders a key-value block.
+// renders a key-value block. On a terminal every cell goes through EscapeText.
 func (p *Printer) Table(header []string, rows [][]string) {
 	if p.mode.JSON {
 		return
 	}
 	w := tabwriter.NewWriter(p.stdout, 0, 0, 2, ' ', 0)
+	line := func(cells []string) {
+		if p.ttyOut {
+			cells = slices.Clone(cells)
+			for i, c := range cells {
+				cells[i] = EscapeText(c)
+			}
+		}
+		fmt.Fprintln(w, strings.Join(cells, "\t"))
+	}
 	if len(header) > 0 {
-		fmt.Fprintln(w, strings.Join(header, "\t"))
+		line(header)
 	}
 	for _, r := range rows {
-		fmt.Fprintln(w, strings.Join(r, "\t"))
+		line(r)
 	}
 	_ = w.Flush()
 }

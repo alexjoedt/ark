@@ -45,6 +45,9 @@ ark init [--chunk-min SIZE] [--chunk-avg SIZE] [--chunk-max SIZE]
 Writes the repository config and a key file sealed with the password.
 
 - Fails if the repository directory, local or over SFTP, exists and isn't empty.
+- Without a password (`--insecure-no-password`, the profile key, or the variable) it creates the
+  repository and warns on stderr that anyone with access to the storage can read it. `--quiet`
+  hides the warning; `--json` output doesn't change.
 - The chunk sizes default to 256KiB, 1MiB, and 4MiB. They are stored in the repository and can't
   be changed later.
 - `--chunk-avg` must be a power of two, and `--chunk-max` can be at most 64MiB.
@@ -224,6 +227,12 @@ line or paragraph separator as `\xNN`, and every backslash as `\\`. In a pipe th
 as stored. With `--json`, `path` stays and `path_raw` holds the base64 of the bytes, only for a
 name that isn't valid UTF-8; `link_dest_raw` does the same for a link target.
 
+Every other command escapes text the same way, so a repository can't steer the terminal: on a
+terminal stdout, every table cell and every line that carries source, host, tags, comment, excludes,
+labels or a lock host; on a terminal stderr, every message line, `ark: <error>` included, with the
+line breaks kept. Table cells and messages keep a backslash as one backslash. Pipes and `--json`
+carry the bytes as stored.
+
 ## find
 
 ```
@@ -351,7 +360,15 @@ ark forget --keep-last 5 --keep-tag pinned
   mount fails the run before the question, and a backup started meanwhile fails, or waits for the
   answer with `--lock-wait`.
 - **No rule.** A policy without a keep rule and without IDs exits 2. `--all` removes every
-  matching snapshot on purpose.
+  matching snapshot on purpose; it exits 2 beside a keep flag, and it ignores the forget
+  policy of a profile: `ark forget -P NAME --all` removes every snapshot in the profile's scope
+  after the prompt.
+- **Prune.** `--prune`, or `forget.prune` in a profile, runs the prune even when the policy
+  removes nothing. Then no removal question ran, so the prune asks `prune unreferenced data` as
+  `ark prune` does; `--yes` skips it, and without a terminal or with `--json` a missing `--yes`
+  exits 2 before anything is printed.
+- **JSON with `--prune`.** `forget --prune --json` prints two JSON documents, the forget result and
+  then the prune result.
 - **Nothing kept.** When the policy keeps no snapshot of one series, `forget` removes nothing, of
   no series, and exits 1 naming that series. `--dry-run` fails the same way. Only `--keep-tag` can
   cause this; every other rule keeps at least the newest snapshot of a series.

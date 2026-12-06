@@ -188,6 +188,9 @@ func withHooks(ctx context.Context, lp *loadedProfile, command string, fn func(c
 		hooks = lp.Forget.Hooks
 	}
 	env := arkprofile.HookEnv{Dir: lp.dir, Profile: lp.Name, Command: command, Output: os.Stderr}
+	if lp.PasswordEnv != "" {
+		env.Secrets = []string{lp.PasswordEnv}
+	}
 	return hooks.Run(ctx, env, fn)
 }
 

@@ -129,13 +129,14 @@ func mountCommand() *cli.Command {
 
 // unmount ends the mount after Ctrl-C. A busy mount keeps serving and the
 // unmount is retried until it succeeds or someone else unmounts: exiting
-// would leave a dead mountpoint behind. A second Ctrl-C or SIGTERM gives up
-// and returns an error. It is caught here rather than left to the runtime:
-// a process started with SIGINT ignored, as a background job of a script is,
-// gets SIG_IGN back once main's NotifyContext stops.
+// would leave a dead mountpoint behind. A second SIGINT or SIGTERM gives up
+// and returns an error; a second SIGHUP does not, a dropped ssh session sends
+// two. The signal is caught here rather than left to the runtime: a process
+// started with SIGINT ignored, as a background job of a script is, gets
+// SIG_IGN back once main's NotifyContext stops.
 func unmount(srv *fuse.Server, served <-chan struct{}, notef func(string, ...any), dir string) error {
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sig, quitSignals...)
 	defer signal.Stop(sig)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -475,6 +476,7 @@ func (d *layoutDir) Getattr(_ context.Context, _ gofs.FileHandle, out *fuse.Attr
 func dirAttr(a *fuse.Attr, perm uint32, t time.Time) {
 	a.Mode = syscall.S_IFDIR | perm
 	a.Nlink = 1
+	a.Blksize = 4096
 	a.SetTimes(&t, &t, &t)
 }
 
@@ -691,6 +693,8 @@ func fillAttr(a *fuse.Attr, info fs.FileInfo, ino uint64) {
 	a.Mode = fileMode(info.Mode())
 	a.Size = uint64(max(info.Size(), 0))
 	a.Nlink = 1
+	a.Blksize = 4096
+	a.Blocks = (a.Size + 511) / 512
 	mtime := info.ModTime()
 	a.SetTimes(&mtime, &mtime, &mtime)
 	if fi, ok := info.Sys().(ark.FileInfo); ok {

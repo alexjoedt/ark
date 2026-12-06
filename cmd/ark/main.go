@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -30,17 +31,46 @@ func main() {
 	os.Exit(run(os.Args))
 }
 
+// quitSignals stop a run as Ctrl-C does and, sent a second time, end the
+// process at once.
+var quitSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+
+// hupIgnored is set when ark started with SIGHUP ignored: Notify would undo
+// the ignore that nohup set.
+var hupIgnored = signal.Ignored(syscall.SIGHUP)
+
+// unread is notified and never read. SIGPIPE: a write to a closed stdout or
+// stderr pipe then returns EPIPE instead of killing ark before its defers
+// run, and the commands ark starts still get the default action, which an
+// ignore would hand down to them. SIGHUP: see run.
+var unread = make(chan os.Signal, 1)
+
 // run executes the CLI and returns the process exit code. Errors are
 // printed here, once, as the JSON error shape or a plain line on stderr.
 func run(args []string) int {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(unread, syscall.SIGPIPE)
+	stop := quitSignals
+	if !hupIgnored {
+		// SIGHUP stops the run as well, but stays caught afterwards: a
+		// dropped ssh session sends it twice, the kernel to the foreground
+		// job and the shell to its jobs, and the second one must not kill
+		// the cleanup the first one started.
+		signal.Notify(unread, syscall.SIGHUP)
+		stop = append(slices.Clone(stop), syscall.SIGHUP)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), stop...)
 	defer cancel()
-	// After the first signal a second one ends the process, also while a
-	// cleanup hook that ignores the cancel still runs.
+	// After the first signal a second SIGINT or SIGTERM ends the process,
+	// also while a cleanup hook that ignores the cancel still runs.
 	context.AfterFunc(ctx, cancel)
+	// A closed stdout or stderr pipe cancels the run like a signal; nobody
+	// reads what ark would print about it.
+	ctx, cancelPipe := context.WithCancel(ctx)
+	defer cancelPipe()
+	out.WatchPipe(cancelPipe)
 
 	// Load --env-file before app.Run so the flag env sources see the values.
-	err := config.PreloadEnvFile(args)
+	err := config.PreloadEnvFile(args, takesValue)
 	if err == nil {
 		err = runProfiled(ctx, args)
 	}
@@ -49,11 +79,16 @@ func run(args []string) int {
 	if pr := activeProgress.Swap(nil); pr != nil {
 		pr.Fail()
 	}
+	// A closed pipe is a failure without a line, whatever the cancelled
+	// command returned. An error with a code of its own is not the pipe's.
+	code, kind := exitcode.Of(err)
+	if out.PipeBroken() && (code == exitcode.OK || code == exitcode.Failure) {
+		return exitcode.Failure
+	}
 	if err == nil {
 		return exitcode.OK
 	}
 
-	code, kind := exitcode.Of(err)
 	switch {
 	case exitcode.IsSilent(err):
 	case jsonRequested(args):
@@ -61,7 +96,7 @@ func run(args []string) int {
 			"error": map[string]string{"code": kind, "message": err.Error()},
 		})
 	default:
-		fmt.Fprintf(os.Stderr, "ark: %s\n", err.Error())
+		fmt.Fprintf(out.Stderr, "ark: %s\n", out.ErrText(err.Error()))
 	}
 	return code
 }
@@ -79,7 +114,7 @@ func runProfiled(ctx context.Context, args []string) error {
 		if err == nil {
 			return stopErr
 		}
-		fmt.Fprintf(os.Stderr, "ark: %s\n", stopErr)
+		fmt.Fprintf(out.Stderr, "ark: %s\n", out.ErrText(stopErr.Error()))
 	}
 	return err
 }
@@ -165,6 +200,9 @@ func newApp() *cli.Command {
 		Name:    "ark",
 		Usage:   "deduplicated backups for directories and Docker volumes",
 		Version: version.GetVersion(),
+		// help, the version and usage errors: their EPIPE counts like any other
+		Writer:    out.Stdout,
+		ErrWriter: out.Stderr,
 		Flags: []cli.Flag{
 			// repo, password-file, password-command and insecure-no-password read their variables
 			// in openRepo, after the profile: a flag Source would count as set.
@@ -300,9 +338,9 @@ func newLogger(cmd *cli.Command) *slog.Logger {
 	case cmd.Bool("quiet"):
 		lvl = slog.LevelError
 	}
-	var w io.Writer = os.Stderr
+	w := out.Stderr
 	if term.IsTerminal(int(os.Stderr.Fd())) {
-		w = clearLine{w}
+		w = aboveBlock{w}
 	}
 	h := slog.NewTextHandler(w, &slog.HandlerOptions{
 		Level: lvl,
@@ -376,20 +414,54 @@ func (f changedEntryFilter) WithGroup(name string) slog.Handler {
 	return changedEntryFilter{f.Handler.WithGroup(name)}
 }
 
-// clearLine erases a spinner line before each log record.
-type clearLine struct{ w io.Writer }
+// aboveBlock prints each log record above the live progress block, so the
+// block's next redraw does not erase it.
+type aboveBlock struct{ w io.Writer }
 
-func (c clearLine) Write(b []byte) (int, error) {
-	if _, err := io.WriteString(c.w, "\r\033[K"); err != nil {
-		return 0, err
+func (a aboveBlock) Write(b []byte) (int, error) {
+	if pr := activeProgress.Load(); pr != nil {
+		return pr.Write(b)
 	}
-	return c.w.Write(b)
+	return a.w.Write(b)
 }
 
+// takesValue says whether a flag of any command takes a value, so the early
+// argument scans skip the value of --comment and the like.
+var takesValue = func() func(string) bool {
+	names := map[string]bool{}
+	var walk func(*cli.Command)
+	walk = func(c *cli.Command) {
+		for _, f := range c.Flags {
+			if v, ok := f.(interface{ TakesValue() bool }); ok && v.TakesValue() {
+				for _, n := range f.Names() {
+					names[n] = true
+				}
+			}
+		}
+		for _, sub := range c.Commands {
+			walk(sub)
+		}
+	}
+	walk(newApp())
+	return func(name string) bool { return names[name] }
+}()
+
 // jsonRequested scans the raw arguments so an error before or during flag
-// parsing still comes out in the requested shape.
+// parsing still comes out in the requested shape. --json=false asks for text,
+// the last of several wins, and a value that is no boolean changes nothing.
 func jsonRequested(args []string) bool {
-	return slices.Contains(args, "--json") || slices.Contains(args, "-j")
+	on := false
+	for _, f := range config.ScanFlags(args, takesValue) {
+		if f.Name != "json" && f.Name != "j" {
+			continue
+		}
+		if !f.HasValue {
+			on = true
+		} else if v, err := strconv.ParseBool(f.Value); err == nil {
+			on = v
+		}
+	}
+	return on
 }
 
 // repoURI is --repo, else the profile's repo, else ARK_REPOSITORY. There is
@@ -489,7 +561,7 @@ func printer(cmd *cli.Command) *out.Printer {
 
 // outputJSON writes data as indented JSON to stdout.
 func outputJSON(data any) {
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(out.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(data)
 }
