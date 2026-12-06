@@ -100,13 +100,7 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 		}
 	}
 	s.owned = err == nil
-	dir, err := os.Open(s.root)
-	if errors.Is(err, unix.EACCES) {
-		// A root to search and not to read, which is all the walk takes of it.
-		if fd, searchErr := openat(unix.AT_FDCWD, s.root, searchOnly|unix.O_DIRECTORY, 0); searchErr == nil {
-			dir, err = os.NewFile(uintptr(fd), s.root), nil
-		}
-	}
+	dir, err := openRoot(s.root, s.owned)
 	if err != nil {
 		return err
 	}
@@ -115,6 +109,26 @@ func (s *fileSink) Open(_ context.Context, meta ark.SourceMeta) error {
 	}
 	s.dir = dir
 	return nil
+}
+
+// openRoot opens the target directory root. One that Open made is opened
+// without following a symlink: the path may name something else since the
+// Mkdir, and the root's owner, mode and extended attributes must not land on
+// what a symlink put there points at. A target that was there before may be
+// a symlink to a directory.
+func openRoot(root string, made bool) (*os.File, error) {
+	nofollow := 0
+	if made {
+		nofollow = unix.O_NOFOLLOW
+	}
+	dir, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|nofollow, 0)
+	if errors.Is(err, unix.EACCES) {
+		// A root to search and not to read, which is all the walk takes of it.
+		if fd, searchErr := openat(unix.AT_FDCWD, root, searchOnly|unix.O_DIRECTORY|nofollow, 0); searchErr == nil {
+			return os.NewFile(uintptr(fd), root), nil
+		}
+	}
+	return dir, err
 }
 
 // Receive writes one filesystem entry to disk.

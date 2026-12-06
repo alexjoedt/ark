@@ -476,6 +476,42 @@ func TestMountAttributes(t *testing.T) {
 	}
 }
 
+// TestSnapshotThatDoesNotOpenKeepsItsDirectory: the layout lists a snapshot
+// whose manifest or root node cannot be read, so its directory answers a stat
+// with the attributes of a snapshot without a stored root instead of an error.
+func TestSnapshotThatDoesNotOpenKeepsItsDirectory(t *testing.T) {
+	b, err := arklocal.New(initRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := ark.Open(context.Background(), b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	rd, err := r.OpenReader(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+
+	created := time.Unix(1_700_000_000, 0)
+	missing := &lazyFS{rd: rd, id: ark.SnapshotID(strings.Repeat("0", 32)), created: created}
+	n := &snapNode{snap: missing, name: ".", root: 7}
+	var attr fuse.AttrOut
+	if errno := n.Getattr(context.Background(), nil, &attr); errno != 0 {
+		t.Fatalf("Getattr = %v, want the fallback attributes", errno)
+	}
+	if attr.Mode != syscall.S_IFDIR|0o755 || attr.Ino != 7 || attr.Mtime != uint64(created.Unix()) {
+		t.Errorf("mode %o ino %d mtime %d, want a directory 755, ino 7 and mtime %d",
+			attr.Mode, attr.Ino, attr.Mtime, created.Unix())
+	}
+	below := &snapNode{snap: missing, name: "f", root: 7}
+	if errno := below.Getattr(context.Background(), nil, &attr); errno == 0 {
+		t.Error("Getattr below a snapshot that does not open = 0, want an error")
+	}
+}
+
 // pipeSource holds a file, a fifo and the two device kinds.
 type pipeSource struct{}
 

@@ -88,7 +88,7 @@ func mountCommand() *cli.Command {
 			}
 			root := &mountRoot{layout: buildLayout(snaps), fsys: map[ark.SnapshotID]*lazyFS{}}
 			for _, s := range snaps {
-				root.fsys[s.ID] = &lazyFS{rd: rd, id: s.ID}
+				root.fsys[s.ID] = &lazyFS{rd: rd, id: s.ID, created: s.CreatedAt}
 			}
 
 			p := printer(cmd)
@@ -484,8 +484,9 @@ func dirAttr(a *fuse.Attr, perm uint32, t time.Time) {
 // serves without loading every manifest first and a snapshot that fails to
 // open fails alone. A failed open is retried at the next use.
 type lazyFS struct {
-	rd *ark.Reader
-	id ark.SnapshotID
+	rd      *ark.Reader
+	id      ark.SnapshotID
+	created time.Time
 
 	mu   sync.Mutex
 	fsys *ark.SnapshotFS
@@ -626,10 +627,21 @@ func (n *snapNode) Readdir(context.Context) (gofs.DirStream, syscall.Errno) {
 }
 
 // Getattr of a snapshot's directory reports the root the snapshot stores, so
-// a stat of it opens the snapshot: its manifest and its root node. Listing the
-// directory above it does not.
-func (n *snapNode) Getattr(_ context.Context, _ gofs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+// it opens the snapshot: its manifest and its root node. The kernel asks with
+// every lookup, so a listing of the directory above it opens each snapshot in
+// it, once per mount.
+//
+// A snapshot that does not open keeps its place in the layout: its directory
+// reads as one without a stored root, and what is below it fails. The kernel
+// caches that answer like any other.
+func (n *snapNode) Getattr(ctx context.Context, _ gofs.FileHandle, out *fuse.AttrOut) syscall.Errno {
 	info, ino, err := n.stat(n.name)
+	if err != nil && n.name == "." {
+		slog.ErrorContext(ctx, "mount: snapshot does not open", "snapshot", n.snap.id, "err", err)
+		dirAttr(&out.Attr, 0o755, n.snap.created)
+		out.Ino = n.root
+		return 0
+	}
 	if err != nil {
 		return errno(n.name, err)
 	}

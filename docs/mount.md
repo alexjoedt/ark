@@ -102,9 +102,15 @@ leave fifos out, for example with `find -type f`.
 
 The directory of a snapshot, such as `ids/<id>/`, shows the mode, owner and mtime of the directory
 the snapshot was taken of, so `cp -a` of it carries them along. A snapshot that stores no root
-directory, such as one read from stdin, shows the mode 0755 and the time of the snapshot. The
-first `stat` of a snapshot's directory opens the snapshot, so `ls -l ids/` reads from the
-repository once per snapshot.
+directory, such as one read from stdin, shows the mode 0755 and the time of the snapshot.
+
+Showing them opens the snapshot. The kernel asks for the attributes of every entry it lists, so
+the first `ls` of a directory of snapshots, such as `ids/`, reads from the repository once per
+snapshot in it. On a remote repository with many snapshots that listing takes a while; the next
+one is served from memory.
+
+A snapshot that can't be opened keeps its directory. It shows the mode 0755 and the time of the
+snapshot, and reading below it fails. `ark mount` prints the reason.
 
 ## Details: link counts and sizes
 

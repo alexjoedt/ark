@@ -388,6 +388,26 @@ func TestSinkFollowsItsRoot(t *testing.T) {
 	}
 }
 
+// TestSinkOpensTheRootItMadeWithoutFollowing: between the Mkdir in Open and
+// the open after it, the path can come to name a symlink. The root's owner,
+// mode and extended attributes must not reach what it points at, so that open
+// fails. A symlink that was there before the restore is the caller's root.
+func TestSinkOpensTheRootItMadeWithoutFollowing(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := openRoot(link, true); err == nil {
+		_ = dir.Close()
+		t.Error("openRoot followed a symlink in the place of the directory Open made")
+	}
+	dir, err := openRoot(link, false)
+	if err != nil {
+		t.Fatalf("a symlink that was there before: %v", err)
+	}
+	_ = dir.Close()
+}
+
 // TestSinkRestoresIntoTheRootDirectory: with / as its root the sink has no
 // prefix to compare a path with, and reaches an entry from the descriptor of
 // / like from any other. The entries name a temporary directory by its path
