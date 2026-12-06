@@ -3,11 +3,14 @@ package ark_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
@@ -15,17 +18,27 @@ import (
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
-// The stored repository of format version 1 (scripts/v1fixture). A build that
-// fails these tests can no longer read what version 1 wrote, or names other
-// chunks or tree nodes for the same input; the fixture is never written again
-// to make them pass. Pack, index and snapshot bytes are not compared.
+// The stored repositories of format version 1 (scripts/v1fixture), one with a
+// password and one without. A build that fails these tests can no longer read
+// what version 1 wrote, or names other chunks or tree nodes for the same
+// input. The fixture may be stored again to make them pass only before v1.1.0
+// is tagged: never after the tag. Pack, index and snapshot bytes are not
+// compared; golden_internal_test.go pins the JSON a writer emits.
 
-// copyFixture copies the stored repository into memory, only the namespaces
-// in types when any are given, so no test writes into testdata.
-func copyFixture(t *testing.T, types ...ark.HandleType) *arkmem.Backend {
+// eachFixture runs fn for every stored repository.
+func eachFixture(t *testing.T, fn func(t *testing.T, fx v1fixture.Repo)) {
+	t.Helper()
+	for _, fx := range v1fixture.Repos() {
+		t.Run(filepath.Base(fx.Dir), func(t *testing.T) { fn(t, fx) })
+	}
+}
+
+// copyFixture copies a stored repository into dst, only the namespaces in
+// types when any are given, so no test writes into testdata.
+func copyFixture[B ark.Backend](t *testing.T, fx v1fixture.Repo, dst B, types ...ark.HandleType) B {
 	t.Helper()
 	ctx := context.Background()
-	src, err := arklocal.New(v1fixture.Dir)
+	src, err := arklocal.New(fx.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +48,6 @@ func copyFixture(t *testing.T, types ...ark.HandleType) *arkmem.Backend {
 			types = append(types, typ)
 		}
 	}
-	dst := arkmem.New()
 	for _, typ := range types {
 		var names []string
 		if err := src.List(ctx, typ, func(bi ark.BlobInfo) error {
@@ -54,9 +66,9 @@ func copyFixture(t *testing.T, types ...ark.HandleType) *arkmem.Backend {
 	return dst
 }
 
-func openFixture(t *testing.T, b ark.Backend) *ark.Repository {
+func openFixture(t *testing.T, fx v1fixture.Repo, b ark.Backend) *ark.Repository {
 	t.Helper()
-	repo, err := ark.Open(context.Background(), b, ark.NewPassword(v1fixture.Password))
+	repo, err := ark.Open(context.Background(), b, fx.Password)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -105,73 +117,104 @@ func (s *entrySink) Receive(_ context.Context, fi ark.FileInfo, r io.Reader) err
 func (*entrySink) Close() error { return nil }
 
 func TestFixtureV1RestoresWhatItsSourceYielded(t *testing.T) {
-	ctx := context.Background()
-	b := copyFixture(t)
-	repo := openFixture(t, b)
-	snaps := fixtureSnapshots(t, repo)
+	eachFixture(t, func(t *testing.T, fx v1fixture.Repo) {
+		ctx := context.Background()
+		b := copyFixture(t, fx, arkmem.New())
+		repo := openFixture(t, fx, b)
+		snaps := fixtureSnapshots(t, repo)
 
-	for i, want := range v1fixture.Snapshots() {
-		snap := snaps[i]
-		if !snap.CreatedAt.Equal(want.Time) || snap.Host != v1fixture.Host ||
-			snap.SourceName != "/srv/fixture" || snap.SourceType != ark.SourceTypeFile ||
-			!slices.Equal(snap.Tags, want.Tags) || !maps.Equal(snap.Labels, v1fixture.Labels()) {
-			t.Errorf("snapshot %d: %+v", i, snap)
-		}
-
-		sink := &entrySink{}
-		res, err := repo.Restore(ctx, snap.ID, sink)
-		if err != nil {
-			t.Fatalf("restore snapshot %d: %v", i, err)
-		}
-		if len(res.Skipped) != 0 {
-			t.Errorf("restore snapshot %d skipped %v", i, res.Skipped)
-		}
-		got := make(map[string]v1fixture.File, len(sink.entries))
-		for _, f := range sink.entries {
-			f.Path = strings.TrimSuffix(f.Path, "/") // a restore names a directory with a trailing slash
-			got[f.Path] = f
-		}
-		sizes := make(map[string]int64)
-		for _, w := range want.Files {
-			sizes[w.Path] = w.Size
-		}
-		if len(got) != len(want.Files) {
-			t.Errorf("snapshot %d restored %d entries, want %d", i, len(got), len(want.Files))
-		}
-		for _, w := range want.Files {
-			g, ok := got[w.Path]
-			if !ok {
-				t.Errorf("snapshot %d: %q not restored", i, w.Path)
-				continue
+		for i, want := range v1fixture.Snapshots() {
+			snap := snaps[i]
+			if !snap.CreatedAt.Equal(want.Time) || snap.Host != v1fixture.Host ||
+				snap.SourceName != want.Meta.Name || snap.SourceType != want.Meta.Type ||
+				!slices.Equal(snap.Tags, want.Tags) || !maps.Equal(snap.Labels, want.Labels) ||
+				!slices.Equal(snap.Excludes, want.Meta.Excludes) || snap.Comment != want.Comment ||
+				snap.Stats.Warnings != want.Warnings() {
+				t.Errorf("snapshot %d: %+v", i, snap)
 			}
-			if !sameEntry(g, w, sizes) {
-				t.Errorf("snapshot %d: %q restored as\n%+v\nwant\n%+v", i, w.Path, g.FileInfo, w.FileInfo)
+
+			// A source that yields its root directory has a manifest with
+			// root, any other one with root_tree.
+			rooted := slices.ContainsFunc(want.Files, func(f v1fixture.File) bool { return f.Path == "." })
+			root, rootTree, err := ark.ManifestRoots(ctx, repo, snap.ID)
+			if err != nil || (root != "") != rooted || (rootTree != "") == rooted {
+				t.Errorf("snapshot %d: root %q, root_tree %q, %v; the source yields a root: %v",
+					i, root, rootTree, err, rooted)
+			}
+
+			sink := &entrySink{}
+			res, err := repo.Restore(ctx, snap.ID, sink)
+			if err != nil {
+				t.Fatalf("restore snapshot %d: %v", i, err)
+			}
+			if len(res.Skipped) != 0 {
+				t.Errorf("restore snapshot %d skipped %v", i, res.Skipped)
+			}
+			got := make(map[string]v1fixture.File, len(sink.entries))
+			for _, f := range sink.entries {
+				f.Path = strings.TrimSuffix(f.Path, "/") // a restore names a directory with a trailing slash
+				got[f.Path] = f
+			}
+			byPath := make(map[string]v1fixture.File, len(want.Files))
+			for _, w := range want.Files {
+				byPath[w.Path] = w
+			}
+			if len(got) != len(want.Files) {
+				t.Errorf("snapshot %d restored %d entries, want %d", i, len(got), len(want.Files))
+			}
+			for _, w := range want.Files {
+				g, ok := got[w.Path]
+				if !ok {
+					t.Errorf("snapshot %d: %q not restored", i, w.Path)
+					continue
+				}
+				if w = restored(w, byPath); !sameEntry(g, w) {
+					t.Errorf("snapshot %d: %q restored as\n%+v\nwant\n%+v", i, w.Path, g.FileInfo, w.FileInfo)
+				}
 			}
 		}
-	}
-	if snaps[1].ParentID != snaps[0].ID {
-		t.Errorf("second snapshot has parent %q, want %q", snaps[1].ParentID, snaps[0].ID)
-	}
+		if snaps[1].ParentID != snaps[0].ID || snaps[2].ParentID != "" {
+			t.Errorf("parents %q and %q, want %q and none: two series",
+				snaps[1].ParentID, snaps[2].ParentID, snaps[0].ID)
+		}
 
-	formats := map[byte]int{}
-	for _, name := range blobNames(t, repo, ark.BlobFile) {
-		formats[readBlob(t, b, repo, ark.BlobFile, name)[0]]++
-	}
-	if formats[0x02] == 0 || formats[0x03] == 0 || len(formats) != 2 {
-		t.Errorf("format bytes of the chunks: %v, want zstd (0x02) and raw (0x03) both", formats)
-	}
+		// A chunk and a tree node of each codec, so a reader that drops one
+		// fails here.
+		for _, typ := range []ark.HandleType{ark.BlobFile, ark.TreeFile} {
+			formats := map[byte]int{}
+			for _, name := range blobNames(t, repo, typ) {
+				formats[readBlob(t, b, repo, typ, name)[0]]++
+			}
+			if formats[0x02] == 0 || formats[0x03] == 0 || len(formats) != 2 {
+				t.Errorf("format bytes of the %s: %v, want zstd (0x02) and raw (0x03) both", typ, formats)
+			}
+		}
 
-	if res := mustCheck(t, repo); len(res.Errors)+len(res.Warnings) != 0 {
-		t.Errorf("check: %+v", res)
-	}
+		if res := mustCheck(t, repo); len(res.Errors)+len(res.Warnings) != 0 {
+			t.Errorf("check: %+v", res)
+		}
+	})
 }
 
-// sameEntry compares what a restore handed out with what the source yielded.
-// A hardlink comes back with the size of its target.
-func sameEntry(got, want v1fixture.File, size map[string]int64) bool {
+// restored returns want as a restore hands it out. A hardlink comes back with
+// the regular file it names, through any links between, and with that file's
+// size; a file that changed while it was read comes back without its mtime.
+func restored(want v1fixture.File, byPath map[string]v1fixture.File) v1fixture.File {
 	if want.Type == ark.FileTypeHardlink {
-		want.Size = size[want.LinkDest]
+		target := byPath[want.LinkDest]
+		for target.Type == ark.FileTypeHardlink {
+			target = byPath[target.LinkDest]
+		}
+		want.LinkDest, want.Size = target.Path, target.Size
 	}
+	if want.Changed {
+		want.ModTime = time.Time{}
+	}
+	return want
+}
+
+// sameEntry compares what a restore handed out with what it should.
+func sameEntry(got, want v1fixture.File) bool {
 	return got.Path == want.Path && got.Type == want.Type && got.Mode == want.Mode &&
 		got.UID == want.UID && got.GID == want.GID && got.Size == want.Size &&
 		got.ModTime.Equal(want.ModTime) && got.ChangeTime.Equal(want.ChangeTime) &&
@@ -180,32 +223,115 @@ func sameEntry(got, want v1fixture.File, size map[string]int64) bool {
 		maps.EqualFunc(got.Xattrs, want.Xattrs, bytes.Equal) && bytes.Equal(got.Content, want.Content)
 }
 
-func TestFixtureV1BackupStoresTheSameNames(t *testing.T) {
-	ctx := context.Background()
-	stored := openFixture(t, copyFixture(t))
-	again := openFixture(t, copyFixture(t, ark.ConfigFile, ark.KeyFile))
+// TestFixtureV1StoredObjects reads what the fixture holds beside its trees:
+// key files of version 2 under each kdf, manifests with the writer and with a
+// string in hex form, a lock and the lost-pack marker.
+func TestFixtureV1StoredObjects(t *testing.T) {
+	eachFixture(t, func(t *testing.T, fx v1fixture.Repo) {
+		ctx := context.Background()
+		b := copyFixture(t, fx, newOpCountingBackend())
+		repo := openFixture(t, fx, b)
+		snaps := fixtureSnapshots(t, repo)
 
-	storedSnaps := fixtureSnapshots(t, stored)
-	for i, s := range v1fixture.Snapshots() {
-		snap, err := again.Backup(ctx, s.Source(), s.Options()...)
-		if err != nil {
-			t.Fatalf("backup %d: %v", i, err)
+		kdf := map[string]string{v1fixture.Dir: "argon2id", v1fixture.DirNoPassword: "none"}[fx.Dir]
+		keys := objectNames(t, b, ark.KeyFile)
+		if len(keys) != 1 {
+			t.Fatalf("%d key files, want 1", len(keys))
 		}
-		want, err := ark.RootTree(ctx, stored, storedSnaps[i].ID)
-		if err != nil {
+		if kf := readObject(t, b, ark.KeyFile, keys[0]); !bytes.HasPrefix(kf, []byte(`{"version":2,"kdf":"`+kdf+`",`)) {
+			t.Errorf("key file %s, want version 2 and kdf %s", kf, kdf)
+		}
+
+		for i, snap := range snaps {
+			m, err := ark.OpenObject(ctx, repo, ark.SnapshotFile, string(snap.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.HasSuffix(m, []byte(`,"writer":"ark (devel)"}`)) {
+				t.Errorf("manifest %d does not end with the writer of an untagged build: %s", i, m)
+			}
+			if hex := `"excludes":["*.tmp","hex:63616368652fff2a"]`; i == 1 && !bytes.Contains(m, []byte(hex)) {
+				t.Errorf("manifest 1 holds no %s: %s", hex, m)
+			}
+		}
+
+		// The shared lock a backup held when its process died, read a minute
+		// after it was stored: a prune yields to it.
+		locks, err := repo.Locks(ctx)
+		if err != nil || len(locks) != 1 {
+			t.Fatalf("Locks = %+v, %v; want the one stored lock", locks, err)
+		}
+		held := locks[0].Time.Add(time.Minute)
+		ark.SetClock(repo, func() time.Time { return held })
+		locks, err = repo.Locks(ctx)
+		if err != nil || len(locks) != 1 {
+			t.Fatalf("Locks = %+v, %v; want the one stored lock", locks, err)
+		}
+		if l := locks[0]; !slices.Equal(objectNames(t, b, ark.LockFile), []string{l.ID}) || l.Exclusive ||
+			l.Stale || l.Time.Year() != 2026 || l.Hostname != v1fixture.Host || l.Username != "fixture" || l.PID != 1 {
+			t.Errorf("lock %+v", l)
+		}
+		if _, err := repo.Prune(ctx); !errors.Is(err, ark.ErrRepoLocked) {
+			t.Errorf("Prune under the stored lock = %v, want ErrRepoLocked", err)
+		}
+		ark.SetClock(repo, time.Now)
+
+		// The marker, and a backup that sees it: one that takes its only file
+		// unread from the parent loads the data index while the marker is
+		// stored, and does not once it is gone.
+		marker := ark.LostPackMarker(repo)
+		if got := objectNames(t, b, ark.LostPackFile); !slices.Equal(got, []string{marker.Name}) {
+			t.Fatalf("lost-pack markers %v, want %s", got, marker.Name)
+		}
+		probe := newStatSource("probe", map[string]statFile{
+			"f": {content: "unchanged", mtime: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)},
+		})
+		mustBackup(t, repo, probe)
+		b.take()
+		mustBackup(t, repo, probe)
+		if got := b.take(); probe.opens["f"] != 1 || got["list dataindex"] == 0 {
+			t.Errorf("backup under the marker: file opened %d times, requests %v; want once and a load of "+
+				"the data index", probe.opens["f"], got)
+		}
+		if err := b.Delete(ctx, marker); err != nil {
 			t.Fatal(err)
 		}
-		got, err := ark.RootTree(ctx, again, snap.ID)
-		if err != nil {
-			t.Fatal(err)
+		mustBackup(t, repo, probe)
+		if got := b.take(); probe.opens["f"] != 1 || got["list dataindex"] != 0 {
+			t.Errorf("backup without the marker: file opened %d times, requests %v; want once and no load "+
+				"of the data index", probe.opens["f"], got)
 		}
-		if got != want {
-			t.Errorf("snapshot %d: root tree %s, the fixture stores %s", i, got, want)
+	})
+}
+
+func TestFixtureV1BackupStoresTheSameNames(t *testing.T) {
+	eachFixture(t, func(t *testing.T, fx v1fixture.Repo) {
+		ctx := context.Background()
+		stored := openFixture(t, fx, copyFixture(t, fx, arkmem.New()))
+		again := openFixture(t, fx, copyFixture(t, fx, arkmem.New(), ark.ConfigFile, ark.KeyFile))
+
+		storedSnaps := fixtureSnapshots(t, stored)
+		for i, s := range v1fixture.Snapshots() {
+			snap, err := again.Backup(ctx, s.Source(), s.Options()...)
+			if err != nil {
+				t.Fatalf("backup %d: %v", i, err)
+			}
+			want, err := ark.RootTree(ctx, stored, storedSnaps[i].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ark.RootTree(ctx, again, snap.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("snapshot %d: root tree %s, the fixture stores %s", i, got, want)
+			}
 		}
-	}
-	for _, typ := range []ark.HandleType{ark.BlobFile, ark.TreeFile} {
-		if got, want := blobNames(t, again, typ), blobNames(t, stored, typ); !slices.Equal(got, want) {
-			t.Errorf("%s names:\n%v\nthe fixture stores\n%v", typ, got, want)
+		for _, typ := range []ark.HandleType{ark.BlobFile, ark.TreeFile} {
+			if got, want := blobNames(t, again, typ), blobNames(t, stored, typ); !slices.Equal(got, want) {
+				t.Errorf("%s names:\n%v\nthe fixture stores\n%v", typ, got, want)
+			}
 		}
-	}
+	})
 }
