@@ -492,11 +492,19 @@ on a line that names the link and counts them as `broken`; with `--json` they ar
 ## check
 
 ```
-ark check
+ark check [--read-packs]
 ```
 
 Verifies every snapshot and reports missing or corrupt objects and every hardlink a restore can't
 resolve, as [`verify`](#verify) does. Exits 5 when it finds a problem.
+
+It reads the snapshots, the index, and every chunk and directory that a snapshot uses. It doesn't
+read the rest of a pack: the table at its end, or an object that no snapshot uses.
+
+- `--read-packs` also reads every pack whole and compares the SHA-256 of its bytes with its name.
+  That finds a pack with a changed byte anywhere, a pack that was cut short, and one that grew.
+  Each is reported as an error that names the pack, and the command exits 5. It reads the whole
+  repository, so on a remote repository it downloads all of it.
 
 Two findings are warnings and don't change the exit code: a pack that no index lists, which an
 unfinished backup leaves behind, and an index object that doesn't open. Prune removes both.

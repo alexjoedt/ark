@@ -303,6 +303,40 @@ func (s *objectStore) checkSuspects(ctx context.Context, result *CheckResult) er
 	return nil
 }
 
+// readPacks reads every stored pack of s whole and reports each that is not
+// named by the SHA-256 of its bytes, or that cannot be read, with one event
+// per pack. A pack that comes back damaged is asked for once more, as a
+// rebuild does: a read that came back short looks the same. Only the caller's
+// cancellation and a listing that fails are returned as an error.
+func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progress func(pack string, size int)) error {
+	space := s.space
+	names, err := s.index.names(ctx, space.packs)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		pack, err := space.readPack(ctx, s.backend, name)
+		if errors.Is(err, space.corruptErr) {
+			pack, err = space.readPack(ctx, s.backend, name)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err() //nolint:wrapcheck // the caller's own cancellation
+		case errors.Is(err, space.corruptErr):
+			result.Errors = append(result.Errors, fmt.Sprintf(
+				"%s object %s is not named by the hash of its bytes: it changed after it was stored; "+
+					"a snapshot that misses an object of it is reported on its own, "+
+					"and an index rebuild takes nothing from it",
+				space.packs, name))
+		case err != nil:
+			result.Errors = append(result.Errors, fmt.Sprintf(
+				"%s object %s was not compared with its name: %v", space.packs, name, err))
+		}
+		progress(space.packs.String()+"/"+name, len(pack))
+	}
+	return nil
+}
+
 // nameList names the first of names and counts the rest, so one finding about
 // a pack of thousands of blobs stays one line.
 func nameList(names []string) string {

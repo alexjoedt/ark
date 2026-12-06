@@ -328,7 +328,8 @@ type CheckResult struct {
 	// Errors are findings that break a snapshot or a later backup: a
 	// manifest, tree or chunk that is missing or does not open, a pack the
 	// index lists that is not stored, a pack whose own table disagrees with
-	// the index.
+	// the index. With WithCheckReadPacks also a pack that is not named by the
+	// hash of its bytes or could not be read for that.
 	Errors []string
 	// Warnings are findings that leave every snapshot intact: a pack no index
 	// lists or an index object that does not open, both of which Prune

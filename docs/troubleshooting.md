@@ -261,15 +261,30 @@ backups.
 A backup doesn't replace the damaged data on its own, because the index still lists the pack. To
 repair the snapshots, turn the damaged pack into a lost one:
 
-1. Find the damaged pack. The `sha256sum` command in
-   [Check packs without ark](format.md#check-packs-without-ark) names every pack whose content no
-   longer matches its name. It runs on the storage host, without ark and without
-   the password.
+1. Find the damaged pack. `ark check --read-packs` names every pack whose content no longer
+   matches its name. So does the `sha256sum` command in
+   [Check packs without ark](format.md#check-packs-without-ark), which runs on the storage host,
+   without ark and without the password.
 2. Move that pack out of the repository. Don't delete it yet.
 3. Follow the steps for [a pack that is gone](#missing-chunk-and-a-pack-is-gone).
 
 Every snapshot that used a chunk from that pack is affected, not only the one check named first.
 Snapshots whose original files no longer exist stay incomplete.
+
+### A pack `is not named by the hash of its bytes`
+
+Only `ark check --read-packs` reports this. A plain `ark check` reads what the snapshots use;
+`--read-packs` also reads every pack whole and compares its hash with its name. The storage
+changed the pack, cut it short, or added to it.
+
+- If check also reports a `corrupt` or `missing` object, follow the steps for
+  [`corrupt` objects](#corrupt-objects).
+- If it reports nothing else, every snapshot still restores. The damage is in a part of the pack
+  that no snapshot reads: the table at its end, or an object that no snapshot uses.
+  `ark repair index` can't read such a pack, and keeps what the index says about it.
+
+In both cases, check the storage before you trust it with new backups. The pack stays reported
+until a prune removes or repacks it.
 
 ## Cron and scripts
 

@@ -735,12 +735,30 @@ func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*Verify
 	return result, nil
 }
 
+// checkConfig holds configuration for a Check call.
+type checkConfig struct{ readPacks bool }
+
+// CheckOption configures a Check call.
+type CheckOption func(*checkConfig)
+
+// WithCheckReadPacks makes Check read every stored pack whole as well and
+// compare the SHA-256 of its bytes with its name. That finds the damage a
+// Check without it passes over, since no snapshot reads there: a changed
+// blob table, a changed blob no snapshot references, a pack that was cut
+// behind its last referenced blob or that grew. It reads every pack of the
+// repository a second time.
+func WithCheckReadPacks() CheckOption { return func(c *checkConfig) { c.readPacks = true } }
+
 // Check verifies every snapshot in the repository, reading and authenticating
 // every object they reference, and compares the index with the packs that are
 // stored. An object several snapshots share is read once and what was found
 // is reported for each of them. What it finds is in the result; the error is
 // for a check that could not run.
-func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
+func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResult, error) {
+	var cfg checkConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	progress := r.observer(OperationCheck, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
@@ -835,6 +853,20 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 	for _, s := range stores {
 		if err := s.checkSuspects(ctx, result); err != nil {
 			return nil, err
+		}
+	}
+	if cfg.readPacks {
+		var read int64
+		for _, s := range stores {
+			err := s.readPacks(ctx, result, func(pack string, size int) {
+				read += int64(size)
+				progress(ProgressEvent{
+					Phase: PhaseFetch, CurrentPath: pack, FilesDone: len(ids), FilesTotal: len(ids), BytesDone: read,
+				})
+			})
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	progress(ProgressEvent{Phase: PhaseFinalize, FilesDone: len(ids), FilesTotal: len(ids)})

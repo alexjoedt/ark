@@ -67,7 +67,7 @@ func TestCommandSurface(t *testing.T) {
 		"repair":         {},
 		"repair index":   {},
 		"verify":         {},
-		"check":          {},
+		"check":          {"read-packs"},
 		"export":         {},
 		"import":         {},
 		"unlock":         {"force"},

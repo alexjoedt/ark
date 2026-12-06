@@ -1617,3 +1617,87 @@ func TestCreateRepoDirFlushesEveryDirectoryItAddsTo(t *testing.T) {
 		t.Fatalf("createRepoDir on an existing dir = %v with %v synced, want nothing to sync", err, synced)
 	}
 }
+
+// TestCheckReadPacksReportsAPackThatDoesNotHashToItsName damages a data pack
+// where no snapshot reads. check passes it; check --read-packs exits 5 and
+// names the pack, in the text and in the JSON output.
+func TestCheckReadPacksReportsAPackThatDoesNotHashToItsName(t *testing.T) {
+	cases := []struct {
+		name string
+		// first picks the pack of the forgotten snapshot, else the other one.
+		first  bool
+		damage func(pack []byte) []byte
+	}{
+		{"last byte cut", false, func(p []byte) []byte { return p[:len(p)-1] }},
+		{"one byte appended", false, func(p []byte) []byte { return append(p, 0) }},
+		{"flipped byte in the table", false, func(p []byte) []byte { p[len(p)-10] ^= 0x01; return p }},
+		{"flipped byte in an unreferenced blob", true, func(p []byte) []byte { p[10] ^= 0x01; return p }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := initRepo(t)
+			dataPacks := func() []string {
+				packs, _ := filepath.Glob(filepath.Join(repo, "datapacks", "*", "*"))
+				return packs
+			}
+			backup := func(content string) string {
+				src := t.TempDir()
+				if err := os.WriteFile(filepath.Join(src, "f"), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				code, out := runCapture(t, "--json", "-r", repo, "backup", src)
+				var snap struct{ ID string }
+				if err := json.Unmarshal([]byte(out), &snap); err != nil || code != 0 {
+					t.Fatalf("backup: exit %d, stdout %q", code, out)
+				}
+				return snap.ID
+			}
+			gone := backup("forgotten")
+			first := dataPacks()
+			backup("kept")
+			if code, out := runCapture(t, "-r", repo, "forget", "--yes", gone); code != 0 {
+				t.Fatalf("forget: exit %d, stdout %q", code, out)
+			}
+			both := dataPacks()
+			if len(first) != 1 || len(both) != 2 {
+				t.Fatalf("fixture: data packs %v after the first backup, %v after the second", first, both)
+			}
+			victim := first[0]
+			if !c.first {
+				victim = both[1-slices.Index(both, victim)]
+			}
+			if code, out := runCapture(t, "-r", repo, "check", "--read-packs"); code != 0 {
+				t.Fatalf("check --read-packs on a sound repository: exit %d, stdout %q", code, out)
+			}
+
+			pack, err := os.ReadFile(victim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(victim, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(victim, c.damage(pack), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := runCapture(t, "-r", repo, "check"); code != 0 {
+				t.Fatalf("fixture: check without --read-packs finds the damage: exit %d, stdout %q", code, out)
+			}
+			name := "datapacks object " + filepath.Base(victim)
+			code, out := runCapture(t, "-r", repo, "check", "--read-packs")
+			if code != 5 || !strings.Contains(out, name) {
+				t.Errorf("check --read-packs: exit %d, stdout %q, want 5 and %q", code, out, name)
+			}
+			code, out = runCapture(t, "--json", "-r", repo, "check", "--read-packs")
+			var cr struct {
+				Errors []string `json:"errors"`
+			}
+			if err := json.Unmarshal([]byte(out), &cr); err != nil || code != 5 {
+				t.Fatalf("check --read-packs --json: exit %d, stdout %q", code, out)
+			}
+			if len(cr.Errors) != 1 || !strings.Contains(cr.Errors[0], name) {
+				t.Errorf("check --read-packs --json errors %q, want one naming %q", cr.Errors, name)
+			}
+		})
+	}
+}

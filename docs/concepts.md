@@ -128,7 +128,9 @@ with access to the storage can still see.
 ## Checking a repository
 
 `ark verify` reads every chunk of one snapshot and checks it. `ark check` does that for every
-snapshot and also compares the index with the packs that are stored.
+snapshot and also compares the index with the packs that are stored. `ark check --read-packs`
+also reads every pack whole and compares its hash with its name, which finds damage in the parts
+of a pack that no snapshot uses.
 
 Both read the data they check, so on a remote repository they download it. If a check reports a
 problem, [Troubleshooting](troubleshooting.md) tells you what to do.

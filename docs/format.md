@@ -662,6 +662,9 @@ cd /srv/ark && find datapacks treepacks -type f -exec sha256sum {} + |
 
 An index object, a manifest, or a lock is named differently and can't be checked this way.
 
+`ark check --read-packs` runs the same comparison through ark, from any host that opens the
+repository (see [Check](#check)).
+
 ## Index objects
 
 There is one index per blob type: `dataindex` for chunks and `treeindex` for directory nodes.
@@ -1070,6 +1073,8 @@ references through the index, and compares the index with the packs that are sto
 | a lock that doesn't open: one whose tag doesn't verify, or an old one of zero bytes | warning |
 | an aside file outside `locks/`, on a backend that can list them | warning |
 | a listing of the aside files that fails | warning |
+| a pack that isn't named by the SHA-256 of its bytes, when the packs are read | error |
+| a pack that can't be read for that comparison, when the packs are read | error |
 
 - A pack in which a referenced blob didn't open is read whole, and its own table is compared with
   the index. If they disagree, the index is wrong and the pack may be intact.
@@ -1087,8 +1092,22 @@ references through the index, and compares the index with the packs that are sto
   an index object, or a blob that a reader refuses: a build that doesn't read what is stored can't
   say whether it's sound.
 
-`Check` opens no other pack table. A changed table in a pack whose referenced blobs all open, or
-whose blobs no snapshot references, is found by `sha256sum` on the pack, not by `Check`.
+`Check` opens no other pack table. On its own it doesn't find a changed table in a pack whose
+referenced blobs all open, a changed blob that no snapshot references, or a pack that was cut
+behind its last referenced blob or that grew.
+
+**Reading the packs.** `ark check --read-packs`, in the library `WithCheckReadPacks`, finds these.
+It's off by default.
+
+- After the snapshots, `Check` lists `datapacks` and `treepacks` once more and reads every stored
+  pack whole, also one that no index lists.
+- It compares the SHA-256 of the bytes with the name of the pack, and nothing else: it opens no
+  table and no blob. A name that isn't 64 lowercase hex digits fails the comparison.
+- A pack that fails is read a second time before it's reported, because a read that came back
+  short looks the same.
+- This is on top of the reads above, so the bytes of a referenced blob are read twice.
+- The comparison needs no key. `sha256sum` on the storage host finds the same packs (see
+  [Check packs without ark](#check-packs-without-ark)).
 
 ## Repairing the index
 
