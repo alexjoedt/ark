@@ -285,3 +285,38 @@ func TestConfigNumberOutsideItsRangeIsUnsupported(t *testing.T) {
 		})
 	}
 }
+
+// A restore reports the file and chunk totals of a manifest above 2^31 exactly
+// on every build.
+func TestRestoreProgressKeepsTotalsAbove31Bits(t *testing.T) {
+	ctx := context.Background()
+	repo, id, data := numbersRepo(t)
+	const total int64 = 3000000000
+	data = setNumber(t, data, "total_files", "3000000000")
+	data = setNumber(t, data, "chunks_total", "3000000000")
+	if err := repo.putSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)}, data); err != nil {
+		t.Fatalf("putSealed: %v", err)
+	}
+
+	var files, chunks int
+	_, err := repo.Restore(ctx, id, nopSink{}, WithRestoreProgress(func(e ProgressEvent) {
+		if e.FilesTotal != 0 {
+			files++
+			if e.FilesTotal != total {
+				t.Errorf("%s event FilesTotal %d, want %d", e.Phase, e.FilesTotal, total)
+			}
+		}
+		if e.ChunksTotal != 0 {
+			chunks++
+			if e.ChunksTotal != total {
+				t.Errorf("%s event ChunksTotal %d, want %d", e.Phase, e.ChunksTotal, total)
+			}
+		}
+	}))
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if files == 0 || chunks == 0 {
+		t.Errorf("%d events with FilesTotal and %d with ChunksTotal, want some of each", files, chunks)
+	}
+}

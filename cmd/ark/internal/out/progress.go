@@ -364,7 +364,7 @@ func countsLine(ev ark.ProgressEvent, elapsed time.Duration) string {
 	}
 	if total > 0 {
 		done = min(done, total)
-		parts = append(parts, fmt.Sprintf("%d%%", done*100/total))
+		parts = append(parts, fmt.Sprintf("%d%%", int64(float64(done)*100/float64(total))))
 		if elapsed >= etaAfter && done > 0 && done < total {
 			eta := time.Duration(float64(elapsed) * float64(total-done) / float64(done))
 			parts = append(parts, "ETA "+Duration(eta.Round(time.Second)))

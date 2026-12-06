@@ -98,7 +98,7 @@ func (r *Repository) runBackup(
 		filesTotal, bytesTotal := scan.totals()
 		opts.progress(ProgressEvent{
 			Phase: PhaseStore, CurrentPath: path,
-			FilesDone: filesDone, BytesDone: bytesDone, FilesTotal: int64(filesTotal), BytesTotal: bytesTotal,
+			FilesDone: filesDone, BytesDone: bytesDone, FilesTotal: filesTotal, BytesTotal: bytesTotal,
 		})
 	}
 

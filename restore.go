@@ -10,10 +10,10 @@ import (
 )
 
 type restoreStats struct {
-	FilesRestored int
+	FilesRestored int64
 	BytesRestored int64
 	Skipped       []error
-	ChunksFetched int
+	ChunksFetched int64
 	Duration      time.Duration
 }
 
@@ -63,8 +63,8 @@ func (r *Repository) runRestore(
 	chunks, trees := r.stores()
 	fetcher := r.newChunkFetcher(ctx, chunks, newChunkCache(limit))
 	defer fetcher.close()
-	fetcher.onRead = func(read int) {
-		opts.progress(ProgressEvent{Phase: PhaseFetch, ChunksDone: int64(read), ChunksTotal: m.Stats.ChunksTotal})
+	fetcher.onRead = func(read int64) {
+		opts.progress(ProgressEvent{Phase: PhaseFetch, ChunksDone: read, ChunksTotal: m.Stats.ChunksTotal})
 	}
 
 	logger.InfoContext(ctx, "starting restore", "files", m.Stats.FileCount, "chunks", m.Stats.ChunksTotal)
@@ -91,11 +91,11 @@ func (r *Repository) runRestore(
 	opts.progress(ProgressEvent{
 		Phase:       PhaseFinalize,
 		FilesTotal:  m.Stats.FileCount,
-		FilesDone:   int64(stats.FilesRestored),
+		FilesDone:   stats.FilesRestored,
 		BytesTotal:  m.Stats.TotalSize,
 		BytesDone:   stats.BytesRestored,
 		ChunksTotal: m.Stats.ChunksTotal,
-		ChunksDone:  int64(stats.ChunksFetched),
+		ChunksDone:  stats.ChunksFetched,
 	})
 	logger.InfoContext(ctx, "restore completed",
 		"files", stats.FilesRestored,
@@ -201,7 +201,7 @@ func receive(
 ) error {
 	fe := entry.fe
 	var rd io.Reader
-	files := 0
+	var files int64
 	switch fe.Type {
 	case FileTypeRegular:
 		// The sink sees a plain reader and never learns about the CAS.
@@ -236,7 +236,7 @@ func receive(
 		Phase:       PhaseWrite,
 		CurrentPath: fe.Path,
 		FilesTotal:  m.Stats.FileCount,
-		FilesDone:   int64(stats.FilesRestored),
+		FilesDone:   stats.FilesRestored,
 		BytesTotal:  m.Stats.TotalSize,
 		BytesDone:   stats.BytesRestored,
 	})

@@ -284,7 +284,7 @@ func WithRestoreCache(bytes int64) RestoreOption {
 
 // RestoreResult is returned by Restore.
 type RestoreResult struct {
-	FilesRestored int
+	FilesRestored int64
 	BytesRestored int64
 	// Skipped holds one error per entry the sink left out with an error
 	// wrapping ErrEntrySkipped, in restore order. Each names the entry's

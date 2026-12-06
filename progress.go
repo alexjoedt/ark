@@ -58,8 +58,7 @@ const (
 // ProgressEvent describes the current progress of a repository operation.
 //
 // Every count is an int64, so a repository larger than a 32-bit int holds
-// reports the same numbers on every platform. Before the API freeze the file
-// and chunk counts were int; code that read them as int converts.
+// reports the same numbers on every platform.
 type ProgressEvent struct {
 	// Operation is the operation that emitted the event.
 	Operation Operation

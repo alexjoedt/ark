@@ -70,13 +70,13 @@ func TestVerifyingStoreRecomputesTheName(t *testing.T) {
 		if typ != BlobFile {
 			continue
 		}
-		refs := map[[sha256.Size]byte]int{}
+		refs := map[[sha256.Size]byte]int64{}
 		for _, n := range []string{wrong, name} {
 			blob, _ := parseName(n)
 			refs[blob] = 1
 		}
 		res := &VerifyResult{OK: true}
-		if err := verifyChunks(ctx, s, refs, nil, res, func(int) {}); err != nil {
+		if err := verifyChunks(ctx, s, refs, nil, res, func(int64) {}); err != nil {
 			t.Fatalf("verifyChunks: %v", err)
 		}
 		if res.OK || !slices.Equal(res.CorruptChunks, []string{wrong}) || res.ChunksChecked != 1 {
@@ -351,8 +351,8 @@ func TestVerifyDoesNotBlameTheChunkForALostIndexObject(t *testing.T) {
 	b.getErr = fmt.Errorf("%w: the index object", ErrNotFound)
 	result := &VerifyResult{OK: true}
 	blob, _ := parseName(name)
-	refs := map[[sha256.Size]byte]int{blob: 1}
-	if err := verifyChunks(ctx, chunks, refs, nil, result, func(int) {}); !errors.Is(err, b.getErr) {
+	refs := map[[sha256.Size]byte]int64{blob: 1}
+	if err := verifyChunks(ctx, chunks, refs, nil, result, func(int64) {}); !errors.Is(err, b.getErr) {
 		t.Errorf("verifyChunks returned %v, want the load error", err)
 	}
 	if !result.OK || len(result.MissingChunks) != 0 {
@@ -360,7 +360,7 @@ func TestVerifyDoesNotBlameTheChunkForALostIndexObject(t *testing.T) {
 	}
 
 	b.getErr = nil
-	if err := verifyChunks(ctx, chunks, refs, nil, result, func(int) {}); err != nil || result.ChunksChecked != 1 {
+	if err := verifyChunks(ctx, chunks, refs, nil, result, func(int64) {}); err != nil || result.ChunksChecked != 1 {
 		t.Errorf("verifyChunks after the index is back: %v, %d checked", err, result.ChunksChecked)
 	}
 }

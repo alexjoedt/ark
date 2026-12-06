@@ -17,7 +17,7 @@ const scanTick = 100 * time.Millisecond
 type backupScan struct {
 	mu         *sync.Mutex
 	done       bool
-	filesTotal int
+	filesTotal int64
 	bytesTotal int64
 
 	cancel context.CancelFunc
@@ -40,7 +40,7 @@ func startScan(ctx context.Context, src Source, opts backupOptions, mu *sync.Mut
 	ctx, cancel := context.WithCancel(ctx)
 	s := &backupScan{mu: mu, cancel: cancel}
 	s.wg.Go(func() {
-		var files int
+		var files int64
 		var bytes int64
 		last := time.Now()
 		err := rs.Rewalk(ctx, func(entry FileInfo) error {
@@ -75,20 +75,20 @@ func startScan(ctx context.Context, src Source, opts backupOptions, mu *sync.Mut
 
 // emit sends one PhaseScan event with the count so far in FilesDone and
 // BytesDone; final also sets it as the totals.
-func (s *backupScan) emit(progress ProgressFunc, files int, bytes int64, final bool) {
+func (s *backupScan) emit(progress ProgressFunc, files, bytes int64, final bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := ProgressEvent{Phase: PhaseScan, FilesDone: int64(files), BytesDone: bytes}
+	e := ProgressEvent{Phase: PhaseScan, FilesDone: files, BytesDone: bytes}
 	if final {
 		s.done, s.filesTotal, s.bytesTotal = true, files, bytes
-		e.FilesTotal, e.BytesTotal = int64(files), bytes
+		e.FilesTotal, e.BytesTotal = files, bytes
 	}
 	progress(e)
 }
 
 // totals returns the final count, zero until the scan finished. The caller
 // holds the progress mutex.
-func (s *backupScan) totals() (int, int64) {
+func (s *backupScan) totals() (int64, int64) {
 	if s == nil || !s.done {
 		return 0, 0
 	}

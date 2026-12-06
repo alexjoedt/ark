@@ -52,8 +52,8 @@ func (r *Repository) runVerify(
 	// chunk: 40 bytes per chunk, whatever the size of the data. The tree
 	// store recomputes the name of every node it reads, so a tree that opens
 	// but does not match its name fails the walk.
-	refs := make(map[[sha256.Size]byte]int)
-	total := 0
+	refs := make(map[[sha256.Size]byte]int64)
+	var total int64
 	err = walkSnapshot(ctx, trees.verifying(), m, pathFilter{}, func(err error) {
 		result.BrokenEntries = append(result.BrokenEntries, err.Error())
 	}, func(fe fileEntry) error {
@@ -68,9 +68,9 @@ func (r *Repository) runVerify(
 		return ctx.Err()
 	})
 	if err == nil {
-		err = verifyChunks(ctx, chunks, refs, settled, result, func(done int) {
+		err = verifyChunks(ctx, chunks, refs, settled, result, func(done int64) {
 			progress(ProgressEvent{
-				Phase: PhaseFetch, CurrentPath: string(snapshotID), ChunksDone: int64(done), ChunksTotal: int64(total),
+				Phase: PhaseFetch, CurrentPath: string(snapshotID), ChunksDone: done, ChunksTotal: total,
 			})
 		})
 	}
@@ -107,12 +107,12 @@ func (r *Repository) runVerify(
 func verifyChunks(
 	ctx context.Context,
 	chunks *objectStore,
-	refs map[[sha256.Size]byte]int,
+	refs map[[sha256.Size]byte]int64,
 	settled map[[sha256.Size]byte]chunkVerdict,
 	result *VerifyResult,
-	progress func(done int),
+	progress func(done int64),
 ) error {
-	done := 0
+	var done int64
 	record := func(blob [sha256.Size]byte, v chunkVerdict) {
 		switch v {
 		case chunkChecked:

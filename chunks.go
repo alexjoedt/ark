@@ -65,8 +65,8 @@ type chunkFetcher struct {
 	// countMu serialises onRead, so a progress handler is never called from
 	// two streams at once.
 	countMu sync.Mutex
-	read    int
-	onRead  func(read int)
+	read    int64
+	onRead  func(read int64)
 }
 
 // flight is one chunk wanted from a pack. done closes once data or err is set.
