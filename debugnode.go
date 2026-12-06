@@ -13,7 +13,8 @@ import (
 
 // DebugNode returns the stored tree node of the directory dir ("." for the
 // snapshot root) decoded as indented JSON, for people who inspect a
-// repository. dir is a slash-separated path of stored names; unlike the
+// repository. For the root of a snapshot that stores its root directory the
+// object also holds that entry, the one entry of the root node, as "root". dir is a slash-separated path of stored names; unlike the
 // io/fs methods it may hold bytes that are not UTF-8. A name, link target or xattr name that is not valid UTF-8 keeps
 // its bytes in a sibling *_raw field as base64. The shape may change in any
 // release.
@@ -25,8 +26,14 @@ func (s *SnapshotFS) DebugNode(dir string) ([]byte, error) {
 		return fail(err)
 	}
 	defer s.rd.leave()
-	hash := s.root
-	if normEntryPath(dir) != "" {
+	hash := s.root.TreeHash
+	var root *debugEntry
+	if normEntryPath(dir) == "" {
+		if s.rooted {
+			e := newDebugEntry(s.root)
+			root = &e
+		}
+	} else {
 		te, err := s.entryAt(dir)
 		if err != nil {
 			return fail(err)
@@ -45,8 +52,9 @@ func (s *SnapshotFS) DebugNode(dir string) ([]byte, error) {
 		entries = append(entries, newDebugEntry(te))
 	}
 	return json.MarshalIndent(struct {
+		Root    *debugEntry  `json:"root,omitempty"`
 		Entries []debugEntry `json:"entries"`
-	}{entries}, "", "  ")
+	}{root, entries}, "", "  ")
 }
 
 type debugEntry struct {

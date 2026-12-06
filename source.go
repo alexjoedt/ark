@@ -135,6 +135,11 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 //     one trailing "/" is trimmed it equals [path.Clean] of itself and holds
 //     no ".." component, so "/a", "a//b", "./a", "a/./b" and "a/../b" are
 //     refused and "dir/" is not; a symlink's target is free text
+//   - yield the root directory itself, when the source has one, as a
+//     FileTypeDirectory entry with the path ".", at most once and at any
+//     point of the walk; the snapshot stores its mode, owner, ModTime and
+//     Xattrs. A source that yields none, as a stream does, leaves the
+//     snapshot without a root entry, and nothing is made up for it
 //   - pass open = nil for everything but regular files
 //   - for regular files, pass an open that yields at most entry.Size bytes
 //     and does no work until it is called; a walk that never calls open
@@ -185,6 +190,12 @@ type RewalkSource interface {
 // The core reconstructs each file's byte stream from the CAS and calls
 // Receive once per entry, parents before children. A FileTypeHardlink entry
 // always arrives after the entry it points at.
+//
+// The root directory's own entry arrives first, as a FileTypeDirectory entry
+// with the path "./", when the snapshot stores one and the restore is not
+// limited to some paths (WithRestorePaths). A sink applies it only to a target
+// the restore owns, such as a directory it created; any other target keeps
+// its own metadata, and a sink without a root directory ignores the entry.
 //
 // Implementations must:
 //   - validate source type in Open and return ErrIncompatibleSourceType on mismatch

@@ -152,6 +152,11 @@ The complete program is
   `ark.FileTypeHardlink` entries that name it. A hardlink to a symlink, a fifo or a device node
   is stored as a copy of that entry, since a hardlink in the tree names a regular file. A
   hardlink to another hardlink is stored with the regular file as its target.
+- **The root.** A source that has a root directory yields it too, as an
+  `ark.FileTypeDirectory` entry with the path `.`, at most once and at any point of the walk. The
+  snapshot stores its mode, owner, `ModTime` and `Xattrs`. A source that yields none, as
+  `ark.NewStreamSource` does, leaves the snapshot without a root entry; nothing is made up for it.
+  A root that isn't a directory, or a second one, fails the backup.
 - **The open function.** Pass `nil` for everything but a regular file. For a regular file, the
   function yields at most `Size` bytes and does no work until it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the
@@ -279,6 +284,12 @@ The complete program is
 | `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open` |
 
 Entries arrive in walk order: parents before children, and a hardlink after its target.
+
+The root directory's own entry arrives first, as a directory with the path `./`, when the snapshot
+stores one and the restore isn't limited with `ark.WithRestorePaths`. Apply it only to a target
+the restore owns, such as a directory the sink created. Any other target keeps its own mode, owner
+and times, and a sink without a root directory ignores the entry. `Repository.Walk` yields the
+entry the same way, first and under `./`.
 
 An entry skipped with `ark.ErrEntrySkipped` doesn't fail the restore: `RestoreResult.Skipped`
 lists one error per such entry, and every other entry is restored. `arkfs` skips a device node this

@@ -106,6 +106,9 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 	if entry.Type == ark.FileTypeUnsupported {
 		return nil // the core drops these during backup; nothing reaches a sink
 	}
+	if path.Clean(entry.Path) == "." {
+		return nil // the root's own entry: the target directory keeps its metadata
+	}
 	parent, name, err := s.parent(entry.Path, true)
 	if err != nil {
 		return fmt.Errorf("arkfs: %w", err)

@@ -130,7 +130,10 @@ func (r *Repository) runBackup(
 
 		switch entry.Type {
 		case FileTypeDirectory:
-			stats.DirCount++
+			// The root is no entry of the snapshot's tree and is not counted.
+			if normEntryPath(entry.Path) != "" {
+				stats.DirCount++
+			}
 
 		case FileTypeSymlink, FileTypeFifo, FileTypeCharDevice, FileTypeBlockDevice:
 			// no extra stats
@@ -258,11 +261,10 @@ func (r *Repository) runBackup(
 	}
 	w.stats(&stats, scannedEntries)
 
-	rootHash, err := buildTree(ctx, session.trees, scannedEntries, r.concurrency)
+	m.Root, m.RootTree, err = storeSnapshotTree(ctx, session.trees, scannedEntries, r.concurrency)
 	if err != nil {
 		return nil, nil, fmt.Errorf("backup: failed to build snapshot tree: %w", err)
 	}
-	m.RootTree = rootHash
 	if err := session.finish(ctx); err != nil {
 		return nil, nil, fmt.Errorf("backup: failed to store packs: %w", err)
 	}
@@ -439,7 +441,11 @@ func (r *Repository) parentFiles(
 	walk := *session.trees
 	walk.packs = newPackCache()
 	load := func(hash string) (*treeNode, error) { return loadTreeNode(ctx, &walk, hash) }
-	err = walkTree(load, m.RootTree, func(e fileEntry) error {
+	root, _, err := snapshotRoot(load, m)
+	if err != nil {
+		return nil, false, err
+	}
+	err = walkTree(load, root.TreeHash, func(e fileEntry) error {
 		if e.Type == FileTypeRegular && e.ModTime.Before(racy) {
 			files[e.Path] = e
 		}

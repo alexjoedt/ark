@@ -80,10 +80,9 @@ func (r *Repository) runGC(
 	liveTrees := make(map[string]struct{})
 	liveChunks := make(map[string]struct{})
 	for _, m := range manifests {
-		if m.RootTree == "" {
-			continue
-		}
-		if err := collectLiveObjects(ctx, trees, m.RootTree, liveTrees, liveChunks); err != nil {
+		// A root node is a node like any other: it is live, and so is what
+		// its one entry names.
+		if err := collectLiveObjects(ctx, trees, cmp.Or(m.Root, m.RootTree), liveTrees, liveChunks); err != nil {
 			return nil, fmt.Errorf("gc: snapshot %s: %w", m.ID, notIndexedHint(err))
 		}
 	}

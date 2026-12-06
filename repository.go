@@ -800,7 +800,8 @@ func (r *Repository) Check(ctx context.Context) (*CheckResult, error) {
 // ID or a unique prefix. An error from fn ends the walk and is returned.
 //
 // Directory paths carry a trailing slash, the way tar names them; every other
-// entry carries the plain path a Source yielded.
+// entry carries the plain path a Source yielded. A snapshot whose source
+// yielded its root directory starts with that entry, under the path "./".
 func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error) error {
 	ctx, lock, err := r.acquire(ctx, false)
 	if err != nil {
@@ -816,18 +817,24 @@ func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(Fi
 	if err != nil {
 		return err
 	}
-	if m.RootTree == "" {
-		return nil
-	}
 	_, trees := r.stores()
 	cache := newNodeCache(treeNodeCacheEntries)
 	load := func(hash string) (*treeNode, error) {
 		return cache.load(hash, func() (*treeNode, error) { return loadTreeNode(ctx, trees, hash) })
 	}
-	return walkTree(load, m.RootTree, func(e fileEntry) error {
+	root, stored, err := snapshotRoot(load, m)
+	if err != nil {
+		return fmt.Errorf("walk: %w", err)
+	}
+	if stored {
+		if err := fn(root.fileInfo(rootPath)); err != nil {
+			return err
+		}
+	}
+	return walkTree(load, root.TreeHash, func(e fileEntry) error {
 		if e.Type == FileTypeHardlink {
 			var err error
-			if e.Size, err = linkSize(load, m.RootTree, e.LinkDest); err != nil {
+			if e.Size, err = linkSize(load, root.TreeHash, e.LinkDest); err != nil {
 				return fmt.Errorf("walk: hardlink %s: %w", e.Path, err)
 			}
 		}

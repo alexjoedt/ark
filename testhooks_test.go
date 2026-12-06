@@ -290,3 +290,24 @@ func retag(key *[32]byte, aad string, obj []byte, format byte) ([]byte, error) {
 	out := append([]byte{format}, obj[1:hdr]...)
 	return aead.Seal(out, obj[1:hdr], payload, sealAAD(format, aad)), nil
 }
+
+// ManifestRoots returns the root and root_tree keys of the manifest of
+// snapshot id.
+func ManifestRoots(ctx context.Context, r *Repository, id SnapshotID) (root, rootTree string, err error) {
+	m, err := r.loadManifest(ctx, id)
+	if err != nil {
+		return "", "", err
+	}
+	return m.Root, m.RootTree, nil
+}
+
+// SetManifestRoots stores the manifest of snapshot id again with these root
+// and root_tree keys.
+func SetManifestRoots(ctx context.Context, r *Repository, id SnapshotID, root, rootTree string) error {
+	m, err := r.loadManifest(ctx, id)
+	if err != nil {
+		return err
+	}
+	m.Root, m.RootTree = root, rootTree
+	return r.saveManifest(ctx, m)
+}

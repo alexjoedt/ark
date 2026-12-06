@@ -439,6 +439,8 @@ device numbers, xattrs. A name, link target, or xattr name that isn't valid UTF-
 base64 in a `name_raw`, `target_raw`, or xattr `name_raw` field. `path` takes the stored bytes as
 they are, so a directory whose name isn't valid UTF-8 opens too.
 
+- Without `path`, a snapshot that stores its root directory also shows that entry, under `root`:
+  the mode, owner, times and xattrs of the directory the snapshot was taken of.
 - Exits 1 when `path` isn't a directory of the snapshot.
 - The output is for people, and may change in any release.
 

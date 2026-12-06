@@ -128,7 +128,14 @@ func (rd *Reader) FS(snapshotID SnapshotID) (*SnapshotFS, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SnapshotFS{rd: rd, root: m.RootTree, time: m.CreatedAt}, nil
+	s := &SnapshotFS{rd: rd}
+	if s.root, s.rooted, err = snapshotRoot(s.node, m); err != nil {
+		return nil, fmt.Errorf("ark: reader: snapshot %s: %w", id, err)
+	}
+	if !s.rooted {
+		s.root.Mode, s.root.ModTime = 0o755, m.CreatedAt
+	}
+	return s, nil
 }
 
 // SnapshotFS is the read-only file system of one snapshot, from
@@ -137,8 +144,9 @@ func (rd *Reader) FS(snapshotID SnapshotID) (*SnapshotFS, error) {
 //
 // Every entry's FileInfo carries mode, size and modification time from the
 // snapshot, and Sys returns the entry as an ark.FileInfo, with Path set to
-// the io/fs name. The root directory has no stored entry: it reads as mode
-// 0755 with the snapshot's creation time.
+// the io/fs name. The root directory reads as its stored entry; in a snapshot
+// whose source yielded no root it reads as mode 0755 with the snapshot's
+// creation time.
 //
 // Regular files implement [io.ReaderAt], [io.Seeker] and [io.Reader]; ReadAt is
 // safe for concurrent use and reads only the chunks it overlaps. A hardlink
@@ -149,9 +157,11 @@ func (rd *Reader) FS(snapshotID SnapshotID) (*SnapshotFS, error) {
 // listed and described (Mode carries [fs.ModeNamedPipe] or [fs.ModeDevice],
 // Sys the device numbers) but have no content: Open on one fails the same way.
 type SnapshotFS struct {
-	rd   *Reader
-	root string
-	time time.Time
+	rd *Reader
+	// root is the root directory, its TreeHash the node of the top-level
+	// entries; rooted says the snapshot stores it.
+	root   treeEntry
+	rooted bool
 }
 
 var (
@@ -245,8 +255,7 @@ func (s *SnapshotFS) resolve(op, name string) (*fsEntry, error) {
 // find returns the entry at name, a valid io/fs path. The caller has entered.
 func (s *SnapshotFS) find(name string) (*fsEntry, error) {
 	if name == "." {
-		root := treeEntry{Type: FileTypeDirectory, Mode: 0o755, ModTime: s.time, TreeHash: s.root}
-		return &fsEntry{path: ".", te: root}, nil
+		return &fsEntry{path: ".", te: s.root}, nil
 	}
 	te, err := s.entryAt(name)
 	if err != nil {
@@ -257,7 +266,7 @@ func (s *SnapshotFS) find(name string) (*fsEntry, error) {
 
 // entryAt walks the tree to the stored entry at name.
 func (s *SnapshotFS) entryAt(name string) (treeEntry, error) {
-	return lookupTreeEntry(s.node, s.root, name)
+	return lookupTreeEntry(s.node, s.root.TreeHash, name)
 }
 
 // complete makes the entry at name out of its stored entry, taking a
@@ -268,7 +277,7 @@ func (s *SnapshotFS) complete(name string, te treeEntry) (*fsEntry, error) {
 	case FileTypeDirectory, FileTypeSymlink:
 		e.size = 0
 	case FileTypeHardlink:
-		target, err := linkTarget(s.node, s.root, te.LinkDest)
+		target, err := linkTarget(s.node, s.root.TreeHash, te.LinkDest)
 		if err != nil {
 			return nil, fmt.Errorf("hardlink %s to %s: %w", name, te.LinkDest, err)
 		}

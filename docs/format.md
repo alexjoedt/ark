@@ -185,6 +185,7 @@ such an object and never reports it as damaged.
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
+| both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
 - An object can also fail to decode: it isn't valid JSON, a value has another type, or data
   follows its JSON value. A config, key file, master key, or features object like that is
@@ -380,14 +381,20 @@ that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorrup
 | `tags` | array of strings | yes | the tags |
 | `host` | string | no | the host name |
 | `comment` | string | yes | the comment |
-| `root_tree` | string, 64 lowercase hex | yes | the name of the root directory node; every build writes it, and a snapshot without it has no entries |
+| `root` | string, 64 lowercase hex | yes | the name of the [root node](format/tree-node.md#root-node), in a snapshot that stores the metadata of its root directory |
+| `root_tree` | string, 64 lowercase hex | yes | the name of the node of the top-level entries, in a snapshot that stores no root directory |
 | `stats` | object | no | the counters, see [Statistics](#statistics) |
 
 - A reader takes the snapshot ID from the object's name, which the associated data binds. ark
   doesn't compare `id` with it and reports the name; a writer writes the same ID in both.
-- ark checks `parent_id` and `root_tree` for nothing when it opens a manifest. A `root_tree` that
-  isn't 64 lowercase hex fails the first read of the snapshot's entries, in ark with an error of
-  none of the classes above. Another reader may report it as a damaged manifest.
+- A manifest has exactly one of `root` and `root_tree`. A writer sets `root` when the source
+  reported its root directory, and `root_tree` when it reported none, as the source of a byte
+  stream does. A reader refuses a manifest with both or with neither, see
+  [What a reader refuses](#what-a-reader-refuses).
+- ark checks `parent_id` and the value of `root` or `root_tree` for nothing more when it opens a
+  manifest. A `root` or `root_tree` that isn't 64 lowercase hex fails the first read of the
+  snapshot's entries, in ark with an error of none of the classes above. Another reader may report
+  it as a damaged manifest.
 
 ### Statistics
 

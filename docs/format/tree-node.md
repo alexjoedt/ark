@@ -183,11 +183,53 @@ once the input ends inside a field.
 - A node is stored as a blob in a tree pack, sealed on its own with `trees/<name>` behind the
   format byte as its associated data, and the tree index lists it. See
   [Packs](../format.md#packs).
-- The `root_tree` of a [manifest](../format.md#manifest) names the node of the snapshot's root.
-  Its entries are the top-level entries of the snapshot. A directory backup's root node lists the
-  entries in the backed-up directory. That directory has no entry, so its own mode, owner and
-  times aren't stored.
+- A [manifest](../format.md#manifest) names the [root node](#root-node) of its snapshot under
+  `root`, or the node of the snapshot's top-level entries under `root_tree`.
 - The tree hash of a directory entry names the node of that directory.
+
+## Root node
+
+The entries of a node are the children of a directory, so the directory a snapshot was taken of,
+its root, is an entry of no node. A root node stores it.
+
+- A root node is a node of this page with exactly one entry: a directory named `root`. The fields
+  of that entry are those of the root directory: mode, owner, times, inode and xattrs. Its tree
+  hash names the node of the snapshot's top-level entries.
+- The name `root` is fixed. It isn't the name of the directory, and no path of the snapshot holds
+  it: the top-level entry `file` has the path `file`.
+- The `root` key of a manifest names the root node. A node read under that key with no entry,
+  with more than one, with an entry that isn't a directory, or with another name fails the read
+  with `ErrCorruptTree`.
+- A source that reports no root directory, such as a byte stream, gets no root node. The manifest
+  then names the node of the top-level entries under `root_tree`, and no reader makes up a mode,
+  an owner or a time for the root.
+- The root isn't counted in `total_dirs` of the [statistics](../format.md#statistics).
+- A root node is stored, named and referenced like every node. A prune keeps it as long as a
+  manifest names it.
+- A snapshot that differs from another in the root directory alone shares every other node with
+  it and stores one new node, its root node.
+
+The root node of a directory owned by 472:472 with the mode 0750, in the notation of the
+[worked example](#worked-example):
+
+```text
+01                                                version 1
+01                                                1 entry
+
+04 72 6f 6f 74                                    name: 4 bytes, "root"
+02                                                type 2, directory
+00                                                flags: none
+e8 01                                             mode 0750
+d8 03                                             uid 472
+d8 03                                             gid 472
+15 9b 49 dd 33 23 ea 18                           mtime 1795286107123456789 ns
+00                                                inode 0, none
+dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd   tree hash, bytes 0 to 15
+dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd dd   tree hash, bytes 16 to 31
+```
+
+The root node is 56 bytes. A test in the repository reads this dump too, and checks that a
+reader takes it for a root node.
 
 ## Limits
 
@@ -311,7 +353,9 @@ encodes it back to the same bytes.
 
 `ark debug node <id> [path]` prints a stored node as JSON: the snapshot's root, or the directory
 at `path`. Each entry is an object in an `entries` array, with chunk ids and tree hashes in hex,
-times in nanoseconds and the mode in octal. In a snapshot whose root is the node above,
+times in nanoseconds and the mode in octal. For the root of a snapshot with a
+[root node](#root-node), the object also holds that node's one entry under `root`. In a snapshot
+whose top-level entries are the node above,
 `ark debug node <id>` prints this object for `file`:
 
 ```json

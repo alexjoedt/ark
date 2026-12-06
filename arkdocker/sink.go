@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 
 	ark "github.com/alexjoedt/ark"
 )
@@ -79,6 +80,9 @@ func (s *dockerVolumeSink) Open(ctx context.Context, meta ark.SourceMeta) error 
 // ark.ErrEntrySkipped: the extraction would leave it out without a word in a
 // user namespace, and fail as a whole on a filesystem that cannot hold it.
 func (s *dockerVolumeSink) Receive(ctx context.Context, entry ark.FileInfo, r io.Reader) error {
+	if path.Clean(entry.Path) == "." {
+		return nil // the root's own entry: the volume's root keeps its metadata
+	}
 	switch entry.Type {
 	case ark.FileTypeUnsupported:
 		return nil

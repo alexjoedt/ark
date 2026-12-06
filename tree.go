@@ -142,8 +142,8 @@ func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string)
 // what a restore could not rebuild: a path that is absolute or not clean, a
 // path a second time, a link without a target, and a hardlink whose target
 // the source has not yielded before it as a regular file or as a hardlink to
-// one. An entry no node gets, the root and a type that is skipped, is not
-// looked at.
+// one, and a root that is no directory or comes a second time. An entry of a
+// type that is skipped is not looked at.
 type sourcePaths map[string]sourceEntry
 
 type sourceEntry struct {
@@ -177,7 +177,18 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 		return fi, err
 	}
 	norm := normEntryPath(fi.Path)
-	if norm == "" || !storedType(fi.Type) {
+	if norm == "" {
+		// The root's own entry: it gets the root node, not a place in a node.
+		if fi.Type != FileTypeDirectory {
+			return fi, fmt.Errorf("the source yielded its root as a %s entry, not a directory", fi.Type)
+		}
+		if _, ok := s[""]; ok {
+			return fi, errors.New("the source yielded its root more than once")
+		}
+		s[""] = sourceEntry{typ: FileTypeDirectory}
+		return fi, nil
+	}
+	if !storedType(fi.Type) {
 		return fi, nil
 	}
 	if _, ok := s[norm]; ok {
@@ -304,6 +315,62 @@ func buildTree(ctx context.Context, trees *objectStore, entries []fileEntry, wor
 	}
 	return hashes[""], nil
 }
+
+// rootEntryName is the name of the one entry a root node holds.
+const rootEntryName = "root"
+
+// storeSnapshotTree stores the tree of entries and returns the one name a
+// manifest records for it. A source that yielded its root, an entry at the
+// path ".", gets a root node: one directory entry named rootEntryName that
+// carries the root's metadata and the hash of the node of the top-level
+// entries. Its name is root. A source that yielded none has no root to
+// describe, and rootTree names the node of the top-level entries itself.
+func storeSnapshotTree(
+	ctx context.Context, trees *objectStore, entries []fileEntry, workers int,
+) (root, rootTree string, err error) {
+	tree, err := buildTree(ctx, trees, entries, workers)
+	if err != nil {
+		return "", "", err
+	}
+	i := slices.IndexFunc(entries, func(e fileEntry) bool { return normEntryPath(e.Path) == "" })
+	if i < 0 {
+		return "", tree, nil
+	}
+	e := entries[i]
+	e.Path = rootEntryName
+	data, err := marshalTreeNode("", []fileEntry{e}, map[string]string{rootEntryName: tree})
+	if err != nil {
+		return "", "", err
+	}
+	root = trees.name(data)
+	if _, err := trees.putNamed(ctx, root, data); err != nil {
+		return "", "", fmt.Errorf("tree: failed to store the root node: %w", err)
+	}
+	return root, "", nil
+}
+
+// snapshotRoot returns the root directory of the snapshot m, with the node of
+// the top-level entries as its TreeHash. stored reports whether the snapshot
+// holds the root's metadata; without it only Type and TreeHash are set. A
+// root node that is not one directory entry named rootEntryName is corrupt.
+func snapshotRoot(load func(hash string) (*treeNode, error), m *manifest) (root treeEntry, stored bool, err error) {
+	if m.Root == "" {
+		return treeEntry{Type: FileTypeDirectory, TreeHash: m.RootTree}, false, nil
+	}
+	node, err := load(m.Root)
+	if err != nil {
+		return treeEntry{}, false, err
+	}
+	if len(node.Entries) != 1 || node.Entries[0].Type != FileTypeDirectory || node.Entries[0].Name != rootEntryName {
+		return treeEntry{}, false, fmt.Errorf("%w: root node %s does not hold exactly one directory entry named %q",
+			ErrCorruptTree, m.Root, rootEntryName)
+	}
+	return node.Entries[0], true, nil
+}
+
+// rootPath is the path the root directory's own entry carries on the way out,
+// to a Sink and to Walk: "." in the form every directory has there.
+const rootPath = "./"
 
 // treeChildren groups entries by their parent directory, "" for the root,
 // and adds the directories a source left out.

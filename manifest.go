@@ -29,8 +29,12 @@ type manifest struct {
 	Tags       []string          `json:"tags,omitempty"`
 	Host       string            `json:"host"`
 	Comment    string            `json:"comment,omitempty"`
-	RootTree   string            `json:"root_tree,omitempty"`
-	Stats      manifestStats     `json:"stats"`
+	// Exactly one of Root and RootTree is set: Root names the root node of a
+	// snapshot that stores its root directory's metadata, RootTree the node
+	// of the top-level entries of one that does not.
+	Root     string        `json:"root,omitempty"`
+	RootTree string        `json:"root_tree,omitempty"`
+	Stats    manifestStats `json:"stats"`
 }
 
 // fileEntry is the internal representation of a file inside a snapshot.
@@ -222,7 +226,8 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 // from another snapshot id fails with ErrCorruptManifest, one with a format
 // byte, a JSON key or a version this build does not know with
 // ErrUnsupportedFormat. So does one that opens under a name that is not a
-// snapshot ID of this format: no build of it wrote that object.
+// snapshot ID of this format, or that names both or neither of root and
+// root_tree: no build of it wrote that object.
 func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest, error) {
 	data, err := r.getSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)})
 	if errors.Is(err, errSealBroken) {
@@ -246,6 +251,10 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	if m.Version != manifestVersion {
 		return nil, fmt.Errorf("snapshot %s: %w: manifest has version %d, this build reads version %d",
 			id, ErrUnsupportedFormat, m.Version, manifestVersion)
+	}
+	if (m.Root == "") == (m.RootTree == "") {
+		return nil, fmt.Errorf("snapshot %s: %w: the manifest has both or neither of root and root_tree",
+			id, ErrUnsupportedFormat)
 	}
 	// The name is the ID, bound by the tag; the id key is not compared with it.
 	m.ID = id
@@ -299,6 +308,9 @@ func manifestToSnapshot(m *manifest) *Snapshot {
 
 // walkSnapshot streams the entries of a snapshot to fn, parents before
 // children and hardlinks after their targets, without materialising the list.
+// The root directory's own entry comes first, under rootPath, when the
+// snapshot stores one and the walk is not filtered: a walk of some paths
+// leaves the directory above them to its owner.
 //
 // filter prunes the walk before anything is read. Hardlink entries are held
 // back until the end because tree order is by name, so a link can precede its
@@ -317,16 +329,21 @@ func walkSnapshot(
 	badLink func(error),
 	fn func(fileEntry) error,
 ) error {
-	if m.RootTree == "" {
-		return nil
-	}
-
 	cache := newNodeCache(treeNodeCacheEntries)
 	load := func(hash string) (*treeNode, error) {
 		return cache.load(hash, func() (*treeNode, error) { return loadTreeNode(ctx, trees, hash) })
 	}
+	root, stored, err := snapshotRoot(load, m)
+	if err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
+	if stored && filter.all() {
+		if err := fn(fileEntry{FileInfo: root.fileInfo(rootPath)}); err != nil {
+			return err
+		}
+	}
 	var links []fileEntry
-	err := walkTreeWithPrefix(load, m.RootTree, "", filter, func(e fileEntry) error {
+	err = walkTreeWithPrefix(load, root.TreeHash, "", filter, func(e fileEntry) error {
 		if e.Type == FileTypeHardlink {
 			links = append(links, e)
 			return nil
@@ -343,14 +360,14 @@ func walkSnapshot(
 		var err error
 		if !filter.keep(e.LinkDest) {
 			var target treeEntry
-			if target, err = linkTarget(load, m.RootTree, e.LinkDest); err == nil {
+			if target, err = linkTarget(load, root.TreeHash, e.LinkDest); err == nil {
 				e.Type = FileTypeRegular
 				e.LinkDest = ""
 				e.Size = target.Size
 				e.Chunks = target.Chunks
 			}
 		} else {
-			e.Size, err = linkSize(load, m.RootTree, e.LinkDest)
+			e.Size, err = linkSize(load, root.TreeHash, e.LinkDest)
 		}
 		if err != nil {
 			err = fmt.Errorf("manifest: hardlink %s: %w", e.Path, err)

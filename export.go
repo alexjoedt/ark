@@ -149,7 +149,8 @@ func (r *Repository) runExport(ctx context.Context, snapshotID SnapshotID, w io.
 		fe := entry.fe
 		files++
 		header := &tar.Header{
-			Name:       exportDataPrefix + fe.Path,
+			// The root's own entry is the directory at the data prefix.
+			Name:       exportDataPrefix + strings.TrimPrefix(fe.Path, rootPath),
 			Mode:       int64(UnixMode(fe.Mode)),
 			Uid:        fe.UID,
 			Gid:        fe.GID,
@@ -308,7 +309,9 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 				stats.FileCount++
 				stats.TotalSize += header.Size
 			case FileTypeDirectory:
-				stats.DirCount++
+				if normEntryPath(fe.Path) != "" {
+					stats.DirCount++
+				}
 			case FileTypeHardlink:
 				stats.FileCount++
 			case FileTypeSymlink, FileTypeFifo, FileTypeCharDevice, FileTypeBlockDevice, FileTypeUnsupported:
@@ -326,11 +329,10 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 	w.stats(&stats, collectedEntries)
 
 	// Rebuild the Merkle tree from the re-chunked entries.
-	rootHash, err := buildTree(ctx, session.trees, collectedEntries, r.concurrency)
+	m.Root, m.RootTree, err = storeSnapshotTree(ctx, session.trees, collectedEntries, r.concurrency)
 	if err != nil {
 		return nil, fmt.Errorf("import: failed to build snapshot tree: %w", err)
 	}
-	m.RootTree = rootHash
 	if err := session.finish(ctx); err != nil {
 		return nil, fmt.Errorf("import: failed to store packs: %w", err)
 	}
