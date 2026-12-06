@@ -57,7 +57,9 @@ build of version 1 writes it. It exists so that a later release can change what 
 repository means, where refusing single objects is not enough, and still be refused by every
 earlier build. It lives in the config namespace under the name `features`, sealed with the data key
 and bound to that name like every sealed object. `Open` reads it with one more `Get` and no
-`List`. A tag that does not verify is `ErrCorruptConfig`; deleting the object is within what a
+`List`, and every operation that takes a lock reads it again once it holds the lock, so a
+handle that stays open refuses a requirement a later build stores under the exclusive lock. A
+tag that does not verify is `ErrCorruptConfig`; deleting the object is within what a
 storage attacker can already do. This build knows no feature name, so any name refuses.
 
 A later format byte keeps the envelope of a sealed object: one byte, a 24-byte nonce,

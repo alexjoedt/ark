@@ -417,7 +417,15 @@ func (r *Repository) tryAcquire(ctx context.Context, exclusive bool) (context.Co
 		return nil, nil, err
 	}
 
-	if age := now.Sub(stored); age >= lockRefreshTimeout {
+	// A build that turns a feature on stores the features object under the
+	// exclusive lock, so a read after the second listing sees it: a handle
+	// that stays open learns of it here, not only in Open.
+	if err := checkFeatures(ctx, r.backend, r.codec, r.key); err != nil {
+		r.dropLock(ctx, name, exclusive)
+		return nil, nil, err
+	}
+
+	if age := r.lockNow().Sub(stored); age >= lockRefreshTimeout {
 		r.dropLock(ctx, name, exclusive)
 		return nil, nil, fmt.Errorf("lock: acquiring took %s, others may treat the lock as stale", age)
 	}

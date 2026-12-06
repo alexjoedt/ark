@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/alexjoedt/ark/chunker"
@@ -613,5 +615,123 @@ func TestOpenRefusesAMasterKeyWithoutAKey(t *testing.T) {
 				t.Errorf("Open = %v, want ErrUnsupportedFormat naming %s", err, tc.field)
 			}
 		})
+	}
+}
+
+// featuresGets counts the Gets of the features object.
+type featuresGets struct {
+	Backend
+
+	n atomic.Int64
+}
+
+func (b *featuresGets) Get(ctx context.Context, h Handle) (io.ReadCloser, error) {
+	if h == (Handle{Type: ConfigFile, Name: featuresName}) {
+		b.n.Add(1)
+	}
+	return b.Backend.Get(ctx, h)
+}
+
+// A handle that stays open reads the features object again with every lock
+// it takes: once it holds the lock, and never per blob.
+func TestALockReadsTheFeaturesObject(t *testing.T) {
+	ctx := context.Background()
+	stub := newStubBackend()
+	b := &featuresGets{Backend: stub}
+	if err := Init(ctx, b, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, b, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	content := make([]byte, 4<<20)
+	rng := rand.NewChaCha8([32]byte{1})
+	_, _ = rng.Read(content)
+	var snap *Snapshot
+	ops := []struct {
+		name string
+		run  func() error
+	}{
+		{"Backup", func() error {
+			s, err := repo.Backup(ctx, NewStreamSource("f", bytes.NewReader(content)))
+			if err == nil {
+				snap = s
+			}
+			return err
+		}},
+		{"Verify", func() error { _, err := repo.Verify(ctx, snap.ID); return err }},
+		{"OpenReader", func() error {
+			rd, err := repo.OpenReader(ctx)
+			if err == nil {
+				err = rd.Close()
+			}
+			return err
+		}},
+		{"Forget", func() error {
+			_, err := repo.Forget(ctx, ForgetPolicy{}, SnapshotFilter{IDs: []SnapshotID{snap.ID}})
+			return err
+		}},
+		{"Prune", func() error { _, err := repo.Prune(ctx); return err }},
+	}
+	for _, op := range ops {
+		before := b.n.Load()
+		if err := op.run(); err != nil {
+			t.Fatalf("%s: %v", op.name, err)
+		}
+		if got := b.n.Load() - before; got != 1 {
+			t.Errorf("%s read the features object %d times, want once", op.name, got)
+		}
+	}
+	if snap.Stats.ChunksTotal < 2 {
+		t.Fatalf("the backup stored %d chunks, the test needs several", snap.Stats.ChunksTotal)
+	}
+
+	if err := ops[0].run(); err != nil {
+		t.Fatal(err)
+	}
+	before := b.n.Load()
+	if _, err := repo.Snapshots(ctx, SnapshotFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Info(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.n.Load() - before; got != 0 {
+		t.Errorf("Snapshots and Info take no lock and read the features object %d times", got)
+	}
+
+	// A later build turns a feature on while this handle is open.
+	h := Handle{Type: ConfigFile, Name: featuresName}
+	if err := repo.putSealed(ctx, h, []byte(`{"required":["packv2"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	stub.mu.Lock()
+	want := maps.Clone(stub.objects)
+	stub.mu.Unlock()
+	refused := []struct {
+		name string
+		run  func() error
+	}{
+		{"Backup", ops[0].run},
+		{"Restore", func() error { _, err := repo.Restore(ctx, snap.ID, nil); return err }},
+		{"Verify", ops[1].run},
+		{"OpenReader", ops[2].run},
+		{"Forget", ops[3].run},
+		{"Prune", ops[4].run},
+	}
+	for _, op := range refused {
+		err := op.run()
+		if !errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), "packv2") {
+			t.Errorf("%s = %v, want ErrUnsupportedFormat naming the feature", op.name, err)
+		}
+		stub.mu.Lock()
+		same := maps.EqualFunc(want, stub.objects, bytes.Equal)
+		stub.mu.Unlock()
+		if !same {
+			t.Fatalf("%s changed the repository, its lock included", op.name)
+		}
 	}
 }

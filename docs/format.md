@@ -518,6 +518,10 @@ repository means, so every earlier build refuses that repository.
 | `required` | array of strings | no | the features a reader must know to open the repository |
 
 - `Open` reads it with one `Get` after the master key is unsealed.
+- Every operation that takes a lock reads it again with one `Get`, once it holds the lock (see
+  [Taking a lock](#taking-a-lock)), so a handle that stays open refuses a requirement stored
+  after its `Open`. A writer that turns a feature on stores the object under the exclusive lock.
+- An operation that takes no lock is checked at `Open` only.
 - A name the build doesn't know refuses the repository with `ErrUnsupportedFormat`. Version 1
   knows no name, so any name refuses.
 - A tag that doesn't verify is `ErrCorruptConfig`.
@@ -787,9 +791,12 @@ lock. What a forget leaves unreferenced is deleted by the next prune.
 3. Wait the settle delay.
 4. List and read again. Delete your lock and stop if one is refused. Delete your lock and back
    off if another one conflicts.
-5. Delete your lock and stop if the self-timeout has passed since the `time` it carries: others
+5. Read [`config/features`](#features), which may have been stored since the repository was
+   opened. Delete your lock and stop if it requires a feature you don't know, doesn't open, or
+   can't be read. An object that isn't there requires nothing.
+6. Delete your lock and stop if the self-timeout has passed since the `time` it carries: others
    may already count it as stale.
-6. You hold the lock. Refresh it until the operation ends, then release it.
+7. You hold the lock. Refresh it until the operation ends, then release it.
 
 Read what the operation decides from, the index above all, only once you hold the lock. An index
 loaded before, also by an earlier operation of the same process, may list blobs that a prune has
