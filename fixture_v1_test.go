@@ -22,8 +22,10 @@ import (
 // password and one without. A build that fails these tests can no longer read
 // what version 1 wrote, or names other chunks or tree nodes for the same
 // input. The fixture may be stored again to make them pass only before v1.1.0
-// is tagged: never after the tag. Pack, index and snapshot bytes are not
-// compared; golden_internal_test.go pins the JSON a writer emits.
+// is tagged: never after the tag. Pack and index bytes are not compared, nor
+// are snapshot bytes beyond the writer suffix and the hex excludes of a
+// manifest, nor key file bytes beyond the version and kdf prefix;
+// golden_internal_test.go pins the JSON a writer emits.
 
 // eachFixture runs fn for every stored repository.
 func eachFixture(t *testing.T, fn func(t *testing.T, fx v1fixture.Repo)) {
@@ -202,7 +204,10 @@ func TestFixtureV1RestoresWhatItsSourceYielded(t *testing.T) {
 func restored(want v1fixture.File, byPath map[string]v1fixture.File) v1fixture.File {
 	if want.Type == ark.FileTypeHardlink {
 		target := byPath[want.LinkDest]
-		for target.Type == ark.FileTypeHardlink {
+		for hops := 0; target.Type == ark.FileTypeHardlink; hops++ {
+			if hops > len(byPath) {
+				panic("hardlink cycle at " + want.Path)
+			}
 			target = byPath[target.LinkDest]
 		}
 		want.LinkDest, want.Size = target.Path, target.Size
@@ -233,13 +238,12 @@ func TestFixtureV1StoredObjects(t *testing.T) {
 		repo := openFixture(t, fx, b)
 		snaps := fixtureSnapshots(t, repo)
 
-		kdf := map[string]string{v1fixture.Dir: "argon2id", v1fixture.DirNoPassword: "none"}[fx.Dir]
 		keys := objectNames(t, b, ark.KeyFile)
 		if len(keys) != 1 {
 			t.Fatalf("%d key files, want 1", len(keys))
 		}
-		if kf := readObject(t, b, ark.KeyFile, keys[0]); !bytes.HasPrefix(kf, []byte(`{"version":2,"kdf":"`+kdf+`",`)) {
-			t.Errorf("key file %s, want version 2 and kdf %s", kf, kdf)
+		if kf := readObject(t, b, ark.KeyFile, keys[0]); !bytes.HasPrefix(kf, []byte(`{"version":2,"kdf":"`+fx.KDF+`",`)) {
+			t.Errorf("key file %s, want version 2 and kdf %s", kf, fx.KDF)
 		}
 
 		for i, snap := range snaps {

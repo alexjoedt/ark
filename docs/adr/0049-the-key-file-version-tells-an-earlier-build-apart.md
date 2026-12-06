@@ -57,9 +57,10 @@ A repository created by a build between 0032 and this change has key files of ve
 would open, and is refused with the same message. Breaking the format is free until the freeze
 (0035); it's created again like any other.
 
-The stored repository of format version 1 under `testdata/repo-v1` got its key file header
-changed from 1 to 2. The header is plaintext and not authenticated, so the sealed key is the one
-that was stored. The fixture was stored again later by a build that writes version 2.
+The first stored repository of format version 1 under `testdata/repo-v1` got its key file header
+changed from 1 to 2. The header is plaintext and not authenticated, so the sealed key was the one
+that was stored. The fixture was stored again later by a build that writes version 2, and its key
+files are written natively as version 2, never edited.
 
 `testdata/repo-v0.4.1` holds the config and the key file `ark init` of `v0.4.1` wrote.
 `TestOpenNamesARepositoryOfAnEarlierBuild` opens it with its password, alone and beside key files

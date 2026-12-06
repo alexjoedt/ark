@@ -25,7 +25,8 @@
 // that can no longer read them, or that writes other names for the same
 // input, breaks every repository out there.
 //
-//	go run ./scripts/v1fixture [-root .]
+// A plain go run stores another writer and lock owner than the tests expect;
+// use it only for local experiments.
 package main
 
 import (
@@ -68,13 +69,18 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("stat %s: %w", out, err)
 		}
 	}
+	var created []string
 	for _, fx := range repos {
 		out := filepath.Join(*root, fx.Dir)
+		created = append(created, out)
 		if err := write(ctx, out, fx.Password); err != nil {
-			if rmErr := os.RemoveAll(out); rmErr != nil {
-				return errors.Join(err, fmt.Errorf("remove partial %s: %w", out, rmErr))
+			err = fmt.Errorf("%s: %w", out, err)
+			for _, c := range created {
+				if rmErr := os.RemoveAll(c); rmErr != nil {
+					err = errors.Join(err, fmt.Errorf("remove partial %s: %w", c, rmErr))
+				}
 			}
-			return fmt.Errorf("%s: %w", out, err)
+			return err
 		}
 	}
 	return nil

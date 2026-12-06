@@ -38,12 +38,13 @@ const Password = "ark fixture, format version 1" //nolint:gosec // the fixture's
 type Repo struct {
 	Dir      string
 	Password ark.Password
+	KDF      string
 }
 
 // Repos returns the stored repositories: one sealed under Password with
 // argon2id, one without a password.
 func Repos() []Repo {
-	return []Repo{{Dir, ark.NewPassword(Password)}, {DirNoPassword, ark.NoPassword()}}
+	return []Repo{{Dir, ark.NewPassword(Password), "argon2id"}, {DirNoPassword, ark.NoPassword(), "none"}}
 }
 
 // Host is the host every snapshot is recorded under.
