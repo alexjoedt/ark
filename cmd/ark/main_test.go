@@ -351,7 +351,7 @@ func TestCorruptManifestVerifyExit5AndForget(t *testing.T) {
 		"--yes",
 		snap.ID,
 	); code != 0 ||
-		!strings.Contains(out, "corrupt manifest") {
+		!strings.Contains(out, "unread manifest") {
 		t.Fatalf("forget: exit %d, stdout %q", code, out)
 	}
 	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 {

@@ -32,7 +32,9 @@ not read is unsupported.
   with `WithForce`, `ark unlock --force`, removes it, with every other lock.
 - Such a manifest stops every operation that reads it. A `Forget` that names its id without a
   policy still deletes it unread, which is how it leaves the repository. A manifest refused for
-  another reason, an unknown key or version, is not deleted that way.
+  another reason, an unknown key or version, is not deleted that way. The version is judged first
+  and the keys next, so a manifest that states another version or has an unknown key is refused
+  for that, whatever else in it does not decode: what a later build stores there is unknown.
 - Not an error class of its own for it, because a reader would do with it what it does with
   `ErrUnsupportedFormat`: stop.
 - Not passing over such a lock any longer, because the lock may be held, and nothing tells a

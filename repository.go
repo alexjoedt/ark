@@ -442,7 +442,8 @@ func (r *Repository) deleteSnapshot(ctx context.Context, id SnapshotID) error {
 // alone. So is one whose tag verifies and whose JSON does not decode, which
 // fails with ErrUnsupportedFormat everywhere else, and one stored under a
 // name that is not a snapshot ID of this format. This is how such a manifest
-// leaves the repository.
+// leaves the repository. One that states another version or has a key this
+// build does not know is refused instead, whatever else in it does not decode.
 func (r *Repository) Forget(
 	ctx context.Context,
 	policy ForgetPolicy,

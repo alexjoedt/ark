@@ -378,14 +378,17 @@ func TestOpenRefusesUnknownKeys(t *testing.T) {
 
 // TestDecodeStrict pins what the readers of config, key file, manifest and
 // lock rely on: an unknown key is ErrUnsupportedFormat and named, at any
-// depth, and input [json.Unmarshal] refuses stays refused, as a plain error.
-// Only the name of the key is taken from the text of encoding/json's error,
-// so this test is what notices a Go release that words it differently.
+// depth and whatever else does not decode, and other input [json.Unmarshal]
+// refuses stays refused, as a plain error.
 func TestDecodeStrict(t *testing.T) {
 	for in, unsupported := range map[string]bool{
 		`{"version":1,"chunker":{"min":1}}`:           false,
 		`{"version":1,"later":0}`:                     true,
 		`{"version":1,"chunker":{"min":1,"later":0}}`: true,
+		// A value that does not decode hides no key, before it or after it.
+		`{"later":0,"version":"1"}`:                         true,
+		`{"version":"1","chunker":[{"later":0}],"later":0}`: true,
+		`{"later":0,"version":1}{}`:                         true,
 	} {
 		var cfg repositoryConfig
 		err := decodeStrict("config", []byte(in), &cfg)
@@ -398,7 +401,7 @@ func TestDecodeStrict(t *testing.T) {
 	}
 	for _, in := range []string{
 		`{"version":1}{}`, `{"version":1}}`, `{"version":"1"}`, `{"version":1`, ``,
-		`{"later":0,"version":"1"}`, `{"later":0,"version":1}{}`,
+		`{"version":"1","chunker":[{"later":0}]}`, `{"chunker":{"min":{"later":0}}}`,
 	} {
 		var cfg repositoryConfig
 		if err := decodeStrict("config", []byte(in), &cfg); err == nil || errors.Is(err, ErrUnsupportedFormat) {

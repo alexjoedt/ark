@@ -212,7 +212,9 @@ such an object and never reports it as damaged.
   stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
 - A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
   deletes one that doesn't decode or whose name isn't 32 lowercase hex characters, unread, as it
-  deletes one whose tag doesn't verify. It deletes no other refused manifest.
+  deletes one whose tag doesn't verify. It deletes no other refused manifest. A manifest whose
+  `version` is absent or anything but `1`, or that has a key the reader has no field for, is
+  refused for that, whatever else in it doesn't decode.
 
 ### Config
 

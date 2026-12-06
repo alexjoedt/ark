@@ -333,7 +333,7 @@ func printForget(cmd *cli.Command, res *ark.ForgetResult) error {
 func printRemoveLines(p *out.Printer, verb string, snaps []*ark.Snapshot) {
 	for _, s := range snaps {
 		if s.CreatedAt.IsZero() {
-			p.Linef("%s %s (corrupt manifest)", verb, p.Name(string(s.ID)))
+			p.Linef("%s %s (unread manifest)", verb, p.Name(string(s.ID)))
 			continue
 		}
 		p.Linef("%s %s %s (%s)", verb, p.Name(string(s.ID)), out.Time(s.CreatedAt), p.Name(s.SourceName))

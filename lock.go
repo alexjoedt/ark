@@ -612,7 +612,8 @@ func WithForce() UnlockOption { return func(c *unlockConfig) { c.force = true } 
 
 // Unlock removes stale locks and returns how many it removed.
 // Pass WithForce to remove every lock by its listed name without reading it,
-// so one that fails to read goes too.
+// so one that fails to read goes too. Without it a lock this build does not
+// read stays, like a held one, and is no error here: Locks returns it.
 func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {

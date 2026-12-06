@@ -1,6 +1,7 @@
 package ark
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -245,8 +247,9 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 }
 
 // errManifestUndecodable marks, beside ErrUnsupportedFormat, a manifest whose
-// tag verifies and whose JSON does not decode. It is the one unsupported
-// manifest a Forget by id removes unread.
+// tag verifies and whose JSON does not decode, unless it states a version
+// other than this build's or has a key this build does not know. It is the
+// one unsupported manifest a Forget by id removes unread.
 var errManifestUndecodable = errors.New("manifest does not decode")
 
 // loadManifest reads and opens a manifest. One that was changed or moved
@@ -269,22 +272,29 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	if !isHexSnapshotID(string(id)) {
 		return nil, fmt.Errorf("snapshot %s: %w: the name is not 32 lowercase hex characters", id, ErrUnsupportedFormat)
 	}
+	// The version is read on its own and judged first: what another version
+	// stores under a key, in a value or after the JSON value is unknown here.
+	// So only a manifest that states this build's version can be one that
+	// does not decode, which a Forget by id deletes unread. One that states
+	// none has version 0.
+	var stated struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) == nil &&
+		string(stated.Version) != strconv.Itoa(manifestVersion) {
+		return nil, fmt.Errorf("snapshot %s: %w: manifest has version %s, this build reads version %d",
+			id, ErrUnsupportedFormat, cmp.Or(string(stated.Version), "0"), manifestVersion)
+	}
 	var m manifest
 	if err := decodeStrict("manifest", data, &m); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, fmt.Errorf("snapshot %s: %w", id, err)
 		}
-		return nil, fmt.Errorf("snapshot %s: %w: %w: %w", id, ErrUnsupportedFormat, errManifestUndecodable, err)
-	}
-	// The version is judged before the numbers: what a later version stores
-	// in them is unknown here.
-	if m.Version != manifestVersion {
-		return nil, fmt.Errorf("snapshot %s: %w: manifest has version %d, this build reads version %d",
-			id, ErrUnsupportedFormat, m.Version, manifestVersion)
+		return nil, undecodableManifest(id, err)
 	}
 	// A number outside its range fails like one that does not decode.
 	if err := m.Stats.validate(); err != nil {
-		return nil, fmt.Errorf("snapshot %s: %w: %w: %w", id, ErrUnsupportedFormat, errManifestUndecodable, err)
+		return nil, undecodableManifest(id, err)
 	}
 	if (m.Root == "") == (m.RootTree == "") {
 		return nil, fmt.Errorf("snapshot %s: %w: the manifest has both or neither of root and root_tree",
@@ -294,6 +304,14 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	m.ID = id
 	m.CreatedAt = m.CreatedAt.UTC()
 	return &m, nil
+}
+
+// undecodableManifest is the error of a manifest of this build's version,
+// with no key it does not know, that does not decode. It names the way out
+// without a Go method, since the command line prints it.
+func undecodableManifest(id SnapshotID, err error) error {
+	return fmt.Errorf("snapshot %s: %w: %w: %w; a forget of this id removes it unread",
+		id, ErrUnsupportedFormat, errManifestUndecodable, err)
 }
 
 // readManifests returns all manifests, newest first. A manifest that does not
