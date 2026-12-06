@@ -182,8 +182,11 @@ ark reads more than that, because it decodes with Go's `encoding/json`:
 - a key left out that isn't optional: the field keeps its zero value too, which is the empty
   string, 0, `false`, an object of zero values, or the time `0001-01-01T00:00:00Z`. Where a rule
   of this page refuses that value, the object is refused: a `version` of 0, an empty `kdf`, a
-  chunker size of 0, a master key without `data_key`. Nothing else fails. A lock without `time`
-  therefore carries the year 1 and is [stale](#stale-locks) for every reader at once.
+  chunker size of 0, a master key without `data_key`. Otherwise the object reads, and the zero
+  value counts where the key is used: a key file without `key` doesn't open and is
+  `ErrWrongPassword` (see [Key file](#key-file)), a master key without `config_hash` fails `Open`
+  with `ErrCorruptConfig` (see [Master key](#master-key)), and a lock without `time` carries the
+  year 1 and is [stale](#stale-locks) for every reader at once.
 - a string that isn't valid UTF-8: each invalid byte reads as U+FFFD
 - `-0` for a number of the [statistics](#statistics): it reads as 0. Every other number refuses
   it.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"reflect"
 	"regexp"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 // documentedObjects maps each JSON object section of docs/format.md to the
@@ -115,11 +118,22 @@ func TestFormatPageNamesEveryJSONKey(t *testing.T) {
 }
 
 // TestJSONObjectsStoreTimesInUTC pins the writer rule of docs/format.md: every
-// time in a stored JSON object is written in UTC, whatever the local zone.
+// time in a stored JSON object is written in UTC, whatever the local zone. It
+// runs in a child with TZ set, since writing time.Local races with any
+// goroutine that reads it.
 func TestJSONObjectsStoreTimesInUTC(t *testing.T) {
-	local := time.Local
-	time.Local = time.FixedZone("UTC+5", 5*60*60)
-	t.Cleanup(func() { time.Local = local })
+	const zone = "Asia/Kolkata"
+	if os.Getenv("ARK_TEST_UTC_CHILD") == "" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestJSONObjectsStoreTimesInUTC$")
+		cmd.Env = append(os.Environ(), "ARK_TEST_UTC_CHILD=1", "TZ="+zone)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("TZ=%s: %v\n%s", zone, err, out)
+		}
+		return
+	}
+	if _, offset := time.Now().Zone(); offset == 0 {
+		t.Fatalf("TZ=%s left the local zone at UTC", zone)
+	}
 
 	ctx := context.Background()
 	b := newStubBackend()
@@ -542,7 +556,7 @@ var formatRefusals = []struct {
 		"config of 65537 bytes",
 		rowPlainCap,
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			putObject(t, r.backend, Handle{Type: ConfigFile, Name: configName}, make([]byte, maxPlainObject+1))
+			rebindConfigBytes(t, r.backend, padPastPlainCap)
 			return openRefused(r)
 		},
 	},
@@ -550,7 +564,15 @@ var formatRefusals = []struct {
 		"key file of 65537 bytes",
 		rowPlainCap,
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			putObject(t, r.backend, Handle{Type: KeyFile, Name: r.keyName}, make([]byte, maxPlainObject+1))
+			kf, err := readKeyFile(context.Background(), r.backend, r.keyName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(kf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			putObject(t, r.backend, Handle{Type: KeyFile, Name: r.keyName}, padPastPlainCap(data))
 			return openRefused(r)
 		},
 	},
@@ -558,7 +580,11 @@ var formatRefusals = []struct {
 		"features of 65537 bytes",
 		rowPlainCap,
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			putObject(t, r.backend, Handle{Type: ConfigFile, Name: featuresName}, make([]byte, maxPlainObject+1))
+			// Raw, not zstd: the padding would compress below the cap.
+			h := Handle{Type: ConfigFile, Name: featuresName}
+			out := append(make([]byte, 1+chacha20poly1305.NonceSizeX), padPastPlainCap([]byte(`{"required":[]}`))...)
+			out[0] = formatRaw
+			putObject(t, r.backend, h, sealPayload((*[32]byte)(&r.key.DataKey), objectAAD(h), out))
 			return openRefused(r)
 		},
 	},
@@ -654,6 +680,12 @@ var formatRefusals = []struct {
 			}))
 		},
 	},
+}
+
+// padPastPlainCap pads a JSON object with whitespace past maxPlainObject, so
+// that only the size cap refuses it.
+func padPastPlainCap(data []byte) []byte {
+	return append(data, bytes.Repeat([]byte(" "), maxPlainObject+1)...)
 }
 
 func openRefused(r *Repository) error {
