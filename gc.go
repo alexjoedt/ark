@@ -100,12 +100,12 @@ func (r *Repository) runGC(
 	}
 
 	plans := []*prunePlan{{store: chunks, live: liveChunks}, {store: trees, live: liveTrees}}
-	scanned := 0
+	var scanned int64
 	for _, p := range plans {
 		if err := p.plan(ctx); err != nil {
 			return nil, fmt.Errorf("gc: %w", err)
 		}
-		scanned += len(p.stored)
+		scanned += int64(len(p.stored))
 	}
 	result := &PruneResult{DryRun: dryRun}
 	result.BytesRepacked, result.BytesUnused = chooseRepacks(plans)

@@ -527,7 +527,7 @@ func (r *Repository) Forget(
 		return nil, err
 	}
 	result.DryRun = cfg.dryRun
-	done := ProgressEvent{Phase: PhaseFinalize, FilesTotal: len(result.Remove)}
+	done := ProgressEvent{Phase: PhaseFinalize, FilesTotal: int64(len(result.Remove))}
 	if cfg.dryRun {
 		done.FilesDone = done.FilesTotal
 		progress(done)
@@ -828,13 +828,15 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	for i, id := range ids {
 		// The inner verify reports as check, counters restart per snapshot.
 		vr, err := r.runVerify(ctx, id, chunks, trees, settled, func(e ProgressEvent) {
-			e.FilesDone, e.FilesTotal = i, len(ids)
+			e.FilesDone, e.FilesTotal = int64(i), int64(len(ids))
 			progress(e)
 		})
 		if ctx.Err() != nil {
 			return nil, ctx.Err() //nolint:wrapcheck // the caller's own cancellation
 		}
-		progress(ProgressEvent{Phase: PhaseFetch, CurrentPath: string(id), FilesDone: i + 1, FilesTotal: len(ids)})
+		progress(ProgressEvent{
+			Phase: PhaseFetch, CurrentPath: string(id), FilesDone: int64(i + 1), FilesTotal: int64(len(ids)),
+		})
 		if errors.Is(err, ErrUnsupportedFormat) {
 			// Not a finding: a build that does not read what is stored
 			// cannot say whether it is sound.
@@ -866,14 +868,14 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 				read += int64(size)
 				// No total: the packs are not counted, and one of the
 				// snapshots would read as this pass being finished.
-				progress(ProgressEvent{Phase: PhaseFetch, CurrentPath: pack, FilesDone: len(ids), BytesDone: read})
+				progress(ProgressEvent{Phase: PhaseFetch, CurrentPath: pack, FilesDone: int64(len(ids)), BytesDone: read})
 			})
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	progress(ProgressEvent{Phase: PhaseFinalize, FilesDone: len(ids), FilesTotal: len(ids)})
+	progress(ProgressEvent{Phase: PhaseFinalize, FilesDone: int64(len(ids)), FilesTotal: int64(len(ids))})
 	return result, nil
 }
 

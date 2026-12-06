@@ -77,7 +77,7 @@ func (r *Repository) runBackup(
 	// fails later still leaves a trace of it; one dropped at open counts as no
 	// file.
 	var progressMu sync.Mutex
-	var filesDone int
+	var filesDone int64
 	var bytesDone int64
 	var scan *backupScan
 	fileDone := func(path string, read fileRead) {
@@ -98,7 +98,7 @@ func (r *Repository) runBackup(
 		filesTotal, bytesTotal := scan.totals()
 		opts.progress(ProgressEvent{
 			Phase: PhaseStore, CurrentPath: path,
-			FilesDone: filesDone, BytesDone: bytesDone, FilesTotal: filesTotal, BytesTotal: bytesTotal,
+			FilesDone: filesDone, BytesDone: bytesDone, FilesTotal: int64(filesTotal), BytesTotal: bytesTotal,
 		})
 	}
 
@@ -287,7 +287,7 @@ func (r *Repository) runBackup(
 		return nil, nil, err
 	}
 	opts.progress(ProgressEvent{
-		Phase: PhaseFinalize, FilesDone: eventCount(stats.FileCount), BytesDone: stats.TotalSize,
+		Phase: PhaseFinalize, FilesDone: stats.FileCount, BytesDone: stats.TotalSize,
 	})
 
 	logger.InfoContext(ctx, "backup completed",

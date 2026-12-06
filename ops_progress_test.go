@@ -221,12 +221,12 @@ func TestPruneReportsProgress(t *testing.T) {
 		}
 		total := sweeps[0].ChunksTotal
 		for i, e := range sweeps {
-			if e.Phase != ark.PhaseSweep || e.ChunksDone != i || e.ChunksTotal != total {
+			if e.Phase != ark.PhaseSweep || e.ChunksDone != int64(i) || e.ChunksTotal != total {
 				t.Errorf("dry %v: sweep event %d = %s %d/%d, want sweep %d/%d",
 					dry, i, e.Phase, e.ChunksDone, e.ChunksTotal, i, total)
 			}
 		}
-		if len(sweeps) != total+1 || total == 0 {
+		if int64(len(sweeps)) != total+1 || total == 0 {
 			t.Errorf("dry %v: %d sweep events for %d objects", dry, len(sweeps), total)
 		}
 		final := got[len(got)-1]
@@ -250,7 +250,8 @@ func TestVerifyReportsProgress(t *testing.T) {
 		t.Fatalf("no fetch events, got %v", phaseList(got))
 	}
 	// One event per data pack read, counting the chunk references settled.
-	done, total := 0, int(snaps[1].Stats.ChunksTotal)
+	var done int64
+	total := snaps[1].Stats.ChunksTotal
 	for i, e := range fetches {
 		if e.Phase != ark.PhaseFetch || e.ChunksDone <= done || e.ChunksTotal != total {
 			t.Errorf("fetch event %d = %s %d/%d after %d, want fetch with a growing count of %d",
@@ -280,17 +281,17 @@ func TestCheckReportsProgress(t *testing.T) {
 	if got[0].Phase != ark.PhaseLoad {
 		t.Errorf("first phase %q, want load", got[0].Phase)
 	}
-	if final := got[len(got)-1]; final.FilesDone != len(snaps) || final.FilesTotal != len(snaps) {
+	if final := got[len(got)-1]; final.FilesDone != int64(len(snaps)) || final.FilesTotal != int64(len(snaps)) {
 		t.Errorf("finalize reports %d/%d snapshots, want %d", final.FilesDone, final.FilesTotal, len(snaps))
 	}
 
 	// Per snapshot: its verify's fetch events with chunk counters that
 	// restart, at one for these snapshots of one chunk each, then one event
 	// counting it as checked.
-	checked := 0
+	var checked int64
 	var current string
 	for _, e := range got[1 : len(got)-1] {
-		if e.Phase != ark.PhaseFetch || e.CurrentPath == "" || e.FilesTotal != len(snaps) {
+		if e.Phase != ark.PhaseFetch || e.CurrentPath == "" || e.FilesTotal != int64(len(snaps)) {
 			t.Fatalf("check event %s %q %d/%d, want fetch with a snapshot ID", e.Phase, e.CurrentPath, e.FilesDone,
 				e.FilesTotal)
 		}
@@ -309,7 +310,7 @@ func TestCheckReportsProgress(t *testing.T) {
 		}
 		current = e.CurrentPath
 	}
-	if checked != len(snaps) {
+	if checked != int64(len(snaps)) {
 		t.Errorf("%d snapshots counted as checked, want %d", checked, len(snaps))
 	}
 }

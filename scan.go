@@ -78,10 +78,10 @@ func startScan(ctx context.Context, src Source, opts backupOptions, mu *sync.Mut
 func (s *backupScan) emit(progress ProgressFunc, files int, bytes int64, final bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := ProgressEvent{Phase: PhaseScan, FilesDone: files, BytesDone: bytes}
+	e := ProgressEvent{Phase: PhaseScan, FilesDone: int64(files), BytesDone: bytes}
 	if final {
 		s.done, s.filesTotal, s.bytesTotal = true, files, bytes
-		e.FilesTotal, e.BytesTotal = files, bytes
+		e.FilesTotal, e.BytesTotal = int64(files), bytes
 	}
 	progress(e)
 }

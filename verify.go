@@ -70,7 +70,7 @@ func (r *Repository) runVerify(
 	if err == nil {
 		err = verifyChunks(ctx, chunks, refs, settled, result, func(done int) {
 			progress(ProgressEvent{
-				Phase: PhaseFetch, CurrentPath: string(snapshotID), ChunksDone: done, ChunksTotal: total,
+				Phase: PhaseFetch, CurrentPath: string(snapshotID), ChunksDone: int64(done), ChunksTotal: int64(total),
 			})
 		})
 	}

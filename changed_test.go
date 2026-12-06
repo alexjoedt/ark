@@ -345,7 +345,7 @@ func TestBackupLogsAChangedEntryAndCountsNoDroppedFile(t *testing.T) {
 	}
 
 	for _, concurrent := range []bool{false, true} {
-		done := 0
+		var done int64
 		src := &changeSource{concurrent: concurrent, entries: []changeEntry{changeFile("keep", "kept"), victim}}
 		_, err := repo.Backup(ctx, src, ark.WithBackupProgress(func(ev ark.ProgressEvent) {
 			if ev.Phase == ark.PhaseStore {

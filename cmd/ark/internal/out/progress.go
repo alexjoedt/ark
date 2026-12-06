@@ -315,17 +315,17 @@ func (pr *Progress) phaseLine(now time.Duration) string {
 // long is the live block's style ("12 345 / 40 000 files", "3.1 / 10.0 GiB"),
 // else the line style ("12345/40000 files", "3.1 GiB/10.0 GiB").
 func countParts(ev ark.ProgressEvent, long bool) []string {
-	num, sep := strconv.Itoa, "/"
+	num, sep := func(n int64) string { return strconv.FormatInt(n, 10) }, "/"
 	bytesOf := func(done, total int64) string { return Bytes(done) + "/" + Bytes(total) }
 	if long {
-		num, sep, bytesOf = Count, " / ", BytesOf
+		num, sep, bytesOf = Count[int64], " / ", BytesOf
 	}
 	unit := "files"
 	if ev.Operation == ark.OperationCheck || ev.Operation == ark.OperationForget {
 		unit = "snapshots"
 	}
 	var parts []string
-	count := func(done, total int, name string) {
+	count := func(done, total int64, name string) {
 		switch {
 		case total > 0:
 			parts = append(parts, num(done)+sep+num(total)+" "+name)
@@ -354,13 +354,13 @@ func countsLine(ev ark.ProgressEvent, elapsed time.Duration) string {
 	var done, total int64
 	switch {
 	case ev.Operation == ark.OperationCheck:
-		done, total = int64(ev.FilesDone), int64(ev.FilesTotal)
+		done, total = ev.FilesDone, ev.FilesTotal
 	case ev.BytesTotal > 0:
 		done, total = ev.BytesDone, ev.BytesTotal
 	case ev.ChunksTotal > 0:
-		done, total = int64(ev.ChunksDone), int64(ev.ChunksTotal)
+		done, total = ev.ChunksDone, ev.ChunksTotal
 	default:
-		done, total = int64(ev.FilesDone), int64(ev.FilesTotal)
+		done, total = ev.FilesDone, ev.FilesTotal
 	}
 	if total > 0 {
 		done = min(done, total)

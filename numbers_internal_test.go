@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -245,16 +244,6 @@ func TestSnapshotStatsJSONRefusesANegativeCounter(t *testing.T) {
 	}
 	if err := json.Unmarshal(good, &stats); err != nil || stats.FileCount != 5 {
 		t.Errorf("Unmarshal = %v with FileCount %d, want 5", err, stats.FileCount)
-	}
-}
-
-// A count above the largest int of a 32-bit build must not wrap in an event.
-func TestEventCountHoldsACountToInt(t *testing.T) {
-	if got := eventCount(math.MaxInt64); got != math.MaxInt {
-		t.Errorf("eventCount(MaxInt64) = %d, want %d", got, math.MaxInt)
-	}
-	if got := eventCount(3); got != 3 {
-		t.Errorf("eventCount(3) = %d", got)
 	}
 }
 

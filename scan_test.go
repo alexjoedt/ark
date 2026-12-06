@@ -146,7 +146,7 @@ func (l *eventLog) storeTotals(t *testing.T, files int, bytes int64) {
 			continue
 		}
 		stores++
-		if e.FilesTotal != files || e.BytesTotal != bytes {
+		if e.FilesTotal != int64(files) || e.BytesTotal != bytes {
 			t.Fatalf("store event %s carries totals %d/%d, want %d/%d",
 				e.CurrentPath, e.FilesTotal, e.BytesTotal, files, bytes)
 		}
@@ -215,7 +215,7 @@ func TestBackupScanTotalsReachStoreEvents(t *testing.T) {
 	if final == nil {
 		t.Fatal("no scan event with totals before the first store event")
 	}
-	if final.FilesTotal != int(snap.Stats.FileCount) || final.BytesTotal != snap.Stats.TotalSize {
+	if final.FilesTotal != snap.Stats.FileCount || final.BytesTotal != snap.Stats.TotalSize {
 		t.Errorf("scan totals %d/%d, snapshot %d/%d",
 			final.FilesTotal, final.BytesTotal, snap.Stats.FileCount, snap.Stats.TotalSize)
 	}
@@ -265,7 +265,7 @@ func TestBackupScanEventsInterleaveWithoutOverlap(t *testing.T) {
 			}
 			if e.FilesTotal != 0 {
 				done = true
-				if e.FilesTotal != int(snap.Stats.FileCount) || e.BytesTotal != snap.Stats.TotalSize {
+				if e.FilesTotal != snap.Stats.FileCount || e.BytesTotal != snap.Stats.TotalSize {
 					t.Errorf("scan totals %d/%d, snapshot %d/%d",
 						e.FilesTotal, e.BytesTotal, snap.Stats.FileCount, snap.Stats.TotalSize)
 				}
@@ -282,7 +282,7 @@ func TestBackupScanEventsInterleaveWithoutOverlap(t *testing.T) {
 			last, lastAt = e, log.at[i]
 			running++
 		case ark.PhaseStore:
-			if done && (e.FilesTotal != int(snap.Stats.FileCount) || e.BytesTotal != snap.Stats.TotalSize) {
+			if done && (e.FilesTotal != snap.Stats.FileCount || e.BytesTotal != snap.Stats.TotalSize) {
 				t.Errorf("store event after the scan carries %d/%d", e.FilesTotal, e.BytesTotal)
 			}
 			if !done && (e.FilesTotal != 0 || e.BytesTotal != 0) {

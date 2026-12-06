@@ -172,15 +172,15 @@ func TestVerifyReadsEachPackRangeOnce(t *testing.T) {
 		if len(fetches) != wantPacks {
 			t.Fatalf("verify reported %d fetch events, want one per pack, %d", len(fetches), wantPacks)
 		}
-		done := 0
+		var done int64
 		for _, e := range fetches {
-			if e.ChunksDone <= done || e.ChunksTotal != int(snap.Stats.ChunksTotal) {
+			if e.ChunksDone <= done || e.ChunksTotal != snap.Stats.ChunksTotal {
 				t.Errorf("fetch event %d/%d after %d, want a growing count of %d references",
 					e.ChunksDone, e.ChunksTotal, done, snap.Stats.ChunksTotal)
 			}
 			done = e.ChunksDone
 		}
-		if done != int(snap.Stats.ChunksTotal) {
+		if done != snap.Stats.ChunksTotal {
 			t.Errorf("the last fetch event reports %d references, want all %d", done, snap.Stats.ChunksTotal)
 		}
 	}
@@ -798,7 +798,7 @@ func TestCheckReadsPacksAgainstTheirNames(t *testing.T) {
 			// Without a total: the packs are not counted, and the snapshots
 			// are all checked before the first pack is read.
 			totals := slices.ContainsFunc(events, func(e ark.ProgressEvent) bool {
-				return strings.Contains(e.CurrentPath, "packs/") && e.FilesTotal+int(e.BytesTotal) != 0
+				return strings.Contains(e.CurrentPath, "packs/") && e.FilesTotal+e.BytesTotal != 0
 			})
 			if totals {
 				t.Errorf("a pack event carries a total: %+v", events)

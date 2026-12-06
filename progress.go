@@ -1,7 +1,5 @@
 package ark
 
-import "math"
-
 // Phase names the step an operation is currently in. The values are stable
 // identifiers, safe to compare and to emit as JSON; rendering them for humans
 // is the caller's job.
@@ -58,6 +56,10 @@ const (
 )
 
 // ProgressEvent describes the current progress of a repository operation.
+//
+// Every count is an int64, so a repository larger than a 32-bit int holds
+// reports the same numbers on every platform. Before the API freeze the file
+// and chunk counts were int; code that read them as int converts.
 type ProgressEvent struct {
 	// Operation is the operation that emitted the event.
 	Operation Operation
@@ -69,12 +71,12 @@ type ProgressEvent struct {
 	// read in parallel finish, and are reported, out of walk order.
 	CurrentPath string
 
-	FilesTotal  int
-	FilesDone   int
+	FilesTotal  int64
+	FilesDone   int64
 	BytesTotal  int64
 	BytesDone   int64
-	ChunksTotal int
-	ChunksDone  int
+	ChunksTotal int64
+	ChunksDone  int64
 }
 
 // ProgressFunc receives progress events of repository operations. It must not
@@ -99,13 +101,6 @@ type ProgressEvent struct {
 //		select { case ch <- e: default: }
 //	}))
 type ProgressFunc func(ProgressEvent)
-
-// eventCount returns a stored count as an event carries it: held to the
-// largest int, where a 32-bit build would otherwise wrap a count a 64-bit
-// build stored into a negative one.
-func eventCount(n int64) int {
-	return int(min(n, math.MaxInt))
-}
 
 // nopProgress is the zero-cost handler used when no handler is configured.
 var nopProgress ProgressFunc = func(ProgressEvent) {}
