@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"reflect"
@@ -763,7 +764,8 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 	if err := Init(ctx, stub, NoPassword()); err != nil {
 		t.Fatal(err)
 	}
-	repo, err := Open(ctx, stub, NoPassword())
+	var logged bytes.Buffer
+	repo, err := Open(ctx, stub, NoPassword(), WithLogger(slog.New(slog.NewTextHandler(&logged, nil))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,6 +908,11 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 			}
 		}
 	}
+	if strings.Contains(logged.String(), "failed to store the lost-pack marker") ||
+		!strings.Contains(logged.String(), "this build may not write") {
+		t.Errorf("the unstored marker is logged as a failure, not as a repository this build may not write to:\n%s",
+			logged.String())
+	}
 
 	// The same operations store the marker once the repository asks for nothing.
 	if err := stub.Delete(ctx, h); err != nil {
@@ -938,6 +945,7 @@ func TestManifestNamesItsWriter(t *testing.T) {
 	defer repo.Close()
 
 	this := writer
+	t.Cleanup(func() { writer = this })
 	writer = "ark v0.0.1"
 	snap, err := repo.Backup(ctx, NewStreamSource("f", strings.NewReader("content")))
 	writer = this

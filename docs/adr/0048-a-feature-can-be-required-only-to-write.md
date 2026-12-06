@@ -45,8 +45,8 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
   it is legal.
 - What an older build may ignore goes where the format already ignores: a label under `ark/`,
   an extended attribute, a namespace of its own.
-- From this follows what a release line can promise: a 1.x release writes nothing that an
-  earlier 1.x release refuses, unless the user turns it on.
+- From this follows what a release line can promise: a 1.x release from v1.1.0 on writes nothing
+  that an earlier one refuses, unless the user turns it on.
 
 - Not `required` alone, because every later feature of a whole repository would then cost
   older builds the restore, the one operation a backup tool must keep.
@@ -69,6 +69,10 @@ version of that object.
 
 A build of another implementation has to classify each of its operations the same way. The
 table in `docs/format.md` under "Which lock an operation takes" lists ark's.
+
+The retracted v1.0.0 and v1.0.1 know neither key and refuse both. They refuse a
+repository as soon as a later build has stored a snapshot in it, and every archive a later build
+exported. The promise starts with v1.1.0.
 
 An older build cannot remove a stale lock in a repository that requires a feature to write. The
 build that turned the feature on can.

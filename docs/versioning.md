@@ -46,6 +46,9 @@ retracted in all three `go.mod` files, so `go get` doesn't pick them. A version 
 reused, because the Go module proxy keeps the old content. That is why the first stable release is
 `v1.1.0`.
 
+The repository format promise starts with `v1.1.0` too. `v1.0.0` and `v1.0.1` refuse a repository
+once a later release has stored a snapshot in it, and an archive a later release exported.
+
 ## Modules
 
 ark ships three modules under one version number:
