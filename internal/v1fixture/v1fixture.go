@@ -188,10 +188,13 @@ func Snapshots() []Snapshot {
 	first := []File{
 		{
 			Path: ".", Type: ark.FileTypeDirectory, Mode: 0o751 | os.ModeSetgid, UID: user, GID: group,
-			ModTime: at(-80 * time.Hour), Xattrs: map[string][]byte{"user.root": {0x00, 0xff}},
+			ModTime: at(-80 * time.Hour),
+			Xattrs:  map[string][]byte{"user.root": {0x00, 0xff}, ark.ReservedXattrPrefix + "fixture.root": {0x01}},
 		},
 		dir("bin", 0o775|os.ModeSetgid, 0, 50, -48*time.Hour),
-		file("bin/tool", 0o755|os.ModeSetuid, []byte("#!/bin/sh\necho fixture\n"), -47*time.Hour, 11),
+		// The prefix alone is a reserved name, and here the only xattr.
+		withXattrs(file("bin/tool", 0o755|os.ModeSetuid, []byte("#!/bin/sh\necho fixture\n"), -47*time.Hour, 11),
+			map[string][]byte{ark.ReservedXattrPrefix: nil}),
 		dir("data", 0o750, user, group, -40*time.Hour),
 		file("data/big.bin", 0o640, big, -39*time.Hour, 21),
 		{
@@ -225,9 +228,10 @@ func Snapshots() []Snapshot {
 			UID: user, GID: group, ModTime: at(-29 * time.Hour),
 		},
 		withXattrs(file("docs/readme.txt", 0o644, readme, -28*time.Hour, 32), map[string][]byte{
-			"user.comment": []byte("fixture"),
-			"user.bytes":   {0x00, 0x01, 0xfe, 0xff},
-			"user.\xffraw": []byte("a name that is not UTF-8"),
+			"user.comment":                      []byte("fixture"),
+			"user.bytes":                        {0x00, 0x01, 0xfe, 0xff},
+			"user.\xffraw":                      []byte("a name that is not UTF-8"),
+			ark.ReservedXattrPrefix + "fixture": []byte("what a later build stores for itself"),
 		}),
 		dir("names", 0o700, 100000, 100001, -20*time.Hour),
 		withOwner(file("names/caf\xe9.txt", 0o644, []byte("latin-1 name\n"), -19*time.Hour, 41), 100000, 100001),

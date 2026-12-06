@@ -695,7 +695,9 @@ func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Wri
 
 // Import reads a portable tar.gz archive from reader and re-indexes it.
 // It fails when the snapshot the archive names is already in the
-// repository, so an import never replaces a snapshot.
+// repository, so an import never replaces a snapshot. An entry of the archive
+// with an extended attribute under [ReservedXattrPrefix] is stored without
+// it and listed in the Warnings of the snapshot Import returns.
 func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, error) {
 	ctx, lock, err := r.acquire(ctx, false, true)
 	if err != nil {
@@ -703,11 +705,13 @@ func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, e
 	}
 	defer lock.release(ctx)
 
-	m, err := r.runImport(ctx, reader, r.writeSession())
+	m, warnings, err := r.runImport(ctx, reader, r.writeSession())
 	if err != nil {
 		return nil, err
 	}
-	return manifestToSnapshot(m), nil
+	snap := manifestToSnapshot(m)
+	snap.Warnings = warnings
+	return snap, nil
 }
 
 // Verify checks one snapshot: manifest, tree and every chunk.

@@ -60,6 +60,13 @@ var (
 	// failure.
 	ErrEntryChanged = errors.New("ark: entry changed during backup")
 
+	// ErrReservedXattr is wrapped by the warning for an entry that a source
+	// yielded with an extended attribute under [ReservedXattrPrefix]. The
+	// backup or import goes on and stores the entry without that attribute
+	// and with every other one, lists the entry in Snapshot.Warnings and
+	// counts it in SnapshotStats.Warnings.
+	ErrReservedXattr = errors.New("ark: extended attribute name is reserved")
+
 	// ErrCorruptManifest is returned when a snapshot manifest does not
 	// authenticate: it was changed, truncated or moved from another snapshot.
 	// Snapshots, Prune and a Forget policy fail while one exists; remove it

@@ -212,12 +212,14 @@ func (r *Repository) runExport(ctx context.Context, snapshotID SnapshotID, w io.
 	return nil
 }
 
-func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *packSession) (*manifest, error) {
+func (r *Repository) runImport(
+	ctx context.Context, reader io.Reader, session *packSession,
+) (*manifest, []error, error) {
 	logger := r.logger.With("component", "import")
 
 	rd, closeGzip, err := maybeGunzip(reader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer closeGzip()
 
@@ -230,6 +232,9 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 	var collectedEntries []fileEntry
 	taken := sourcePaths{}
 	var stats SnapshotStats
+	// warnings holds one warning per entry stored without an xattr the
+	// archive carries under ReservedXattrPrefix.
+	var warnings []error
 	start := time.Now()
 
 	for {
@@ -238,11 +243,11 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("import: tar read error: %w", err)
+			return nil, nil, fmt.Errorf("import: tar read error: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		default:
 		}
 
@@ -250,18 +255,18 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 		case header.Name == exportMetadataName:
 			data, err := io.ReadAll(tr)
 			if err != nil {
-				return nil, fmt.Errorf("import: failed to read %s: %w", header.Name, err)
+				return nil, nil, fmt.Errorf("import: failed to read %s: %w", header.Name, err)
 			}
 			if m, err = parseArchiveMetadata(data); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			m.ID = importedSnapshotID(m.ID)
 			exists, err := r.backend.Exists(ctx, Handle{Type: SnapshotFile, Name: string(m.ID)})
 			if err != nil {
-				return nil, fmt.Errorf("import: failed to check snapshot %s: %w", m.ID, err)
+				return nil, nil, fmt.Errorf("import: failed to check snapshot %s: %w", m.ID, err)
 			}
 			if exists {
-				return nil, fmt.Errorf("import: snapshot %s already exists in this repository", m.ID)
+				return nil, nil, fmt.Errorf("import: snapshot %s already exists in this repository", m.ID)
 			}
 
 		case strings.HasPrefix(header.Name, exportDataPrefix):
@@ -290,7 +295,7 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 				if fe.Type != FileTypeFifo {
 					fe.DevMajor, fe.DevMinor, err = tarDevice(header)
 					if err != nil {
-						return nil, fmt.Errorf("import: %s: %w", header.Name, err)
+						return nil, nil, fmt.Errorf("import: %s: %w", header.Name, err)
 					}
 				}
 			default:
@@ -298,13 +303,17 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 				continue
 			}
 			if fe.FileInfo, err = taken.add(fe.FileInfo); err != nil {
-				return nil, fmt.Errorf("import: %w", err)
+				return nil, nil, fmt.Errorf("import: %w", err)
+			}
+			var warning error
+			if fe.FileInfo, warning = dropReservedXattrs(ctx, fe.FileInfo); warning != nil {
+				warnings = append(warnings, warning)
 			}
 			switch fe.Type {
 			case FileTypeRegular:
 				chunks, readErr, err := chunkFileData(w, cr, tr)
 				if err := cmp.Or(err, readErr); err != nil {
-					return nil, fmt.Errorf("import: failed to chunk file %s: %w", fe.Path, err)
+					return nil, nil, fmt.Errorf("import: failed to chunk file %s: %w", fe.Path, err)
 				}
 				fe.Size, fe.Chunks = header.Size, chunks
 				stats.FileCount++
@@ -322,33 +331,34 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 	}
 
 	if m == nil {
-		return nil, fmt.Errorf("import: archive contains no %s", exportMetadataName)
+		return nil, nil, fmt.Errorf("import: archive contains no %s", exportMetadataName)
 	}
 	if err := w.wait(); err != nil {
-		return nil, fmt.Errorf("import: failed to store chunks: %w", err)
+		return nil, nil, fmt.Errorf("import: failed to store chunks: %w", err)
 	}
 	w.stats(&stats, collectedEntries)
 
 	// Rebuild the Merkle tree from the re-chunked entries.
 	m.Root, m.RootTree, err = storeSnapshotTree(ctx, session.trees, collectedEntries, r.concurrency)
 	if err != nil {
-		return nil, fmt.Errorf("import: failed to build snapshot tree: %w", err)
+		return nil, nil, fmt.Errorf("import: failed to build snapshot tree: %w", err)
 	}
 	if err := session.finish(ctx); err != nil {
-		return nil, fmt.Errorf("import: failed to store packs: %w", err)
+		return nil, nil, fmt.Errorf("import: failed to store packs: %w", err)
 	}
 
 	// The chunk boundaries are this repository's, not the exporting one's, so
 	// the statistics are recomputed rather than carried over.
+	stats.Warnings = int64(len(warnings))
 	stats.Duration = time.Since(start)
 	stats.computeRatios()
 	m.Stats = storedStats(stats)
 
 	if err := r.saveManifest(ctx, m); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	logger.InfoContext(ctx, "import completed", "id", m.ID, "files", stats.FileCount)
-	return m, nil
+	return m, warnings, nil
 }
 
 // maybeGunzip returns reader as it is, or wrapped in a gzip reader when the

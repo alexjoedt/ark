@@ -4,6 +4,10 @@
 // password in the first and without one in the second, then a backup of each
 // snapshot, a held lock, a lost-pack marker and a check.
 //
+// Three entries carry an extended attribute under ark.ReservedXattrPrefix,
+// which no build of version 1 stores: the backups run as a later build would
+// (internal/laterbuild), so the fixture pins that version 1 reads past them.
+//
 // The lock is the one the last backup took: its delete never reaches the
 // backend, as when the holder dies. It records the host name, user name and
 // process ID the script ran with. The marker is stored by a check that is not
@@ -40,6 +44,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
+	"github.com/alexjoedt/ark/internal/laterbuild"
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
@@ -139,7 +144,8 @@ func write(ctx context.Context, out string, pw ark.Password) (err error) {
 	snaps := v1fixture.Snapshots()
 	for i, s := range snaps {
 		b.keepLocks = i == len(snaps)-1
-		snap, err := repo.Backup(ctx, s.Source(), s.Options()...)
+		// As a later build: the xattrs under ark.ReservedXattrPrefix are stored.
+		snap, err := repo.Backup(laterbuild.WithReservedXattrs(ctx), s.Source(), s.Options()...)
 		if err != nil {
 			return fmt.Errorf("backup snapshot %d: %w", i, err)
 		}

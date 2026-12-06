@@ -121,10 +121,17 @@ func (r *Repository) runBackup(
 	defer scan.stop()
 
 	taken := sourcePaths{}
+	// reserved holds one warning per entry stored without an xattr the source
+	// yielded under ReservedXattrPrefix, in walk order.
+	var reserved []error
 	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
 		entry, err := taken.add(entry)
 		if err != nil {
 			return err
+		}
+		entry, warning := dropReservedXattrs(ctx, entry)
+		if warning != nil {
+			reserved = append(reserved, warning)
 		}
 		fe := fileEntry{FileInfo: entry}
 
@@ -244,6 +251,7 @@ func (r *Repository) runBackup(
 	}
 	// After checkReused, which numbers the entries as the walk appended them.
 	scannedEntries, warnings := dropChanged(scannedEntries, changes)
+	warnings = append(reserved, warnings...)
 	stats.Warnings = int64(len(warnings))
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]

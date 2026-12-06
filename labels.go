@@ -14,6 +14,16 @@ import (
 // caller's labels must not use it.
 const ReservedLabelPrefix = "ark/"
 
+// ReservedXattrPrefix starts the extended attribute names that version 1 of
+// the format keeps for later builds, as raw bytes. This build writes none and
+// gives none a meaning. A backup or an import stores an entry that a source
+// yields with such a name without that attribute and counts a warning
+// wrapping [ErrReservedXattr]. A snapshot that holds one, which only a later
+// build stores, keeps it in the repository: no [Sink], archive, listing or
+// file system of a snapshot shows it, so an export and import by this build
+// loses it. Only [SnapshotFS.DebugNode] prints it, as the node stores it.
+const ReservedXattrPrefix = "ark/"
+
 const (
 	maxLabelPrefix = 253
 	maxLabelName   = 63

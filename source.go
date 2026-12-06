@@ -83,13 +83,16 @@ type FileInfo struct {
 	// Source sets; the file type is in Type. A Sink receives exactly these
 	// bits and no type bit. A Sink that sets an owner sets it before the
 	// mode: chown clears setuid and setgid.
-	Mode     os.FileMode       `json:"mode"`
-	UID      int               `json:"uid"`
-	GID      int               `json:"gid"`
-	ModTime  time.Time         `json:"mtime"`
-	Type     FileType          `json:"type"`
-	LinkDest string            `json:"link_dest,omitempty"`
-	Xattrs   map[string][]byte `json:"xattrs,omitempty"`
+	Mode     os.FileMode `json:"mode"`
+	UID      int         `json:"uid"`
+	GID      int         `json:"gid"`
+	ModTime  time.Time   `json:"mtime"`
+	Type     FileType    `json:"type"`
+	LinkDest string      `json:"link_dest,omitempty"`
+	// Xattrs maps the name of an extended attribute to its value. A name
+	// under [ReservedXattrPrefix] is never stored from a Source and never
+	// part of an entry that leaves a snapshot.
+	Xattrs map[string][]byte `json:"xattrs,omitempty"`
 
 	// ChangeTime and Inode let a backup trust that a regular file is
 	// unchanged since its parent snapshot: ctime cannot be set from user
@@ -140,6 +143,10 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 //     point of the walk; the snapshot stores its mode, owner, ModTime and
 //     Xattrs. A source that yields none, as a stream does, leaves the
 //     snapshot without a root entry, and nothing is made up for it
+//   - yield no extended attribute whose name starts with
+//     [ReservedXattrPrefix]: the entry is stored without it and with its
+//     other attributes, and the snapshot counts a warning wrapping
+//     [ErrReservedXattr]
 //   - pass open = nil for everything but regular files
 //   - for regular files, pass an open that yields at most entry.Size bytes
 //     and does no work until it is called; a walk that never calls open
@@ -196,6 +203,10 @@ type RewalkSource interface {
 // limited to some paths (WithRestorePaths). A sink applies it only to a target
 // the restore owns, such as a directory it created; any other target keeps
 // its own metadata, and a sink without a root directory ignores the entry.
+//
+// No entry carries an extended attribute whose name starts with
+// [ReservedXattrPrefix]: the core takes those out before Receive, so a sink
+// filters nothing and sets every attribute it is given.
 //
 // Implementations must:
 //   - validate source type in Open and return ErrIncompatibleSourceType on mismatch

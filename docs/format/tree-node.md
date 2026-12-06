@@ -133,7 +133,7 @@ The xattrs, when flag bit 1 is set, are a count (uvarint) followed by that many 
   bits. They hold no content.
 - **xattrs** are the extended attributes of the entry. A name is raw bytes and may be empty; a
   value is raw bytes and may be empty. An entry without xattrs leaves flag bit 1 clear and stores
-  no count.
+  no count. A name that starts with the bytes `ark/` is [reserved](#reserved-xattr-names).
 
 ### Order
 
@@ -282,6 +282,28 @@ existing repository first marks the repository as requiring it, in the
 [features](../format.md#features) object, so an earlier build refuses the repository before it
 reads a node. The other ways version 1 changes are in
 [How version 1 grows](../format.md#how-version-1-grows).
+
+### Reserved xattr names
+
+An xattr whose name starts with the four bytes `ark/` is reserved for later builds. It's the one
+place in a node for what an earlier build passes over: a later build stores there what it keeps
+for a single entry, and a reader of version 1 decodes the node as before.
+
+- A version 1 build writes none. When a source yields an entry with such a name, a backup or an
+  import stores the entry without that xattr and with its others, and counts a warning in the
+  manifest's `warnings`.
+- A version 1 build gives such an xattr no meaning and hands it to nobody. A restore doesn't set
+  it, an export writes no `SCHILY.xattr.` record for it, and no listing, search, or mount shows
+  it. Only `ark debug node` prints it, since it prints the node as stored.
+- It stays in the repository for as long as its node does: a prune keeps the node whole. An
+  export and import by a version 1 build loses it, and the snapshot of a later backup by a
+  version 1 build doesn't hold it.
+- Every other xattr belongs to the file and leaves with it: a restore sets it, and an export
+  writes it.
+
+The rule is a prefix of the raw name, so `ark/` alone is reserved and `arkive` isn't. No file
+on Linux has such an xattr, where every name starts with `user.`, `trusted.`, `security.`, or
+`system.`. Other systems leave names free.
 
 ## Worked example
 

@@ -1,10 +1,12 @@
 package ark_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,7 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
+	"github.com/alexjoedt/ark/internal/laterbuild"
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
@@ -215,7 +218,172 @@ func restored(want v1fixture.File, byPath map[string]v1fixture.File) v1fixture.F
 	if want.Changed {
 		want.ModTime = time.Time{}
 	}
+	// What a later build keeps for itself stays in the repository.
+	want.Xattrs = maps.Clone(want.Xattrs)
+	maps.DeleteFunc(want.Xattrs, func(name string, _ []byte) bool { return reservedName(name) })
 	return want
+}
+
+func reservedName(xattr string) bool { return strings.HasPrefix(xattr, ark.ReservedXattrPrefix) }
+
+// reservedEntries counts the entries of s with an xattr under
+// ark.ReservedXattrPrefix.
+func reservedEntries(s v1fixture.Snapshot) int64 {
+	var n int64
+	for _, f := range s.Files {
+		if slices.ContainsFunc(slices.Collect(maps.Keys(f.Xattrs)), reservedName) {
+			n++
+		}
+	}
+	return n
+}
+
+// storedReserved counts the xattrs under ark.ReservedXattrPrefix in the nodes
+// of a snapshot, the root node included, as DebugNode prints them.
+func storedReserved(t *testing.T, fsys *ark.SnapshotFS) int {
+	t.Helper()
+	n := 0
+	err := fs.WalkDir(fsys, ".", func(dir string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		node, err := fsys.DebugNode(dir)
+		n += strings.Count(string(node), `"name": "`+ark.ReservedXattrPrefix)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("reading the nodes: %v", err)
+	}
+	return n
+}
+
+// TestFixtureV1KeepsReservedXattrsToItself reads the entries a later build
+// stored with an xattr under ark.ReservedXattrPrefix: the nodes hold them, and
+// no reader hands one out. Restore is in
+// TestFixtureV1RestoresWhatItsSourceYielded, whose sink is no sink of ark.
+func TestFixtureV1KeepsReservedXattrsToItself(t *testing.T) {
+	eachFixture(t, func(t *testing.T, fx v1fixture.Repo) {
+		ctx := context.Background()
+		repo := openFixture(t, fx, copyFixture(t, fx, arkmem.New()))
+		plain := openFixture(t, fx, copyFixture(t, fx, arkmem.New(), ark.ConfigFile, ark.KeyFile))
+		snaps := fixtureSnapshots(t, repo)
+		rd, err := repo.OpenReader(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rd.Close()
+		shown := func(where string, i int, fi ark.FileInfo) {
+			for name := range fi.Xattrs {
+				if reservedName(name) {
+					t.Errorf("snapshot %d: %s shows the xattr %q of %q", i, where, name, fi.Path)
+				}
+			}
+		}
+
+		for i, want := range v1fixture.Snapshots() {
+			id := snaps[i].ID
+			wantStored := 0
+			for _, f := range want.Files {
+				for name := range f.Xattrs {
+					if reservedName(name) {
+						wantStored++
+					}
+				}
+			}
+			if i < 2 && wantStored != 3 {
+				t.Fatalf("snapshot %d of the fixture source yields %d reserved xattrs, want 3", i, wantStored)
+			}
+			fsys, err := rd.FS(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := storedReserved(t, fsys); got != wantStored {
+				t.Errorf("snapshot %d stores %d reserved xattrs, want %d", i, got, wantStored)
+			}
+
+			entries := 0
+			if err := repo.Walk(ctx, id, func(fi ark.FileInfo) error {
+				entries++
+				shown("Walk", i, fi)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if entries != len(want.Files) {
+				t.Errorf("snapshot %d: Walk yields %d entries, want %d", i, entries, len(want.Files))
+			}
+			if err := fs.WalkDir(fsys, ".", func(_ string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				shown("SnapshotFS", i, info.Sys().(ark.FileInfo))
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			var archive bytes.Buffer
+			if err := repo.Export(ctx, id, &archive); err != nil {
+				t.Fatal(err)
+			}
+			records := 0
+			for tr := tar.NewReader(&archive); ; {
+				h, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for key := range h.PAXRecords {
+					if name, ok := strings.CutPrefix(key, "SCHILY.xattr."); ok {
+						records++
+						if reservedName(name) {
+							t.Errorf("snapshot %d: the export of %q carries the record %q", i, h.Name, key)
+						}
+					}
+				}
+			}
+			if i < 2 && records != 5 {
+				t.Errorf("snapshot %d: the export carries %d xattr records, want the 5 not reserved", i, records)
+			}
+
+			// The same source through this build: every such entry is stored
+			// without the xattr and counts a warning.
+			snap, err := plain.Backup(ctx, want.Source(), want.Options()...)
+			if err != nil {
+				t.Fatalf("backup %d: %v", i, err)
+			}
+			lost := 0
+			for _, w := range snap.Warnings {
+				if errors.Is(w, ark.ErrReservedXattr) {
+					lost++
+				}
+			}
+			if n := reservedEntries(want); int64(lost) != n || snap.Stats.Warnings != want.Warnings()+n {
+				t.Errorf("backup %d: %d warnings for a reserved xattr of %d, want %d of %d: %v",
+					i, lost, snap.Stats.Warnings, n, want.Warnings()+n, snap.Warnings)
+			}
+			prd, err := plain.OpenReader(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pfs, err := prd.FS(snap.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := storedReserved(t, pfs); got != 0 {
+				t.Errorf("backup %d stored %d reserved xattrs, want none", i, got)
+			}
+			if err := prd.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 }
 
 // sameEntry compares what a restore handed out with what it should.
@@ -316,7 +484,8 @@ func TestFixtureV1BackupStoresTheSameNames(t *testing.T) {
 
 		storedSnaps := fixtureSnapshots(t, stored)
 		for i, s := range v1fixture.Snapshots() {
-			snap, err := again.Backup(ctx, s.Source(), s.Options()...)
+			// As the fixture was written: with the xattrs of a later build.
+			snap, err := again.Backup(laterbuild.WithReservedXattrs(ctx), s.Source(), s.Options()...)
 			if err != nil {
 				t.Fatalf("backup %d: %v", i, err)
 			}

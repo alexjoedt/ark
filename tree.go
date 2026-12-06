@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
 // treeNode is a directory node in the snapshot Merkle tree. It lives in the
@@ -89,8 +90,10 @@ func goMode(mode uint32) os.FileMode {
 	return m
 }
 
-// fileInfo is the entry as a FileInfo under path.
+// fileInfo is the entry as a FileInfo under path, the form in which it leaves
+// the package: without the extended attributes under ReservedXattrPrefix.
 func (e treeEntry) fileInfo(path string) FileInfo {
+	xattrs, _ := splitReservedXattrs(e.Xattrs)
 	return FileInfo{
 		Path:     path,
 		Type:     e.Type,
@@ -100,7 +103,7 @@ func (e treeEntry) fileInfo(path string) FileInfo {
 		ModTime:  e.ModTime,
 		Size:     e.Size,
 		LinkDest: e.LinkDest,
-		Xattrs:   e.Xattrs,
+		Xattrs:   xattrs,
 
 		ChangeTime: e.ChangeTime,
 		Inode:      e.Inode,
@@ -228,6 +231,47 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 	}
 	s[norm] = entry
 	return fi, nil
+}
+
+// splitReservedXattrs returns xattrs without the names under
+// ReservedXattrPrefix, and those names in order. The map itself comes back
+// when it holds none of them, and nil when it holds nothing else.
+func splitReservedXattrs(xattrs map[string][]byte) (kept map[string][]byte, reserved []string) {
+	for name := range xattrs {
+		if strings.HasPrefix(name, ReservedXattrPrefix) {
+			reserved = append(reserved, name)
+		}
+	}
+	if reserved == nil {
+		return xattrs, nil
+	}
+	slices.Sort(reserved)
+	if len(reserved) == len(xattrs) {
+		return nil, reserved
+	}
+	kept = maps.Clone(xattrs)
+	for _, name := range reserved {
+		delete(kept, name)
+	}
+	return kept, reserved
+}
+
+// dropReservedXattrs is fi as a backup or an import stores it, after
+// sourcePaths.add: without the extended attributes under ReservedXattrPrefix.
+// warning names them, wraps ErrReservedXattr and is nil for an entry without
+// one, and for an entry of a type that is not stored. Reads strip the same
+// names in treeEntry.fileInfo. Under a context of laterbuild nothing is
+// dropped: the fixture writer stores what a later build would.
+func dropReservedXattrs(ctx context.Context, fi FileInfo) (stored FileInfo, warning error) {
+	if !storedType(fi.Type) || laterbuild.StoresReservedXattrs(ctx) {
+		return fi, nil
+	}
+	kept, reserved := splitReservedXattrs(fi.Xattrs)
+	if reserved == nil {
+		return fi, nil
+	}
+	fi.Xattrs = kept
+	return fi, fmt.Errorf("%s: stored without the extended attributes %q: %w", fi.Path, reserved, ErrReservedXattr)
 }
 
 // storedType reports whether a tree stores an entry of type t; a backup drops

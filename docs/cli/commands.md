@@ -526,7 +526,8 @@ Writes a snapshot as an uncompressed tar stream to `file` or stdout: `metadata.j
 
 The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
 read. An entry carries its mtime to the nanosecond, also one before 1970, and its xattrs as
-`SCHILY.xattr.` records. A device number above 2097151 leaves as a `SCHILY.devmajor` or
+`SCHILY.xattr.` records, except an xattr whose name starts with `ark/`, which stays in the
+repository. A device number above 2097151 leaves as a `SCHILY.devmajor` or
 `SCHILY.devminor` record, which bsdtar reads and GNU tar doesn't. An entry without an mtime
 leaves with the time 0, 1970-01-01.
 
@@ -537,6 +538,10 @@ ark import <file|->
 ```
 
 Reads a tar archive written by `ark export` from `file` or stdin and stores it as a new snapshot.
+
+An entry with a `SCHILY.xattr.` record whose name starts with `ark/` is stored without that xattr:
+the name is reserved. `import` prints one `warning: <path>: <reason>` line per such entry on
+stderr and still exits 0.
 
 ## unlock
 

@@ -55,6 +55,9 @@ func importCommand() *cli.Command {
 				out.R("files", "%s", out.Count(snap.Stats.FileCount)),
 				out.R("size", "%s", out.Bytes(snap.Stats.TotalSize)))
 
+			for _, w := range snap.Warnings {
+				p.Warnf("%v", w)
+			}
 			if snap.CreatedAt.After(time.Now()) {
 				warnFuture(p, snap)
 			}

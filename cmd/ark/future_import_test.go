@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alexjoedt/ark"
 )
 
 // archiveDatedAt writes an export archive of a fresh one-file snapshot whose
@@ -17,6 +19,28 @@ import (
 // refuses a future time, so this is the way to get such a snapshot into a
 // repository.
 func archiveDatedAt(t *testing.T, at time.Time) string {
+	t.Helper()
+	return editedArchive(t, func(h *tar.Header, body []byte) []byte {
+		if h.Name != "metadata.json" {
+			return body
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(body, &meta); err != nil {
+			t.Fatal(err)
+		}
+		meta["created_at"] = at.UTC()
+		body, err := json.Marshal(meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	})
+}
+
+// editedArchive writes an export archive of a fresh one-file snapshot after
+// edit changed each entry's header and returned its body, and returns the
+// archive's path.
+func editedArchive(t *testing.T, edit func(h *tar.Header, body []byte) []byte) string {
 	t.Helper()
 	repo := initRepo(t)
 	src := t.TempDir()
@@ -51,17 +75,8 @@ func archiveDatedAt(t *testing.T, at time.Time) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if h.Name == "metadata.json" {
-			var meta map[string]any
-			if err := json.Unmarshal(body, &meta); err != nil {
-				t.Fatal(err)
-			}
-			meta["created_at"] = at.UTC()
-			if body, err = json.Marshal(meta); err != nil {
-				t.Fatal(err)
-			}
-			h.Size = int64(len(body))
-		}
+		body = edit(h, body)
+		h.Size = int64(len(body))
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
@@ -110,5 +125,30 @@ func TestImportOfAPastSnapshotDoesNotWarn(t *testing.T) {
 	code, _, logs := runCaptureAll(t, "-r", initRepo(t), "import", archiveDatedAt(t, time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC)))
 	if code != 0 || strings.Contains(logs, "dated in the future") {
 		t.Fatalf("exit %d, stderr %q", code, logs)
+	}
+}
+
+// TestImportWarnsAboutAReservedXattr imports an archive whose file carries an
+// xattr under the reserved prefix, which no export of ark writes.
+func TestImportWarnsAboutAReservedXattr(t *testing.T) {
+	t.Setenv("ARK_REPOSITORY", "")
+	archive := editedArchive(t, func(h *tar.Header, body []byte) []byte {
+		if h.Name == "data/a.txt" {
+			h.Format = tar.FormatPAX
+			h.PAXRecords = map[string]string{"SCHILY.xattr." + ark.ReservedXattrPrefix + "later": "v"}
+		}
+		return body
+	})
+
+	code, out, logs := runCaptureAll(t, "--json", "-r", initRepo(t), "import", archive)
+	if code != 0 {
+		t.Fatalf("import exit %d, stderr %q", code, logs)
+	}
+	var snap struct{ Stats struct{ Warnings int } }
+	if err := json.Unmarshal([]byte(out), &snap); err != nil || snap.Stats.Warnings != 1 {
+		t.Errorf("stdout %q (%v), want a snapshot with one warning", out, err)
+	}
+	if want := `warning: a.txt: stored without the extended attributes ["ark/later"]`; !strings.Contains(logs, want) {
+		t.Errorf("stderr %q, want %q", logs, want)
 	}
 }

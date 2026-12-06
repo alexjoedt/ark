@@ -199,7 +199,7 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | 4 | `not_found`, `ambiguous_id` | snapshot not found, or an ID prefix matches several |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
-| 7 | `incomplete` | `backup` stored a snapshot, but entries changed while it ran, see below |
+| 7 | `incomplete` | `backup` stored a snapshot, but left out part of what it was given, see below |
 
 Exit 2 covers:
 
@@ -221,9 +221,11 @@ Exit 5 covers:
 
 Exit 7 is for `backup` only: the snapshot is stored and restorable, and a file that changed while
 it was read, or was swapped before it was opened, is left out or stored as far as it was read.
-`backup` prints one `warning: <path>: <reason>` line per entry on stderr, also with `--json`
-and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it saw such
-entries prints the same lines before its error. `restore` with skipped entries still exits 0.
+An entry with an xattr whose name starts with `ark/`, which is reserved, is stored without that
+xattr and counts the same way. `backup` prints one `warning: <path>: <reason>` line per entry on
+stderr, also with `--json` and `--quiet`, and `--json` carries them in `warnings`. A backup that
+fails after it saw a changed entry prints the lines of the changed entries before its error.
+`restore` with skipped entries still exits 0.
 
 Ctrl-C, SIGTERM and SIGHUP, which a dropped ssh session sends, stop the command the same way: it
 releases its lock, `docker` restarts the containers it stopped, and ark exits 1. `mount` unmounts
