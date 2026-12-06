@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -342,7 +343,9 @@ func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 // testdata/repo-v0.4.1 is the config and the key file that `ark init` of
 // v0.4.1 wrote under the password "v0.4.1". The key file has the keys of a
 // current one and is sealed another way, so its version is all that tells
-// it apart from a key file the password does not open.
+// it apart from a key file the password does not open. Another key file
+// that is refused, listed before or after it, does not take its place in
+// the message.
 func TestOpenNamesARepositoryOfAnEarlierBuild(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS("testdata/repo-v0.4.1")); err != nil {
@@ -353,10 +356,21 @@ func TestOpenNamesARepositoryOfAnEarlierBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	_, err = ark.Open(context.Background(), b, ark.NewPassword("v0.4.1"))
-	if !errors.Is(err, ark.ErrUnsupportedFormat) || !strings.Contains(err.Error(), "a build before v1.1.0") {
-		t.Errorf("Open = %v, want ark.ErrUnsupportedFormat naming a build before v1.1.0", err)
+	open := func(t *testing.T) {
+		_, err := ark.Open(context.Background(), b, ark.NewPassword("v0.4.1"))
+		if !errors.Is(err, ark.ErrUnsupportedFormat) ||
+			!strings.Contains(err.Error(), "v0.4.1 or an earlier build") {
+			t.Errorf("Open = %v, want ark.ErrUnsupportedFormat naming v0.4.1 or an earlier build", err)
+		}
 	}
+	t.Run("alone", open)
+	for _, c := range "0f" {
+		name := filepath.Join(dir, "keys", strings.Repeat(string(c), 32))
+		if err := os.WriteFile(name, []byte("not JSON"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("beside other refused key files", open)
 }
 
 // A salt of 16 bytes passes the length check and is fed to argon2id, so a

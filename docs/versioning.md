@@ -17,10 +17,10 @@ There are no migrations. A repository that an older format wrote has to be creat
 `ark init` on a new location and back up again. A build refuses a repository of another format
 version with a clear error instead of misreading it.
 
-That holds from `v1.1.0` on. `v1.1.0` and every later release name a repository that an earlier
-build created as one: `unsupported repository format`, with a key file of version 1 that a build
-before `v1.1.0` wrote. An earlier build refuses a repository of `v1.1.0` or later the same way,
-by its key file of version 2. Between two builds before `v1.1.0`, the error can be
+That holds from the first release after `v0.4.1` on. Every release from there on names a
+repository that `v0.4.1` or an earlier build created as one: `unsupported repository format`, with
+a key file of version 1. `v0.4.1` and the builds before it refuse a repository of a later release
+the same way, by its key file of version 2. Between two builds up to `v0.4.1`, the error can be
 `wrong password or no key file matches` although the password is right.
 
 The format version changes only when it has to: when no move in

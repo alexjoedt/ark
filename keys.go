@@ -78,8 +78,8 @@ func (p kdfParams) derive(password string, salt []byte) [32]byte {
 }
 
 const (
-	// keyFileVersion is 2: a build before v1.1.0 wrote version 1 with the
-	// same JSON, and such a key file can fail like a wrong password.
+	// keyFileVersion is 2: v0.4.1 and the builds before it wrote version 1
+	// with the same JSON, and such a key file can fail like a wrong password.
 	keyFileVersion   = 2
 	kdfArgon2id      = "argon2id"
 	kdfNone          = "none"
@@ -242,7 +242,11 @@ func loadMasterKey(
 			continue // replaced by ChangePassword since the listing
 		}
 		if errors.Is(err, ErrUnsupportedFormat) {
-			unsupported = err
+			// The refusal that names an earlier build stays: it says more
+			// than that of any other key file this build does not read.
+			if !errors.As(unsupported, new(earlierKeyFileError)) {
+				unsupported = err
+			}
 			skipped++
 			continue
 		}
@@ -335,6 +339,11 @@ func kdfKeyFiles(ctx context.Context, b Backend, names []string) (int, error) {
 	return n, nil
 }
 
+// earlierKeyFileError is the refusal of a key file of version 1.
+type earlierKeyFileError struct{ error }
+
+func (e earlierKeyFileError) Unwrap() error { return e.error }
+
 // readKeyFile reads and validates the header of the key file name. A header
 // this build cannot use is ErrUnsupportedFormat.
 func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) {
@@ -356,9 +365,9 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 		return nil, fmt.Errorf("%w: key file %s is not valid JSON: %w", ErrUnsupportedFormat, name, err)
 	}
 	if kf.Version == 1 {
-		return nil, fmt.Errorf(
-			"%w: key file %s has version 1, which a build before v1.1.0 wrote; this build reads version %d",
-			ErrUnsupportedFormat, name, keyFileVersion)
+		return nil, earlierKeyFileError{fmt.Errorf(
+			"%w: key file %s has version 1, which v0.4.1 or an earlier build wrote; this build reads version %d",
+			ErrUnsupportedFormat, name, keyFileVersion)}
 	}
 	if kf.Version != keyFileVersion {
 		return nil, fmt.Errorf("%w: key file %s has version %d, this build reads version %d",

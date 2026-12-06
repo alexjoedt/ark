@@ -416,10 +416,11 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   no run and doesn't count. A writer stores no key file sealed under a password in a repository
   that holds 20 of them: the name is random, so the new one could be the 21st.
 - The first key file that opens and is bound to the config wins.
-- A key file of `version` 1 is what a build before `v1.1.0` wrote. It has the keys of the table
-  below, and its `key` can be sealed in a way that fails here like a wrong password, so the
-  number is all that tells it apart. A reader passes it over like any other key file it
-  refuses, and the error for a repository that holds no other names the earlier build.
+- A key file of `version` 1 is what `v0.4.1` and the builds before it wrote. It has the keys of
+  the table below, and its `key` can be sealed in a way that fails here like a wrong password,
+  so the number is all that tells it apart. A reader passes it over like any other key file it
+  refuses, and when it refuses every key file of the repository, the error names the earlier
+  build.
 - A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
   [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository

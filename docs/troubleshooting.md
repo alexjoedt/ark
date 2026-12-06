@@ -47,7 +47,8 @@ object format byte, a file type, a JSON key, or an object that doesn't decode.
 
 - For another format version, read the repository with the build that wrote it, or create a new
   repository and back up again. ark doesn't migrate repositories.
-- If the message names a key file of version 1, a build before `v1.1.0` created the repository.
+- If the message names a key file of version 1, `v0.4.1` or an earlier build created the
+  repository.
   Your password isn't the problem. Read the repository with that build, or create a new
   repository and back up again.
 - For anything else, use the newer release. An older release refuses what it doesn't know
@@ -72,8 +73,8 @@ env | grep '^ARK_'           # without one
 A flag beats a profile, and a profile beats the environment, so an old `ARK_PASSWORD` in your
 shell doesn't override a `password-file` in a profile, but it does apply when nothing else is set.
 
-A release before `v1.1.0` can print this message for a repository that another release before
-`v1.1.0` created, whatever the password. See [Versioning and compatibility](versioning.md).
+A release up to `v0.4.1` can print this message for a repository that another release up to
+`v0.4.1` created, whatever the password. See [Versioning and compatibility](versioning.md).
 
 ### `conflicts with`
 

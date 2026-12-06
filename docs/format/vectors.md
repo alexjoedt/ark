@@ -196,9 +196,13 @@ sealed      031414141414141414141414141414141414141414141414146660fc30e555e2
 the directory backend. It holds two snapshots of one series with an entry of every node type,
 names and an xattr name that aren't valid UTF-8, a hardlink, setuid, setgid and sticky modes, and
 an mtime before 1970. Its chunker sizes are 4 KiB, 8 KiB, and 16 KiB, so a file spans several
-chunks, and its key file uses argon2id with the defaults.
+chunks, and its key file uses argon2id with the defaults and has `version` 2.
 
 The password is `ark fixture, format version 1`. It guards nothing.
 
-The fixture is written once and never again: a reader that restores both snapshots as ark does
-reads what every version 1 build wrote. `ark restore` and `ark debug node` show what it holds.
+The fixture is stored and not written again: a reader that restores both snapshots as ark does
+reads what a build of format version 1 writes. One value in it was changed after it was stored:
+the `version` in the header of its key file, from 1 to 2. A reader refuses a key file of
+`version` 1, see [Key file](../format.md#key-file). The header is plaintext and not
+authenticated, so `key` is the sealed key that was stored. `ark restore` and `ark debug node`
+show what the fixture holds.

@@ -24,15 +24,19 @@ Version 1 was changed in place before the freeze (0035), and neither number move
 The `version` of a key file becomes 2, for both values of `kdf`. The repository format version
 stays 1.
 
-- A key file of version 1 is one a build before `v1.1.0` wrote. A reader refuses it with
-  `ErrUnsupportedFormat` before any KDF run, and the message says so:
-  `key file <name> has version 1, which a build before v1.1.0 wrote`.
+- A key file of version 1 is one that `v0.4.1` or an earlier build wrote. A reader refuses it
+  with `ErrUnsupportedFormat` before any KDF run, and the message says so:
+  `key file <name> has version 1, which v0.4.1 or an earlier build wrote`.
 - It takes the path of every key file a build does not read (0047): it is passed over, and when
-  no key file was tried, the error of `Open` is that refusal. A password is not judged.
-- The promise of a clear error holds from `v1.1.0` on. An earlier build refuses a repository
-  with a key file of version 2 by that number, with its own `ErrUnsupportedFormat`. Between two
-  builds before `v1.1.0` the report of a wrong password stays: nothing changes what an old
-  binary prints for an old repository.
+  no key file was tried, the error of `Open` is that refusal. It stays that refusal when another
+  key file is refused beside it, whichever the listing gives first. A password is not judged.
+- The promise of a clear error holds from the first release after `v0.4.1` on. `v0.4.1` and the
+  builds before it refuse a repository with a key file of version 2 by that number, with their
+  own `ErrUnsupportedFormat`. Between two builds up to `v0.4.1` the report of a wrong password
+  stays: nothing changes what an old binary prints for an old repository.
+- The message and the pages name `v0.4.1`, the last release that wrote version 1, and not
+  `v1.1.0`. Which tag carries this change is open (0004): a v0 minor cut from this tree writes
+  version 2 and is a build before `v1.1.0` itself.
 
 Rejected:
 
@@ -58,8 +62,8 @@ changed from 1 to 2. The header is plaintext and not authenticated, so the seale
 that was stored.
 
 `testdata/repo-v0.4.1` holds the config and the key file `ark init` of `v0.4.1` wrote.
-`TestOpenNamesARepositoryOfAnEarlierBuild` opens it with its password, and
-`TestRepositoryOfAnEarlierBuildIsNamedAsSuch` pins what the CLI prints.
+`TestOpenNamesARepositoryOfAnEarlierBuild` opens it with its password, alone and beside key files
+that are not JSON, and `TestRepositoryOfAnEarlierBuildIsNamedAsSuch` pins what the CLI prints.
 `TestOpenRejectsUnknownKeyFiles` and `TestFormatPageStatesEveryRefusal` cover versions 1 and 3,
 `TestInitWritesOneKeyFile` the number a writer stores. `docs/format.md` states the number under
 "Key file" and in "What a reader refuses".
