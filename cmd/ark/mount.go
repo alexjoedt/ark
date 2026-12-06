@@ -476,6 +476,7 @@ func (d *layoutDir) Getattr(_ context.Context, _ gofs.FileHandle, out *fuse.Attr
 func dirAttr(a *fuse.Attr, perm uint32, t time.Time) {
 	a.Mode = syscall.S_IFDIR | perm
 	a.Nlink = 1
+	a.Blksize = 4096
 	a.SetTimes(&t, &t, &t)
 }
 
@@ -692,10 +693,8 @@ func fillAttr(a *fuse.Attr, info fs.FileInfo, ino uint64) {
 	a.Mode = fileMode(info.Mode())
 	a.Size = uint64(max(info.Size(), 0))
 	a.Nlink = 1
-	if info.Mode().IsRegular() {
-		a.Blksize = 4096
-		a.Blocks = (a.Size + 511) / 512
-	}
+	a.Blksize = 4096
+	a.Blocks = (a.Size + 511) / 512
 	mtime := info.ModTime()
 	a.SetTimes(&mtime, &mtime, &mtime)
 	if fi, ok := info.Sys().(ark.FileInfo); ok {

@@ -27,16 +27,23 @@ import (
 )
 
 func TestFillAttrBlocksFollowSize(t *testing.T) {
-	fsys := fstest.MapFS{"f": {Data: make([]byte, 1000)}, "e": {}}
-	for name, want := range map[string]uint64{"f": 2, "e": 0} {
-		info, err := fs.Stat(fsys, name)
+	fsys := fstest.MapFS{
+		"f":   {Data: make([]byte, 1000)},
+		"b":   {Data: make([]byte, 512)},
+		"e":   {},
+		"l":   {Data: []byte("0123456789"), Mode: fs.ModeSymlink},
+		"dir": {Mode: fs.ModeDir},
+	}
+	for name, want := range map[string]uint64{"f": 2, "b": 1, "e": 0, "l": 1, "dir": 0} {
+		info, err := fs.Lstat(fsys, name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var a fuse.Attr
 		fillAttr(&a, info, 1)
-		if a.Blocks != want || a.Nlink != 1 {
-			t.Errorf("%s: blocks %d nlink %d, want %d and 1", name, a.Blocks, a.Nlink, want)
+		if a.Blocks != want || a.Nlink != 1 || a.Blksize != 4096 {
+			t.Errorf("%s: blocks %d nlink %d blksize %d, want %d, 1 and 4096",
+				name, a.Blocks, a.Nlink, a.Blksize, want)
 		}
 	}
 }

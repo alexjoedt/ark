@@ -102,8 +102,9 @@ leave fifos out, for example with `find -type f`.
 
 Every entry shows a link count of 1, also a file with hardlinks in the snapshot. A hardlink shares
 the inode of its target, but nothing in the mount says the file has several links. `cp -a` out of
-the mount therefore makes independent copies. To keep hardlinks, restore with `ark restore`. A
-regular file reports its size in 512-byte blocks, so `du` shows what `ls -l` shows rather than 0.
+the mount therefore makes independent copies. To keep hardlinks, restore with `ark restore`. Every
+entry reports its size in 512-byte blocks, the same on every platform. `du` therefore counts a
+hardlinked file once per name, so its total can exceed what `ark restore` writes.
 
 ## Details: directory names
 
