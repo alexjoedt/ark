@@ -140,6 +140,19 @@ when it's empty or zero.
   fractional digits, for example `2026-11-21T18:35:07.123456789Z`.
 - A reader accepts any offset and takes the instant. It keeps no zone.
 
+### Numbers
+
+- Every number is a whole number in the range its row gives, both ends included. The range is the
+  same on every platform: no number is as wide as the machine word of the build that wrote it.
+- A writer refuses to store a number outside its range.
+- A reader refuses a number outside its range, as [What a reader refuses](#what-a-reader-refuses)
+  says for its object. It refuses a number with a fraction or an exponent in the same way, also
+  one whose value is whole, as `1.0` or `1e3`.
+- The ranges of the [statistics](#statistics) end at 9223372036854775807, which is 2^63 - 1. A
+  reader must not read a number as a double: a double holds every whole number only up to
+  9007199254740992, which is 2^53, and a JSON library that decodes every number into one changes
+  the larger ones.
+
 ### Spelling
 
 A writer writes:
@@ -162,6 +175,8 @@ ark reads more than that, because it decodes with Go's `encoding/json`:
 - a key twice: the last one counts
 - `null`: the field keeps its zero value
 - a string that isn't valid UTF-8: each invalid byte reads as U+FFFD
+- `-0` for a number of the [statistics](#statistics): it reads as 0. Every other number refuses
+  it.
 - upper case hex in `data_key`, `id_key`, and `chunker_seed` of the master key, and in `key` of a
   key file. A `salt` in upper case is refused, see [What a reader refuses](#what-a-reader-refuses).
 
@@ -177,18 +192,19 @@ such an object and never reports it as damaged.
 |---|---|
 | a format byte other than `0x02` or `0x03`, on an object whose tag verifies | every sealed object |
 | a key the reader has no field for | every JSON object on this page |
-| a `version` other than 1 | config, key file, manifest |
+| a `version` from 0 to 4294967295 other than 1 | config, key file, manifest |
 | a `kdf` other than `argon2id` or `none` | key file |
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
-| a `chunker` size below 1, a `min` above `avg`, an `avg` above `max`, an `avg` that isn't a power of two, or a `max` above 67108864 (64 MiB) | config |
+| a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config or key file above 65536 bytes | config, key file |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
 | both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
-- An object can also fail to decode: it isn't valid JSON, a value has another type, or data
-  follows its JSON value. A config, key file, master key, or features object like that is
+- An object can also fail to decode: it isn't valid JSON, a value has another type, a number has
+  a fraction or an exponent or lies outside the range its row gives, or data follows its JSON
+  value. A config, key file, master key, or features object like that is
   `ErrUnsupportedFormat` too, the sealed ones once their tag verifies. Such a manifest is
   `ErrCorruptManifest`. Such a lock is passed over, like one whose tag doesn't verify.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
@@ -206,7 +222,7 @@ reads at most 65536 bytes of it before anything authenticates it; ark writes wel
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number | no | the format version, 1 |
+| `version` | number, 0 to 4294967295 | no | the format version, 1 |
 | `id` | string, 64 lowercase hex | no | the repository ID, 32 random bytes |
 | `created_at` | string, time | no | when `Init` ran |
 | `chunker` | object | no | the chunk boundaries, see [Chunker](#chunker) |
@@ -218,9 +234,9 @@ in bytes.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `min` | number | no | no chunk but the last of a file is shorter than this |
-| `avg` | number | no | the target size, a power of two |
-| `max` | number | no | the largest chunk, at most 67108864 (64 MiB) |
+| `min` | number, 1 to 67108864 | no | no chunk but the last of a file is shorter than this, at most `avg` |
+| `avg` | number, 1 to 67108864 | no | the target size, a power of two, at most `max` |
+| `max` | number, 1 to 67108864 | no | the largest chunk, at most 64 MiB |
 
 `ark init` writes `min` 262144 (256 KiB), `avg` 1048576 (1 MiB), and `max` 4194304 (4 MiB),
 unless `--chunk-min`, `--chunk-avg`, or `--chunk-max` is given, see [init](cli/commands.md#init).
@@ -327,11 +343,11 @@ most 20 of them. A reader reads at most 65536 bytes of one; ark writes well unde
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number | no | 1 |
+| `version` | number, 0 to 4294967295 | no | 1 |
 | `kdf` | string | no | `argon2id`, or `none` for a repository without a password |
-| `time` | number | yes, absent with `none` | argon2id passes, 1 to 16 |
-| `memory` | number | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |
-| `threads` | number | yes, absent with `none` | argon2id lanes, 1 to 255 |
+| `time` | number, 1 to 16 | yes, absent with `none` | argon2id passes |
+| `memory` | number, 8 to 1048576 | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |
+| `threads` | number, 1 to 255 | yes, absent with `none` | argon2id lanes |
 | `salt` | string, lowercase hex | yes, absent with `none` | 16 random bytes; a reader refuses any other length |
 | `key` | string, lowercase hex | no | the sealed [master key](#master-key) |
 
@@ -370,7 +386,7 @@ that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorrup
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `version` | number | no | 1 |
+| `version` | number, 0 to 4294967295 | no | 1 |
 | `id` | string, 32 lowercase hex | no | the snapshot ID, the object's name |
 | `parent_id` | string, 32 lowercase hex | yes | the snapshot the backup compared its files against |
 | `created_at` | string, time | no | the snapshot time |
@@ -403,17 +419,17 @@ follow from the counters and aren't stored.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
-| `total_files` | number | no | regular files in the snapshot, every further name of a hardlinked file included |
-| `total_dirs` | number | no | directories in the snapshot, the root not counted |
-| `skipped` | number | no | entries the source offered and the snapshot leaves out |
-| `files_unchanged` | number | yes | files taken from the parent without being read |
-| `warnings` | number | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
-| `total_size` | number | no | the content size of the regular files, a file under several names counted once |
-| `stored_size` | number | no | the sealed size of the chunks this snapshot stored first |
-| `new_chunks_raw_size` | number | no | the content size of those chunks |
-| `chunks_total` | number | no | chunk references of all files |
-| `chunks_new` | number | no | distinct chunks this snapshot stored first |
-| `chunks_reused` | number | no | `chunks_total` minus `chunks_new` |
+| `total_files` | number, 0 to 9223372036854775807 | no | regular files in the snapshot, every further name of a hardlinked file included |
+| `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
+| `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
+| `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
+| `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
+| `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
+| `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |
+| `chunks_total` | number, 0 to 9223372036854775807 | no | chunk references of all files |
+| `chunks_new` | number, 0 to 9223372036854775807 | no | distinct chunks this snapshot stored first |
+| `chunks_reused` | number, 0 to 9223372036854775807 | no | `chunks_total` minus `chunks_new` |
 | `duration` | string | no | the run time in Go's duration syntax, for example `1m2.5s` |
 
 The `duration` is what Go's `time.Duration.String` writes: `0s` for zero; below one second a
@@ -441,9 +457,13 @@ says when it was taken and `time` when it was last written.
 | `exclusive` | boolean | no | true for an exclusive lock, false for a shared one |
 | `hostname` | string | no | the host of the holder |
 | `username` | string | no | the user of the holder, empty when unknown |
-| `pid` | number | no | the process ID of the holder |
-| `uid` | number | no | the user ID of the holder |
-| `gid` | number | no | the group ID of the holder |
+| `pid` | number, 0 to 4294967295 | no | the process ID of the holder |
+| `uid` | number, 0 to 4294967295 | no | the user ID of the holder |
+| `gid` | number, 0 to 4294967295 | no | the group ID of the holder |
+
+`pid`, `uid`, and `gid` are the 32 bits of what the system reports. A holder on a system without
+user or group IDs writes 4294967295, the value a [tree node](format/tree-node.md) stores for an
+entry without an owner. No reader acts on the three: they tell a person who holds the lock.
 
 When a lock is stale, and how locks are taken, refreshed, and released, is in
 [Lock protocol](#lock-protocol).

@@ -159,7 +159,7 @@ func TestScenarioRoundTripCoversEveryEntryType(t *testing.T) {
 	if len(big) <= scenarioMaxChunk {
 		t.Fatalf("the big file is %d bytes, not more than the %d byte maximum", len(big), scenarioMaxChunk)
 	}
-	if snap.Stats.ChunksTotal < len(big)/scenarioMaxChunk {
+	if int(snap.Stats.ChunksTotal) < len(big)/scenarioMaxChunk {
 		t.Errorf("the snapshot holds %d chunks, too few for %d bytes at a %d byte maximum",
 			snap.Stats.ChunksTotal, len(big), scenarioMaxChunk)
 	}

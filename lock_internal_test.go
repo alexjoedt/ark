@@ -134,7 +134,7 @@ func TestLockObjectIsSealedInTheLocksNamespace(t *testing.T) {
 	if !l.Exclusive {
 		t.Error("exclusive lock was written as shared")
 	}
-	if l.PID != os.Getpid() {
+	if l.PID != uint32(os.Getpid()) {
 		t.Errorf("lock pid is %d, want %d", l.PID, os.Getpid())
 	}
 	if l.Time.IsZero() {
@@ -375,7 +375,7 @@ func TestLockOfThisHostWithADeadPIDIsStaleOnlyByAge(t *testing.T) {
 	if err != nil {
 		t.Skip("no hostname on this machine")
 	}
-	dead := lockObject{Time: clock.now, Exclusive: true, Hostname: host, PID: deadPID(t)}
+	dead := lockObject{Time: clock.now, Exclusive: true, Hostname: host, PID: uint32(deadPID(t))}
 	if err := repo.putLock(ctx, "dead", dead); err != nil {
 		t.Fatalf("putLock: %v", err)
 	}

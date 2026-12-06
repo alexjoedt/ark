@@ -60,18 +60,21 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // wrote, each counted once however often the snapshot references it, and
 // StoredSize is what they take in packs after compression and encryption.
 // Neither includes the snapshot's tree objects.
+//
+// Every counter is an int64, as a manifest stores it. The counters were ints,
+// which hold no count above 2147483647 where int has 32 bits.
 type SnapshotStats struct {
-	FileCount          int           `json:"total_files"`
-	DirCount           int           `json:"total_dirs"`
-	Skipped            int           `json:"skipped"`
-	FilesUnchanged     int           `json:"files_unchanged,omitempty"`
-	Warnings           int           `json:"warnings,omitempty"`
+	FileCount          int64         `json:"total_files"`
+	DirCount           int64         `json:"total_dirs"`
+	Skipped            int64         `json:"skipped"`
+	FilesUnchanged     int64         `json:"files_unchanged,omitempty"`
+	Warnings           int64         `json:"warnings,omitempty"`
 	TotalSize          int64         `json:"total_size"`
 	StoredSize         int64         `json:"stored_size"`
 	NewChunksRawSize   int64         `json:"new_chunks_raw_size"`
-	ChunksTotal        int           `json:"chunks_total"`
-	ChunksNew          int           `json:"chunks_new"`
-	ChunksReused       int           `json:"chunks_reused"`
+	ChunksTotal        int64         `json:"chunks_total"`
+	ChunksNew          int64         `json:"chunks_new"`
+	ChunksReused       int64         `json:"chunks_reused"`
 	DeduplicationRatio float64       `json:"deduplication_ratio"`
 	CompressionRatio   float64       `json:"compression_ratio"`
 	Duration           time.Duration `json:"-"`

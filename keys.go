@@ -90,7 +90,7 @@ const (
 // keyFile is the JSON body of an object in the keys namespace. Only the kdf
 // parameters are plaintext; Key is the sealed masterKey in hex.
 type keyFile struct {
-	Version int    `json:"version"`
+	Version uint32 `json:"version"`
 	KDF     string `json:"kdf"`
 	Time    uint32 `json:"time,omitempty"`
 	Memory  uint32 `json:"memory,omitempty"`
@@ -207,8 +207,7 @@ func loadMasterKey(
 
 	hash := configHash(data)
 	var stored struct {
-		Version int    `json:"version"`
-		ID      string `json:"id"`
+		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(data, &stored) // a zero value only means no id matches
 

@@ -88,7 +88,7 @@ func TestReplayedConfigOpensOnlyWithItsKeyFile(t *testing.T) {
 		t.Fatalf("Open with the replayed config and key file: %v", err)
 	}
 	defer repo.Close()
-	if repo.chunker.MinSize != old.Chunker.Min {
+	if repo.chunker.MinSize != int(old.Chunker.Min) {
 		t.Errorf("chunker min = %d, want the rolled back %d", repo.chunker.MinSize, old.Chunker.Min)
 	}
 }

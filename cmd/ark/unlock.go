@@ -17,7 +17,7 @@ type lockJSON struct {
 	Time      time.Time `json:"time"`
 	Exclusive bool      `json:"exclusive"`
 	Hostname  string    `json:"hostname"`
-	PID       int       `json:"pid"`
+	PID       uint32    `json:"pid"`
 	Stale     bool      `json:"stale"`
 }
 
@@ -73,7 +73,7 @@ func unlockCommand() *cli.Command {
 						out.Time(l.Time),
 						kind,
 						l.Hostname,
-						strconv.Itoa(l.PID),
+						strconv.FormatUint(uint64(l.PID), 10),
 						strconv.FormatBool(l.Stale),
 					},
 				)

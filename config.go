@@ -89,7 +89,7 @@ const repoIDBytes = 32
 // Field order is part of the format: the JSON is marshalled with Go's
 // encoding/json in the order declared here.
 type repositoryConfig struct {
-	Version   int           `json:"version"`
+	Version   uint32        `json:"version"`
 	ID        string        `json:"id"`
 	CreatedAt time.Time     `json:"created_at"`
 	Chunker   chunkerParams `json:"chunker"`
@@ -97,11 +97,13 @@ type repositoryConfig struct {
 
 // chunkerParams are the FastCDC boundaries a repository was created with.
 // They are read back on Open and used for every backup into it, so a later
-// change to the code defaults does not break deduplication.
+// change to the code defaults does not break deduplication. validate holds
+// each to 1 through MaxChunkerMax; the fields are wider so that a size
+// outside that range reaches validate on every build instead of wrapping.
 type chunkerParams struct {
-	Min int `json:"min"`
-	Avg int `json:"avg"`
-	Max int `json:"max"`
+	Min int64 `json:"min"`
+	Avg int64 `json:"avg"`
+	Max int64 `json:"max"`
 }
 
 // MaxChunkerMax is the largest chunker max a version 1 config may hold, so
@@ -110,7 +112,7 @@ const MaxChunkerMax = 64 << 20
 
 // toChunkerConfig converts the stored parameters into a chunker.Config.
 func (p chunkerParams) toChunkerConfig() chunker.Config {
-	return chunker.Config{MinSize: p.Min, AvgSize: p.Avg, MaxSize: p.Max}
+	return chunker.Config{MinSize: int(p.Min), AvgSize: int(p.Avg), MaxSize: int(p.Max)}
 }
 
 // validate rejects parameters a version 1 config may not hold.
@@ -168,9 +170,9 @@ func Init(ctx context.Context, b Backend, pw Password, opts ...InitOption) error
 
 	defaults := chunker.DefaultConfig()
 	params := chunkerParams{
-		Min: cmp.Or(cfg.chunker.MinSize, defaults.MinSize),
-		Avg: cmp.Or(cfg.chunker.AvgSize, defaults.AvgSize),
-		Max: cmp.Or(cfg.chunker.MaxSize, defaults.MaxSize),
+		Min: int64(cmp.Or(cfg.chunker.MinSize, defaults.MinSize)),
+		Avg: int64(cmp.Or(cfg.chunker.AvgSize, defaults.AvgSize)),
+		Max: int64(cmp.Or(cfg.chunker.MaxSize, defaults.MaxSize)),
 	}
 	if err := params.validate(); err != nil {
 		return err
@@ -266,7 +268,7 @@ func readPlain(r io.Reader, what string) ([]byte, error) {
 }
 
 // errFormatVersion reports a repository of format version v.
-func errFormatVersion(v int) error {
+func errFormatVersion(v uint32) error {
 	return fmt.Errorf("%w: repository format version %d, this build reads version %d",
 		ErrUnsupportedFormat, v, repoFormatVersion)
 }

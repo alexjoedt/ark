@@ -95,6 +95,13 @@ jobs:
           ARK_KILL_RUNS: "10"
           ARK_FORGET_RUNS: "10000"
 
+      # The packages that define the format as a 32-bit build, where int has
+      # 32 bits: a stored number must read there as it does here. The kernel
+      # of the amd64 runner executes the 386 test binaries. About 1 min.
+      - name: Test as a 32-bit build
+        if: matrix.os == 'ubuntu-latest'
+        run: GOARCH=386 go test . ./chunker
+
       # Every fuzz target for a fixed 20 s: go test takes one -fuzz target per
       # package and run, so the step lists them. The seeds already ran in Test;
       # a crasher a run finds is committed to testdata/fuzz. A step that finds

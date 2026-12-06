@@ -130,7 +130,7 @@ func TestBackupReusesUnchangedFilesWithoutOpening(t *testing.T) {
 		t.Errorf("unchanged files were opened: %v", src.opened())
 	}
 	st := child.Stats
-	if st.FilesUnchanged != len(src.files) || st.ChunksNew != 0 || st.ChunksReused != parent.Stats.ChunksTotal {
+	if int(st.FilesUnchanged) != len(src.files) || st.ChunksNew != 0 || st.ChunksReused != parent.Stats.ChunksTotal {
 		t.Errorf("stats: unchanged %d, new %d, reused %d; want %d, 0, %d",
 			st.FilesUnchanged, st.ChunksNew, st.ChunksReused, len(src.files), parent.Stats.ChunksTotal)
 	}
@@ -324,7 +324,7 @@ func TestForgetAndPruneOfParentDuringChildBackup(t *testing.T) {
 	if cerr != nil {
 		t.Fatalf("child backup: %v", cerr)
 	}
-	if child.Stats.FilesUnchanged != len(src.files) {
+	if int(child.Stats.FilesUnchanged) != len(src.files) {
 		t.Errorf("FilesUnchanged = %d, want %d", child.Stats.FilesUnchanged, len(src.files))
 	}
 

@@ -521,7 +521,7 @@ func TestListingRevealsCountsAndSizes(t *testing.T) {
 	}
 
 	chunks := blobNames(t, repo, ark.BlobFile)
-	if len(chunks) != snap.Stats.ChunksNew {
+	if len(chunks) != int(snap.Stats.ChunksNew) {
 		t.Errorf("the data index lists %d chunks, the backup stored %d", len(chunks), snap.Stats.ChunksNew)
 	}
 	if n := len(blobNames(t, repo, ark.TreeFile)); n != 4 {

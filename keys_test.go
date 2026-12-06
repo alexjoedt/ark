@@ -294,7 +294,13 @@ func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 		"too much time":   `{"version":1,"kdf":"argon2id","time":17,"memory":64,"threads":1,"salt":"00","key":"00"}`,
 		"too much memory": `{"version":1,"kdf":"argon2id","time":1,"memory":1048577,"threads":1,"salt":"00","key":"00"}`,
 		"not json":        `not a key file`,
-		"unknown key":     `{"version":1,"kdf":"none","key":"00","later":true}`,
+		// 2^32 + 1: version 1 to a reader that keeps the low 32 bits.
+		"version beyond 32 bits":  `{"version":4294967297,"kdf":"none","key":"00"}`,
+		"version with a fraction": `{"version":1.0,"kdf":"none","key":"00"}`,
+		"time with an exponent":   `{"version":1,"kdf":"argon2id","time":1e0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
+		"negative memory":         `{"version":1,"kdf":"argon2id","time":1,"memory":-64,"threads":1,"salt":"00","key":"00"}`,
+		"threads beyond 8 bits":   `{"version":1,"kdf":"argon2id","time":1,"memory":4096,"threads":257,"salt":"00","key":"00"}`,
+		"unknown key":             `{"version":1,"kdf":"none","key":"00","later":true}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

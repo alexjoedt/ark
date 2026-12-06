@@ -375,7 +375,11 @@ func maybeGunzip(reader io.Reader) (io.Reader, func(), error) {
 // dropped on the way would be gone for every later reader.
 func parseArchiveMetadata(data []byte) (*manifest, error) {
 	var m manifest
-	if err := decodeStrict("the archive metadata", data, &m); err != nil {
+	err := decodeStrict("the archive metadata", data, &m)
+	if err == nil {
+		err = m.Stats.validate()
+	}
+	if err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, fmt.Errorf("import: %w", err)
 		}

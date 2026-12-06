@@ -176,11 +176,11 @@ func TestBackupEntryChanged(t *testing.T) {
 					}
 				}
 				st := snap.Stats
-				if st.FileCount != tt.wantFiles || st.TotalSize != tt.wantSize || st.Skipped != 0 {
+				if int(st.FileCount) != tt.wantFiles || st.TotalSize != tt.wantSize || st.Skipped != 0 {
 					t.Errorf("FileCount, TotalSize, Skipped = %d, %d, %d; want %d, %d, 0",
 						st.FileCount, st.TotalSize, st.Skipped, tt.wantFiles, tt.wantSize)
 				}
-				if st.Warnings != len(tt.wantWarn) || len(snap.Warnings) != len(tt.wantWarn) {
+				if int(st.Warnings) != len(tt.wantWarn) || len(snap.Warnings) != len(tt.wantWarn) {
 					t.Fatalf(
 						"Stats.Warnings = %d, Warnings = %v; want %d",
 						st.Warnings,
@@ -203,7 +203,7 @@ func TestBackupEntryChanged(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Snapshot: %v", err)
 				}
-				if listed.Stats.Warnings != len(tt.wantWarn) || listed.Warnings != nil {
+				if int(listed.Stats.Warnings) != len(tt.wantWarn) || listed.Warnings != nil {
 					t.Errorf("read back: Stats.Warnings = %d, Warnings = %v; want %d and nil",
 						listed.Stats.Warnings, listed.Warnings, len(tt.wantWarn))
 				}

@@ -18,7 +18,7 @@ const manifestVersion = 1
 // manifest describes a CDC snapshot stored on disk.
 // Only v1 manifests are written; all other versions are rejected.
 type manifest struct {
-	Version    int               `json:"version"`
+	Version    uint32            `json:"version"`
 	ID         SnapshotID        `json:"id"`
 	ParentID   SnapshotID        `json:"parent_id,omitempty"`
 	CreatedAt  time.Time         `json:"created_at"`
@@ -48,20 +48,34 @@ type fileEntry struct {
 
 // manifestStats is what a manifest stores of SnapshotStats: the counters and
 // the duration. The two ratios follow from the counters, so they are not
-// stored and are computed on load.
+// stored and are computed on load. Every number is 0 to 2^63-1 on every
+// build: validate refuses a negative one for the writer and for the reader.
 type manifestStats struct {
-	FileCount        int    `json:"total_files"`
-	DirCount         int    `json:"total_dirs"`
-	Skipped          int    `json:"skipped"`
-	FilesUnchanged   int    `json:"files_unchanged,omitempty"`
-	Warnings         int    `json:"warnings,omitempty"`
+	FileCount        int64  `json:"total_files"`
+	DirCount         int64  `json:"total_dirs"`
+	Skipped          int64  `json:"skipped"`
+	FilesUnchanged   int64  `json:"files_unchanged,omitempty"`
+	Warnings         int64  `json:"warnings,omitempty"`
 	TotalSize        int64  `json:"total_size"`
 	StoredSize       int64  `json:"stored_size"`
 	NewChunksRawSize int64  `json:"new_chunks_raw_size"`
-	ChunksTotal      int    `json:"chunks_total"`
-	ChunksNew        int    `json:"chunks_new"`
-	ChunksReused     int    `json:"chunks_reused"`
+	ChunksTotal      int64  `json:"chunks_total"`
+	ChunksNew        int64  `json:"chunks_new"`
+	ChunksReused     int64  `json:"chunks_reused"`
 	Duration         string `json:"duration"`
+}
+
+// validate refuses a number below 0, which no manifest may hold.
+func (s manifestStats) validate() error {
+	for _, n := range []int64{
+		s.FileCount, s.DirCount, s.Skipped, s.FilesUnchanged, s.Warnings, s.TotalSize, s.StoredSize,
+		s.NewChunksRawSize, s.ChunksTotal, s.ChunksNew, s.ChunksReused,
+	} {
+		if n < 0 {
+			return fmt.Errorf("the stats hold the number %d, below 0", n)
+		}
+	}
+	return nil
 }
 
 // storedStats returns s as a manifest stores it.
@@ -111,17 +125,17 @@ func (s manifestStats) snapshotStats() SnapshotStats {
 // fixed and the duration is a string, so the shape lives here rather than in
 // struct tags on the public type. A manifest stores manifestStats instead.
 type statsJSON struct {
-	FileCount          int     `json:"total_files"`
-	DirCount           int     `json:"total_dirs"`
-	Skipped            int     `json:"skipped"`
-	FilesUnchanged     int     `json:"files_unchanged,omitempty"`
-	Warnings           int     `json:"warnings,omitempty"`
+	FileCount          int64   `json:"total_files"`
+	DirCount           int64   `json:"total_dirs"`
+	Skipped            int64   `json:"skipped"`
+	FilesUnchanged     int64   `json:"files_unchanged,omitempty"`
+	Warnings           int64   `json:"warnings,omitempty"`
 	TotalSize          int64   `json:"total_size"`
 	StoredSize         int64   `json:"stored_size"`
 	NewChunksRawSize   int64   `json:"new_chunks_raw_size"`
-	ChunksTotal        int     `json:"chunks_total"`
-	ChunksNew          int     `json:"chunks_new"`
-	ChunksReused       int     `json:"chunks_reused"`
+	ChunksTotal        int64   `json:"chunks_total"`
+	ChunksNew          int64   `json:"chunks_new"`
+	ChunksReused       int64   `json:"chunks_reused"`
 	DeduplicationRatio float64 `json:"deduplication_ratio"`
 	CompressionRatio   float64 `json:"compression_ratio"`
 	Duration           string  `json:"duration"`
@@ -198,6 +212,9 @@ type chunkRef struct {
 // manifest itself durable before the caller reports the snapshot.
 func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 	m.CreatedAt = m.CreatedAt.UTC()
+	if err := m.Stats.validate(); err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
 	data, err := json.Marshal(m)
 	if err != nil {
 		return fmt.Errorf("manifest: failed to marshal: %w", err)
@@ -242,7 +259,12 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 		return nil, fmt.Errorf("snapshot %s: %w: the name is not 32 lowercase hex characters", id, ErrUnsupportedFormat)
 	}
 	var m manifest
-	if err := decodeStrict("manifest", data, &m); err != nil {
+	err = decodeStrict("manifest", data, &m)
+	if err == nil {
+		// A number outside its range fails like one that does not decode.
+		err = m.Stats.validate()
+	}
+	if err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, fmt.Errorf("snapshot %s: %w", id, err)
 		}

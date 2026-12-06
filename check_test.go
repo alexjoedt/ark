@@ -174,19 +174,19 @@ func TestVerifyReadsEachPackRangeOnce(t *testing.T) {
 		}
 		done := 0
 		for _, e := range fetches {
-			if e.ChunksDone <= done || e.ChunksTotal != snap.Stats.ChunksTotal {
+			if e.ChunksDone <= done || e.ChunksTotal != int(snap.Stats.ChunksTotal) {
 				t.Errorf("fetch event %d/%d after %d, want a growing count of %d references",
 					e.ChunksDone, e.ChunksTotal, done, snap.Stats.ChunksTotal)
 			}
 			done = e.ChunksDone
 		}
-		if done != snap.Stats.ChunksTotal {
+		if done != int(snap.Stats.ChunksTotal) {
 			t.Errorf("the last fetch event reports %d references, want all %d", done, snap.Stats.ChunksTotal)
 		}
 	}
 	// Every chunk of the pack: one read. The two ends and the second pack:
 	// three reads, and the file stored twice is read once.
-	verify(snapAll, 1, 1, snapAll.Stats.ChunksTotal)
+	verify(snapAll, 1, 1, int(snapAll.Stats.ChunksTotal))
 	verify(snapEnds, 3, 2, 3)
 }
 

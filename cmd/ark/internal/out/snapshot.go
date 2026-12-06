@@ -99,7 +99,7 @@ func KeptSnapshots(list []*ark.Snapshot, reasons map[ark.SnapshotID][]string) []
 }
 
 // Warnings is the count of a snapshot's warnings with its noun.
-func Warnings(n int) string {
+func Warnings(n int64) string {
 	if n == 1 {
 		return "1 warning"
 	}

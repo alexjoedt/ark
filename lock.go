@@ -82,25 +82,30 @@ func (r *Repository) reportLock(ev LockEvent) {
 	}
 }
 
-// lockObject is the JSON body of a lock, frozen by the v1 format.
+// lockObject is the JSON body of a lock, frozen by the v1 format. The three
+// ids are 32 bits on every build, so a lock reads the same where int has 32
+// bits as where it has 64.
 type lockObject struct {
 	Time      time.Time `json:"time"`
 	Exclusive bool      `json:"exclusive"`
 	Hostname  string    `json:"hostname"`
 	Username  string    `json:"username"`
-	PID       int       `json:"pid"`
-	UID       int       `json:"uid"`
-	GID       int       `json:"gid"`
+	PID       uint32    `json:"pid"`
+	UID       uint32    `json:"uid"`
+	GID       uint32    `json:"gid"`
 }
 
 // LockInfo describes one lock object in the repository.
+//
+// PID is the stored process ID, 0 to 4294967295. It was an int, which holds
+// no ID above 2147483647 where int has 32 bits.
 type LockInfo struct {
 	ID        string
 	Time      time.Time
 	Exclusive bool
 	Hostname  string
 	Username  string
-	PID       int
+	PID       uint32
 	Stale     bool
 }
 
@@ -116,9 +121,12 @@ func newLockObject(now time.Time, exclusive bool) lockObject {
 		Exclusive: exclusive,
 		Hostname:  host,
 		Username:  name,
-		PID:       os.Getpid(),
-		UID:       os.Getuid(),
-		GID:       os.Getgid(),
+		// The 32 bits of each id, as a tree node stores an owner: an id above
+		// the positive range of a 32-bit int is a negative int of the same
+		// bits, and the -1 of a platform without user IDs is 4294967295.
+		PID: uint32(os.Getpid()),
+		UID: uint32(os.Getuid()),
+		GID: uint32(os.Getgid()),
 	}
 }
 

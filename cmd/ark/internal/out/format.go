@@ -74,8 +74,8 @@ func TimeLong(t time.Time) string {
 }
 
 // Count renders n with thin-space thousands separators, as in "12 345".
-func Count(n int) string {
-	s := strconv.Itoa(n)
+func Count[T int | int64](n T) string {
+	s := strconv.FormatInt(int64(n), 10)
 	if n < 0 {
 		return "-" + Count(-n)
 	}

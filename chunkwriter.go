@@ -118,10 +118,10 @@ func (w *chunkWriter) wait() error {
 // counts, the distinct chunks this run stored and the entries use are new, the
 // rest the CAS held.
 func (w *chunkWriter) stats(s *SnapshotStats, entries []fileEntry) {
-	var added int
+	var added int64
 	counted := make(map[string]struct{})
 	for _, e := range entries {
-		added += len(e.Chunks)
+		added += int64(len(e.Chunks))
 		for _, c := range e.Chunks {
 			sc, ok := w.stored[c.ID]
 			if _, dup := counted[c.ID]; !ok || dup {
