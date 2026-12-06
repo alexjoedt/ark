@@ -178,6 +178,10 @@ Owners are restored when the restore may set them, usually as root. An entry oth
 directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
 program doesn't run as the user who restored it. A directory keeps them.
 
+Every entry gets its stored mtime, a symlink its own and not that of its target. A filesystem
+that can't set the time of a symlink leaves the link at the time of the restore, and the restore
+succeeds.
+
 The directory the snapshot was taken of comes back too, with its mode, owner, mtime and extended
 attributes, when the restore creates `<dest>`. A `<dest>` that already exists keeps its own, `/`
 included, and so does every `<dest>` of a restore with `--path`. Parent directories that the

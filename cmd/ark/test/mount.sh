@@ -90,10 +90,9 @@ start
 
 # meta prints path, type, mode, size (regular files only) and mtime of every
 # entry below $1 and of $1 itself, the root directory of the snapshot, sorted
-# by path. The mtime of symlinks is left out: ark restore sets none.
+# by path. The mtime of a symlink is its own, not its target's.
 meta() {
-	(cd "$1" && find . -type l -printf '%p %y %m\n' \
-		-o -type f -printf '%p %y %m %s %T@\n' -o -printf '%p %y %m %T@\n' | sort)
+	(cd "$1" && find . -type f -printf '%p %y %m %s %T@\n' -o -printf '%p %y %m %T@\n' | sort)
 }
 
 fail=0

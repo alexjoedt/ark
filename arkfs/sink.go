@@ -65,6 +65,9 @@ type dirMeta struct {
 // that was there before, "/" included, keeps its own. Parents that Open makes
 // on the way get the mode 0755 under the umask.
 //
+// Times are restored best effort, a symlink's own included. A filesystem
+// that cannot set the time of a symlink leaves it at the time of the restore.
+//
 // Owners are restored best effort, which takes root. An entry whose owner
 // could not be set is restored without its setuid and setgid bits. On Linux
 // before 6.6 without /proc a fifo or device node keeps the mode that the umask
@@ -182,6 +185,8 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return fmt.Errorf("arkfs: symlink %s -> %s: %w", target, entry.LinkDest, err)
 		}
 		_ = unix.Fchownat(parent, name, entry.UID, entry.GID, unix.AT_SYMLINK_NOFOLLOW)
+		// The link's own time, never its target's.
+		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
 
 	case ark.FileTypeRegular:
 		return writeFile(parent, name, target, entry, r)

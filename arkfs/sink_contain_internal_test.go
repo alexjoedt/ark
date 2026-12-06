@@ -330,6 +330,38 @@ func TestSinkLeavesTheTimesOfAnEntryWithoutModTime(t *testing.T) {
 	}
 }
 
+// TestSinkSetsTheMTimeOfASymlink: a symlink gets its own stored mtime, to the
+// nanosecond, whatever it points at, and what it points at keeps its time.
+func TestSinkSetsTheMTimeOfASymlink(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targetTime, linkTime := time.Unix(15e8, 0), time.Unix(1e9, 123456789)
+	if err := os.Chtimes(outside, targetTime, targetTime); err != nil {
+		t.Fatal(err)
+	}
+	link := func(name, dest string) ark.FileInfo {
+		return ark.FileInfo{Path: name, Type: ark.FileTypeSymlink, Mode: 0o777, LinkDest: dest, ModTime: linkTime,
+			UID: os.Getuid(), GID: os.Getgid()}
+	}
+	paths := receiveAll(t, t.TempDir(),
+		ark.FileInfo{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o755, ModTime: targetTime},
+		ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644, ModTime: targetTime},
+		link("to-file", "f"), link("to-dir", "d"), link("dangling", "nowhere"), link("out", outside),
+	)
+	for _, name := range []string{"to-file", "to-dir", "dangling", "out"} {
+		if got := mustStat(t, paths[name]).ModTime(); !got.Equal(linkTime) {
+			t.Errorf("the symlink %s restored with mtime %v, want %v", name, got, linkTime)
+		}
+	}
+	for _, target := range []string{paths["f"], paths["d"], outside} {
+		if got := mustStat(t, target).ModTime(); !got.Equal(targetTime) {
+			t.Errorf("%s has the mtime %v after the restore of a link to it, want %v", target, got, targetTime)
+		}
+	}
+}
+
 // TestSinkGivesAFifoItsModePastTheUmask: mknod cuts the mode by the umask.
 func TestSinkGivesAFifoItsModePastTheUmask(t *testing.T) {
 	paths := receiveAll(t, t.TempDir(), ark.FileInfo{Path: "p", Type: ark.FileTypeFifo, Mode: 0o666,
