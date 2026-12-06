@@ -60,8 +60,9 @@ Every reader of a manifest resolves the top-level node through one function, `sn
 a manifest that names neither key no longer reads as an empty snapshot.
 
 A sink written before this decision receives an entry `./` it did not expect once a source yields
-a root. The file and the docker volume sink ignore the entry; applying it to a target they own
-is a change of its own.
+a root. The file and the docker volume source do not yield their root yet, so their snapshots stay
+rootless, and their sinks ignore the entry; yielding the root and applying it to a target the
+restore owns is a change of its own.
 
 `TestSnapshotStoresItsRootDirectory`, `TestReaderShowsTheStoredRoot`,
 `TestRootlessSourceStoresNoRoot`, `TestBackupRefusesARootItCannotStore`,

@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -40,6 +41,9 @@ func (s *zipSink) Open(_ context.Context, meta ark.SourceMeta) error {
 // Receive runs once per entry, parents before children. r is nil for
 // everything but a regular file, and a regular file is read to the end.
 func (s *zipSink) Receive(_ context.Context, e ark.FileInfo, r io.Reader) error {
+	if path.Clean(e.Path) == "." {
+		return nil // the root's own entry: an archive has no root directory
+	}
 	h := &zip.FileHeader{Name: e.Path, Modified: e.ModTime}
 	switch e.Type {
 	case ark.FileTypeDirectory:

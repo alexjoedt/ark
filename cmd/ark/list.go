@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -128,6 +129,9 @@ func lsCommand() *cli.Command {
 			p := printer(cmd)
 			long := cmd.Bool("long")
 			err = repo.Walk(ctx, id, func(f ark.FileInfo) error {
+				if isRootEntry(f) {
+					return nil
+				}
 				if prefix != "" && !strings.HasPrefix(f.Path, prefix) {
 					return nil
 				}
@@ -163,6 +167,11 @@ type entryJSON struct {
 	LinkDest    string    `json:"link_dest"`
 	LinkDestRaw string    `json:"link_dest_raw,omitempty"`
 }
+
+// isRootEntry reports whether f is the entry of the snapshot's root directory
+// itself, which Repository.Walk yields first. A listing leaves it out: it is
+// the directory the entries are in, and ark debug node shows it.
+func isRootEntry(f ark.FileInfo) bool { return path.Clean(f.Path) == "." }
 
 func newEntryJSON(f ark.FileInfo) entryJSON {
 	return entryJSON{

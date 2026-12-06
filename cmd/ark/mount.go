@@ -628,8 +628,9 @@ func (n *snapNode) Readdir(context.Context) (gofs.DirStream, syscall.Errno) {
 
 func (n *snapNode) Getattr(_ context.Context, _ gofs.FileHandle, out *fuse.AttrOut) syscall.Errno {
 	if n.name == "." {
-		// What SnapshotFS reports for its root, without opening it: listing
-		// the layout's snapshot directories loads no manifest.
+		// What SnapshotFS reports for a snapshot without a stored root,
+		// without opening it: listing the layout's snapshot directories loads
+		// no manifest. A stored root's own mode, owner and times do not show.
 		dirAttr(&out.Attr, 0o755, n.snap.created)
 		out.Ino = n.root
 		return 0

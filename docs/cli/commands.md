@@ -221,6 +221,9 @@ ark ls [--long] <id> [path]
 Lists the entries of a snapshot, optionally only those below `path`. It streams, so it works on a
 snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime.
 
+The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
+[`ark debug node`](#debug) shows it.
+
 Names are raw bytes. On a terminal, `ls` and `find` write every byte that isn't valid UTF-8 and
 every byte of a control or format character (such as a bidi override or a zero-width space) or a
 line or paragraph separator as `\xNN`, and every backslash as `\\`. In a pipe they write the bytes
