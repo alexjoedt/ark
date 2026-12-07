@@ -1,13 +1,15 @@
 package ark_test
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +19,6 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/internal/laterbuild"
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
@@ -218,93 +219,130 @@ func restored(want v1fixture.File, byPath map[string]v1fixture.File) v1fixture.F
 	if want.Changed {
 		want.ModTime = time.Time{}
 	}
-	// What a later build keeps for itself stays in the repository.
-	want.Xattrs = maps.Clone(want.Xattrs)
-	maps.DeleteFunc(want.Xattrs, func(name string, _ []byte) bool { return reservedName(name) })
 	return want
 }
 
-func reservedName(xattr string) bool { return strings.HasPrefix(xattr, ark.ReservedXattrPrefix) }
-
-// reservedEntries counts the entries of s with an xattr under
-// ark.ReservedXattrPrefix.
-func reservedEntries(s v1fixture.Snapshot) int64 {
-	var n int64
-	for _, f := range s.Files {
-		if slices.ContainsFunc(slices.Collect(maps.Keys(f.Xattrs)), reservedName) {
-			n++
+// storedExtra is the extra pairs in the nodes of a snapshot, the root node
+// included, by the path of their entry, as DebugNode prints them.
+func storedExtra(t *testing.T, fsys *ark.SnapshotFS) map[string]map[string][]byte {
+	t.Helper()
+	type entry struct {
+		Name  string `json:"name"`
+		Extra []struct {
+			Key    string `json:"key"`
+			KeyRaw string `json:"key_raw"`
+			Value  []byte `json:"value"`
+		} `json:"extra"`
+	}
+	got := map[string]map[string][]byte{}
+	add := func(p string, e entry) {
+		for _, x := range e.Extra {
+			key := x.Key
+			if x.KeyRaw != "" {
+				raw, err := base64.StdEncoding.DecodeString(x.KeyRaw)
+				if err != nil {
+					t.Fatalf("key_raw %q of %s: %v", x.KeyRaw, p, err)
+				}
+				key = string(raw)
+			}
+			if got[p] == nil {
+				got[p] = map[string][]byte{}
+			}
+			got[p][key] = x.Value
 		}
 	}
-	return n
-}
-
-// storedReserved counts the xattrs under ark.ReservedXattrPrefix in the nodes
-// of a snapshot, the root node included, as DebugNode prints them.
-func storedReserved(t *testing.T, fsys *ark.SnapshotFS) int {
-	t.Helper()
-	n := 0
 	err := fs.WalkDir(fsys, ".", func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
 		}
-		node, err := fsys.DebugNode(dir)
-		n += strings.Count(string(node), `"name": "`+ark.ReservedXattrPrefix)
-		return err
+		out, err := fsys.DebugNode(dir)
+		if err != nil {
+			return err
+		}
+		var node struct {
+			Root    *entry  `json:"root"`
+			Entries []entry `json:"entries"`
+		}
+		if err := json.Unmarshal(out, &node); err != nil {
+			return err
+		}
+		if node.Root != nil {
+			add(".", *node.Root)
+		}
+		for _, e := range node.Entries {
+			add(path.Join(dir, e.Name), e)
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("reading the nodes: %v", err)
 	}
-	return n
+	return got
 }
 
-// TestFixtureV1KeepsReservedXattrsToItself reads the entries a later build
-// stored with an xattr under ark.ReservedXattrPrefix: the nodes hold them, and
-// no reader hands one out. Restore is in
-// TestFixtureV1RestoresWhatItsSourceYielded, whose sink is no sink of ark.
-func TestFixtureV1KeepsReservedXattrsToItself(t *testing.T) {
+// TestFixtureV1KeepsTheExtraFieldToItself reads the entries a later build
+// stored with an extra field. The nodes hold the pairs, every node of the
+// fixture encodes back to the bytes it was read from and so keeps its name,
+// and no reader hands a pair out. Restore is in
+// TestFixtureV1RestoresWhatItsSourceYielded.
+func TestFixtureV1KeepsTheExtraFieldToItself(t *testing.T) {
 	eachFixture(t, func(t *testing.T, fx v1fixture.Repo) {
 		ctx := context.Background()
 		repo := openFixture(t, fx, copyFixture(t, fx, arkmem.New()))
-		plain := openFixture(t, fx, copyFixture(t, fx, arkmem.New(), ark.ConfigFile, ark.KeyFile))
 		snaps := fixtureSnapshots(t, repo)
-		rd, err := repo.OpenReader(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rd.Close()
-		shown := func(where string, i int, fi ark.FileInfo) {
-			for name := range fi.Xattrs {
-				if reservedName(name) {
-					t.Errorf("snapshot %d: %s shows the xattr %q of %q", i, where, name, fi.Path)
-				}
+
+		// docs/readme.txt changes between the two snapshots of the file
+		// series, so two nodes hold its entry and the note.
+		noted := 0
+		for _, name := range blobNames(t, repo, ark.TreeFile) {
+			stored, err := ark.OpenObject(ctx, repo, ark.TreeFile, name)
+			if err != nil {
+				t.Fatal(err)
 			}
+			again, err := ark.ReencodeTreeNode(stored)
+			if err != nil || !bytes.Equal(again, stored) || ark.ObjectName(repo, again) != name {
+				t.Errorf("node %s encodes to other bytes (%v):\n got %x\nwant %x", name, err, again, stored)
+			}
+			if bytes.Contains(stored, []byte(v1fixture.ExtraNote)) {
+				noted++
+			}
+		}
+		if noted != 2 {
+			t.Errorf("%d nodes hold the note of the fixture, want 2", noted)
 		}
 
 		for i, want := range v1fixture.Snapshots() {
 			id := snaps[i].ID
-			wantStored := 0
+			wantExtra := map[string]map[string][]byte{}
+			xattrs := 0
 			for _, f := range want.Files {
-				for name := range f.Xattrs {
-					if reservedName(name) {
-						wantStored++
-					}
+				xattrs += len(f.Xattrs)
+				if len(f.Extra) > 0 {
+					wantExtra[f.Path] = f.Extra
 				}
 			}
-			if i < 2 && wantStored != 3 {
-				t.Fatalf("snapshot %d of the fixture source yields %d reserved xattrs, want 3", i, wantStored)
+			if i < 2 && len(wantExtra) != 3 {
+				t.Fatalf("snapshot %d of the fixture source has %d entries with an extra field, want 3",
+					i, len(wantExtra))
 			}
-			fsys, err := rd.FS(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := storedReserved(t, fsys); got != wantStored {
-				t.Errorf("snapshot %d stores %d reserved xattrs, want %d", i, got, wantStored)
+			fsys := snapshotFS(t, repo, id)
+			got := storedExtra(t, fsys)
+			samePairs := func(g, w map[string][]byte) bool { return maps.EqualFunc(g, w, bytes.Equal) }
+			if !maps.EqualFunc(got, wantExtra, samePairs) {
+				t.Errorf("snapshot %d stores the extra pairs %q, want %q", i, got, wantExtra)
 			}
 
+			// Every key of the fixture starts with "fixture/", which no path,
+			// target or xattr of it holds.
+			shown := func(where string, fi any) {
+				if handsOut(t, fi, "fixture/") || handsOut(t, fi, v1fixture.ExtraNote) {
+					t.Errorf("snapshot %d: %s hands out %+v, which holds an extra pair", i, where, fi)
+				}
+			}
 			entries := 0
 			if err := repo.Walk(ctx, id, func(fi ark.FileInfo) error {
 				entries++
-				shown("Walk", i, fi)
+				shown("Walk", fi)
 				return nil
 			}); err != nil {
 				t.Fatal(err)
@@ -320,67 +358,21 @@ func TestFixtureV1KeepsReservedXattrsToItself(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				shown("SnapshotFS", i, info.Sys().(ark.FileInfo))
+				shown("SnapshotFS", info.Sys())
 				return nil
 			}); err != nil {
 				t.Fatal(err)
 			}
 
-			var archive bytes.Buffer
-			if err := repo.Export(ctx, id, &archive); err != nil {
-				t.Fatal(err)
-			}
+			exported, archive := exportedXattrs(t, repo, id)
 			records := 0
-			for tr := tar.NewReader(&archive); ; {
-				h, err := tr.Next()
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				for key := range h.PAXRecords {
-					if name, ok := strings.CutPrefix(key, "SCHILY.xattr."); ok {
-						records++
-						if reservedName(name) {
-							t.Errorf("snapshot %d: the export of %q carries the record %q", i, h.Name, key)
-						}
-					}
-				}
+			for _, x := range exported {
+				records += len(x)
 			}
-			if i < 2 && records != 5 {
-				t.Errorf("snapshot %d: the export carries %d xattr records, want the 5 not reserved", i, records)
-			}
-
-			// The same source through this build: every such entry is stored
-			// without the xattr and counts a warning.
-			snap, err := plain.Backup(ctx, want.Source(), want.Options()...)
-			if err != nil {
-				t.Fatalf("backup %d: %v", i, err)
-			}
-			lost := 0
-			for _, w := range snap.Warnings {
-				if errors.Is(w, ark.ErrReservedXattr) {
-					lost++
-				}
-			}
-			if n := reservedEntries(want); int64(lost) != n || snap.Stats.Warnings != want.Warnings()+n {
-				t.Errorf("backup %d: %d warnings for a reserved xattr of %d, want %d of %d: %v",
-					i, lost, snap.Stats.Warnings, n, want.Warnings()+n, snap.Warnings)
-			}
-			prd, err := plain.OpenReader(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			pfs, err := prd.FS(snap.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := storedReserved(t, pfs); got != 0 {
-				t.Errorf("backup %d stored %d reserved xattrs, want none", i, got)
-			}
-			if err := prd.Close(); err != nil {
-				t.Fatal(err)
+			if records != xattrs || bytes.Contains(archive, []byte(v1fixture.ExtraNote)) ||
+				bytes.Contains(archive, []byte("fixture/")) {
+				t.Errorf("snapshot %d: the export carries %d xattr records or the bytes of an extra pair, "+
+					"want the %d xattrs of the source and no pair", i, records, xattrs)
 			}
 		}
 	})
@@ -484,8 +476,7 @@ func TestFixtureV1BackupStoresTheSameNames(t *testing.T) {
 
 		storedSnaps := fixtureSnapshots(t, stored)
 		for i, s := range v1fixture.Snapshots() {
-			// As the fixture was written: with the xattrs of a later build.
-			snap, err := again.Backup(laterbuild.WithReservedXattrs(ctx), s.Source(), s.Options()...)
+			snap, err := again.Backup(s.Context(ctx), s.Source(), s.Options()...)
 			if err != nil {
 				t.Fatalf("backup %d: %v", i, err)
 			}

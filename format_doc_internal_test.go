@@ -400,7 +400,7 @@ func TestFormatPagePinsTheLockName(t *testing.T) {
 
 // No object of the format has a place for keys a reader passes over: a key
 // without a field refuses in every one. What an earlier build may ignore goes
-// into a label, an extended attribute or a namespace of its own.
+// into a label, the extra field of a tree entry or a namespace of its own.
 func TestEveryJSONObjectRefusesAKeyWithoutAField(t *testing.T) {
 	for section, v := range documentedObjects {
 		err := decodeStrict(section, []byte(`{"later":{}}`), reflect.New(reflect.TypeOf(v)).Interface())

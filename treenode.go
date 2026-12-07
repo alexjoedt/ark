@@ -20,7 +20,7 @@ import (
 //	node  = version (1 byte, value 1), count (uvarint), entry * count
 //	entry = name_len (uvarint), name
 //	        type (1 byte)      1 file, 2 dir, 3 symlink, 4 hardlink, 5 fifo, 6 chardev, 7 blockdev
-//	        flags (1 byte)     bit 0 ctime present, bit 1 xattrs present
+//	        flags (1 byte)     bit 0 ctime present, bit 1 xattrs present, bit 2 extra present
 //	        mode (uint16)      mode_t & 07777
 //	        uid (uvarint), gid (uvarint)
 //	        mtime (int64)      nanoseconds since the epoch
@@ -33,10 +33,13 @@ import (
 //	          chardev, blockdev  dev_major (uvarint), dev_minor (uvarint)
 //	          fifo               nothing
 //	        xattr_count (uvarint), { name_len, name, value_len, value } each, only if flagged
+//	        extra_count (uvarint), { key_len, key, value_len, value } each, only if flagged
 //
-// Entries are sorted by the bytes of their names and the xattrs of an entry by
-// the bytes of theirs, both without duplicates. Names, link targets and xattr
-// names are raw bytes. A node has exactly one encoding: decodeTreeNode refuses
+// Entries are sorted by the bytes of their names, the xattrs of an entry by
+// the bytes of theirs and its extra pairs by the bytes of their keys, all
+// without duplicates. Names, link targets, xattr names and extra keys are raw
+// bytes. The extra pairs are what a later build stores for itself: this build
+// writes none, gives none a meaning and keeps what it reads. A node has exactly one encoding: decodeTreeNode refuses
 // every other spelling of it, so encodeTreeNode(decodeTreeNode(b)) is b for
 // every b it accepts. docs/adr/0037-binary-tree-node.md has the reasons.
 
@@ -48,6 +51,7 @@ const treeNodeVersion = 1
 const (
 	nodeFlagChangeTime = 1 << iota
 	nodeFlagXattrs
+	nodeFlagExtra
 )
 
 // nodeTypes maps the type byte of a stored entry to its FileType. Zero is no
@@ -62,12 +66,13 @@ var nodeTypes = [...]FileType{
 	7: FileTypeBlockDevice,
 }
 
-// The fewest bytes an entry, a chunk ref and an xattr take. A count is
-// checked against them before anything is allocated for it.
+// The fewest bytes an entry, a chunk ref and a pair of an xattr or of the
+// extra field take. A count is checked against them before anything is
+// allocated for it.
 const (
 	nodeEntryMin = 17 // name_len, one name byte, type, flags, mode, uid, gid, mtime, inode
 	nodeChunkMin = sha256.Size + 1
-	nodeXattrMin = 2
+	nodePairMin  = 2
 )
 
 // The first and the last instant a stored time can hold.
@@ -180,6 +185,9 @@ func appendTreeEntry(b []byte, e *treeEntry) ([]byte, error) {
 	if len(e.Xattrs) > 0 {
 		flags |= nodeFlagXattrs
 	}
+	if len(e.Extra) > 0 {
+		flags |= nodeFlagExtra
+	}
 
 	b = appendNodeBytes(b, e.Name)
 	b = append(b, byte(typ), flags)
@@ -227,12 +235,22 @@ func appendTreeEntry(b []byte, e *treeEntry) ([]byte, error) {
 	}
 
 	if flags&nodeFlagXattrs != 0 {
-		b = binary.AppendUvarint(b, uint64(len(e.Xattrs)))
-		for _, name := range slices.Sorted(maps.Keys(e.Xattrs)) {
-			b = appendNodeBytes(appendNodeBytes(b, name), e.Xattrs[name])
-		}
+		b = appendNodePairs(b, e.Xattrs)
+	}
+	if flags&nodeFlagExtra != 0 {
+		b = appendNodePairs(b, e.Extra)
 	}
 	return b, nil
+}
+
+// appendNodePairs appends the count of pairs and each key behind its length
+// with its value behind its own, in the order of the keys.
+func appendNodePairs(b []byte, pairs map[string][]byte) []byte {
+	b = binary.AppendUvarint(b, uint64(len(pairs)))
+	for _, key := range slices.Sorted(maps.Keys(pairs)) {
+		b = appendNodeBytes(appendNodeBytes(b, key), pairs[key])
+	}
+	return b
 }
 
 // appendNodeBytes appends p behind its length.
@@ -378,7 +396,7 @@ func (r *nodeReader) entry(e *treeEntry) {
 	case r.err != nil:
 	case typ == 0 || int(typ) >= len(nodeTypes):
 		r.failf(ErrUnsupportedFormat, "%q has the file type %d, which this build does not know", e.Name, typ)
-	case flags&^(nodeFlagChangeTime|nodeFlagXattrs) != 0:
+	case flags&^(nodeFlagChangeTime|nodeFlagXattrs|nodeFlagExtra) != 0:
 		r.failf(ErrUnsupportedFormat, "%q has the flags %#02x, which this build does not know", e.Name, flags)
 	default:
 		e.Type = nodeTypes[typ]
@@ -415,7 +433,10 @@ func (r *nodeReader) entry(e *treeEntry) {
 		// Nothing follows.
 	}
 	if flags&nodeFlagXattrs != 0 {
-		r.xattrs(e)
+		e.Xattrs = r.pairs(e.Name, "xattr")
+	}
+	if flags&nodeFlagExtra != 0 {
+		e.Extra = r.pairs(e.Name, "extra pair")
 	}
 }
 
@@ -442,25 +463,28 @@ func (r *nodeReader) chunks(e *treeEntry) {
 	}
 }
 
-func (r *nodeReader) xattrs(e *treeEntry) {
-	n := r.count(nodeXattrMin)
+// pairs reads the xattrs or the extra pairs of the entry name, which its
+// flags announce: at least one pair, in the order of their keys.
+func (r *nodeReader) pairs(name, what string) map[string][]byte {
+	n := r.count(nodePairMin)
 	if n == 0 {
-		r.corruptf("%q is flagged as having xattrs and has none", e.Name)
-		return
+		r.corruptf("%q is flagged as having %ss and has none", name, what)
+		return nil
 	}
-	e.Xattrs = make(map[string][]byte, n)
+	pairs := make(map[string][]byte, n)
 	var last string
 	for i := range n {
-		name := r.string()
+		key := r.string()
 		value := bytes.Clone(r.take(r.uvarint()))
 		switch {
 		case r.err != nil:
-			return
-		case i > 0 && name <= last:
-			r.corruptf("the xattr %q of %q does not sort after %q", name, e.Name, last)
-			return
+			return nil
+		case i > 0 && key <= last:
+			r.corruptf("the %s %q of %q does not sort after %q", what, key, name, last)
+			return nil
 		}
-		e.Xattrs[name] = value
-		last = name
+		pairs[key] = value
+		last = key
 	}
+	return pairs
 }

@@ -36,7 +36,7 @@ Every entry starts with the same fields:
 |---|---|---|
 | name | bytes | one path element, raw bytes |
 | type | 1 byte | the file type, see [Types](#types) |
-| flags | 1 byte | bit 0: a ctime follows; bit 1: xattrs follow; no other bit is set |
+| flags | 1 byte | bit 0: a ctime follows; bit 1: xattrs follow; bit 2: an extra field follows; no other bit is set |
 | mode | 2 bytes, uint16 | `mode_t & 07777`: the permission bits, setuid, setgid and sticky |
 | uid | uvarint | the owner's user id |
 | gid | uvarint | the owner's group id |
@@ -45,6 +45,7 @@ Every entry starts with the same fields:
 | inode | uvarint | the inode number the source reported; 0 means none |
 | by type | see below | the fields of the entry's type |
 | xattrs | see below | only when flag bit 1 is set |
+| extra | see below | only when flag bit 2 is set, see [Extra field](#extra-field) |
 
 The fields of each type follow the inode:
 
@@ -60,6 +61,9 @@ The fields of each type follow the inode:
 
 The xattrs, when flag bit 1 is set, are a count (uvarint) followed by that many pairs of a name
 (bytes) and a value (bytes).
+
+The extra field, when flag bit 2 is set, follows the xattrs and has their encoding: a count
+(uvarint) followed by that many pairs of a key (bytes) and a value (bytes).
 
 ### Types
 
@@ -133,14 +137,19 @@ The xattrs, when flag bit 1 is set, are a count (uvarint) followed by that many 
   bits. They hold no content.
 - **xattrs** are the extended attributes of the entry. A name is raw bytes and may be empty; a
   value is raw bytes and may be empty. An entry without xattrs leaves flag bit 1 clear and stores
-  no count. A name that starts with the bytes `ark/` is [reserved](#reserved-xattr-names).
+  no count. Every xattr belongs to the file, whatever its name: a restore sets it and an export
+  writes it.
+- **extra** holds what a later build stores for the entry and an earlier build passes over, see
+  [Extra field](#extra-field). A key is raw bytes and may be empty; a value is raw bytes and may
+  be empty. An entry without the field leaves flag bit 2 clear and stores no count, so the field
+  costs such an entry no byte.
 
 ### Order
 
 Names compare as byte strings: byte by byte as unsigned values, and a name that is a prefix of
 another sorts first. The entries of a node are in strictly ascending order of their names, so no
 two entries share a name. The xattrs of one entry are in strictly ascending order of their names
-the same way.
+the same way, and so are the pairs of its extra field by their keys.
 
 ## Canonical rules
 
@@ -148,13 +157,15 @@ A node has exactly one encoding. A reader accepts no other spelling of it, so a 
 encodes what a reader decoded gets back the bytes it read. That keeps the name of a node, the
 keyed hash of its bytes, tied to one tree.
 
-A writer sets flag bit 0 when it stores a ctime and flag bit 1 when the entry has at least one
-xattr, and sets no other bit. It writes every uvarint in its shortest form and the entries and
-xattrs in order.
+A writer sets flag bit 0 when it stores a ctime, flag bit 1 when the entry has at least one
+xattr and flag bit 2 when its extra field has at least one pair, and sets no other bit. It
+writes every uvarint in its shortest form and the entries, the xattrs and the extra pairs in
+order. A version 1 writer has nothing to store in the extra field, so it sets bit 2 only for an
+entry it read with the field and writes back.
 
 A reader takes the node apart front to back and returns the error of the first rule the input
 breaks. It checks the order of an entry against the one before it once the entry is read, and
-the order of an xattr once its value is read.
+the order of an xattr or an extra pair once its value is read.
 
 A later build wrote what this reader doesn't know. That is `ark.ErrUnsupportedFormat`:
 
@@ -162,7 +173,7 @@ A later build wrote what this reader doesn't know. That is `ark.ErrUnsupportedFo
 |---|---|
 | a version byte other than `0x01` | `ErrUnsupportedFormat` |
 | a type byte of `0x00` or above `0x07` | `ErrUnsupportedFormat` |
-| a flag bit other than bit 0 and bit 1 | `ErrUnsupportedFormat` |
+| a flag bit from bit 3 to bit 7 | `ErrUnsupportedFormat` |
 
 Everything else that isn't the one encoding of a node is damage, `ark.ErrCorruptTree`:
 
@@ -171,13 +182,14 @@ Everything else that isn't the one encoding of a node is damage, `ark.ErrCorrupt
 | a uvarint that isn't in its shortest form | `ErrCorruptTree` |
 | a uvarint that doesn't fit 64 bits | `ErrCorruptTree` |
 | an empty input, or one that ends inside a field | `ErrCorruptTree` |
-| a name, target, xattr name or value longer than the rest of the input | `ErrCorruptTree` |
+| a name, target, xattr name, extra key or value longer than the rest of the input | `ErrCorruptTree` |
 | bytes after the last entry | `ErrCorruptTree` |
 | an entry count above the bytes after it divided by 17 | `ErrCorruptTree` |
 | a chunk count above the bytes after it divided by 33 | `ErrCorruptTree` |
-| an xattr count above the bytes after it divided by 2 | `ErrCorruptTree` |
+| an xattr count or an extra count above the bytes after it divided by 2 | `ErrCorruptTree` |
 | entries not in strictly ascending order, two of one name too | `ErrCorruptTree` |
 | xattrs of an entry not in strictly ascending order, two of one name too | `ErrCorruptTree` |
+| extra pairs of an entry not in strictly ascending order, two of one key too | `ErrCorruptTree` |
 | an empty name | `ErrCorruptTree` |
 | a name that holds `/` or NUL | `ErrCorruptTree` |
 | the name `.` or `..` | `ErrCorruptTree` |
@@ -188,8 +200,13 @@ Everything else that isn't the one encoding of a node is damage, `ark.ErrCorrupt
 | a chunk of length 0 | `ErrCorruptTree` |
 | chunk lengths of one file whose sum is above `9223372036854775807` | `ErrCorruptTree` |
 | flag bit 1 with an xattr count of 0 | `ErrCorruptTree` |
+| flag bit 2 with an extra count of 0 | `ErrCorruptTree` |
 
-17, 33 and 2 are the fewest bytes an entry, a chunk and an xattr take. The count rules refuse a
+A set flag bit always has its field behind it. Flag bit 1 or flag bit 2 at the end of the input,
+with no count behind it, is an input that ends inside a field.
+
+17, 33 and 2 are the fewest bytes an entry, a chunk and a pair of an xattr or of the extra field
+take. The count rules refuse a
 count before anything is allocated for it. A reader that skips them still refuses such a node,
 once the input ends inside a field.
 
@@ -258,18 +275,20 @@ reader takes it for a root node.
   about 36 bytes, so with the default average chunk of 1 MiB a file can hold about 100 TiB.
 - Chunk lists are stored inline. A file of 1 TiB has about a million chunks, so a backup that
   changes such a file, or another entry in its directory, stores a node of about 37 MB again.
-- A name, a target and an xattr have no limit of their own in the node.
+- A name, a target, an xattr and an extra pair have no limit of their own in the node.
 
 ## How the format grows
 
-A node has no reserved bytes and no optional fields beyond the two flags. It changes in three
-ways, and a reader of version 1 refuses each with `ErrUnsupportedFormat` at the byte that carries
-it, before it reads what follows:
+A node has no reserved bytes and no optional fields beyond the three flags. What a later build
+stores for an entry and a restore may leave out goes into the [extra field](#extra-field), which
+a reader of version 1 keeps and passes over. Everything else changes the node in three ways, and
+a reader of version 1 refuses each with `ErrUnsupportedFormat` at the byte that carries it,
+before it reads what follows:
 
 - A type byte above `0x07` is a new kind of entry. The fields of its type are the later build's
   to define.
-- A flag bit from bit 2 to bit 7 is a new field of an entry. A reader refuses the entry at its
-  flags, so the later build also defines where the field lies.
+- A flag bit from bit 3 to bit 7 is a new field of an entry that a restore has to honour. A
+  reader refuses the entry at its flags, so the later build also defines where the field lies.
 - A version byte other than `0x01` is every other change to the layout: node version 2.
 
 An earlier build refuses the node and nothing beside it. A snapshot that doesn't reach the node
@@ -283,34 +302,68 @@ existing repository first marks the repository as requiring it, in the
 reads a node. The other ways version 1 changes are in
 [How version 1 grows](../format.md#how-version-1-grows).
 
-### Reserved xattr names
+## Extra field
 
-An xattr whose name starts with the four bytes `ark/` is reserved for later builds. It's the one
-place in a node for what an earlier build passes over: a later build stores there what it keeps
-for a single entry, and a reader of version 1 decodes the node as before.
+The extra field is the one place in a node for what an earlier build passes over. A later build
+stores there, under keys of its own, what it keeps for a single entry, and a reader of version 1
+decodes the node as before.
 
-- A version 1 build writes none. When a source yields an entry with such a name, a backup or an
-  import stores the entry without that xattr and with its others, and counts a warning in the
-  manifest's `warnings`.
-- A version 1 build gives such an xattr no meaning and hands it to nobody. A restore doesn't set
-  it, an export writes no `SCHILY.xattr.` record for it, and no listing, search, or mount shows
-  it. Only `ark debug node` prints it, since it prints the node as stored.
-- It stays in the repository for as long as its node does: a prune keeps the node whole. An
-  export and import by a version 1 build loses it, and the snapshot of a later backup by a
-  version 1 build doesn't hold it.
-- Every other xattr belongs to the file and leaves with it: a restore sets it, and an export
-  writes it.
+- A version 1 build writes none. No source, option or command of version 1 fills the field.
+- A version 1 build reads the field and checks its form like every other part of the node: the
+  count, the lengths, the order of the keys. It gives no key and no value a meaning, and it
+  warns about nothing.
+- A version 1 build keeps the pairs with the entry. A node that it decodes and encodes again is
+  the same bytes, so the node keeps its name, and whatever copies or keeps whole nodes, such as a
+  prune, keeps the field.
+- A version 1 build shows the field to nobody. A restore, an export, a listing, a search and a
+  mount hand out the entry without it, and the library has no field for it in what a source
+  yields or a sink receives. Only `ark debug node` prints it, since it prints the node as stored.
+- The field doesn't outlive a version 1 build that writes the entry anew. An export to tar holds
+  no record of it, so an export and import loses it, and the snapshot of a later backup by a
+  version 1 build stores the entry without it, also for a file it takes unread from its parent.
+  The node of a directory with such an entry is then another node under another name.
 
-The rule is a prefix of the raw name, so `ark/` alone is reserved and `arkive` isn't. No file
-on Linux has such an xattr, where every name starts with `user.`, `trusted.`, `security.`, or
-`system.`. Other systems leave names free.
+So the field holds only what a restore may leave out and a later build can do without or build
+again. What a restore must honour doesn't belong there: it takes a flag bit from bit 3 to bit 7
+or a [feature](../format.md#features), which an earlier build refuses, see
+[How the format grows](#how-the-format-grows).
+
+Keys are raw bytes and share one space per entry. Version 1 defines none; a later release that
+stores a pair names its key on this page, and a build passes over every key it doesn't know the
+way version 1 passes over all of them. Two builds that each know another key can therefore write
+into the same entry.
+
+A fifo with two pairs, in the notation of the [worked example](#worked-example):
+
+```text
+01                                                version 1
+01                                                1 entry
+
+04 70 69 70 65                                    name: 4 bytes, "pipe"
+05                                                type 5, fifo
+04                                                flags: bit 2, extra
+80 01                                             mode 0600
+e8 07                                             uid 1000
+e8 07                                             gid 1000
+15 9b 49 dd 33 23 ea 18                           mtime 1795286107123456789 ns
+00                                                inode 0, none
+02                                                2 pairs
+02 6b 31                                            key: 2 bytes, "k1"
+00                                                  value: 0 bytes, ""
+02 6b 32                                            key: 2 bytes, "k2"
+05 6c 61 74 65 72                                   value: 5 bytes, "later"
+```
+
+This node is 38 bytes, 14 more than the same fifo without the field. A test in the repository
+reads this dump too, and checks that it decodes and encodes back to the same bytes.
 
 ## Worked example
 
 A directory of seven entries, one of each type. All times are 2026-11-21T18:35:07.123456789Z,
 the ctime of `file` is 2026-11-21T18:35:08Z. The ids and the tree hash are placeholders of one
 repeated byte; in a repository they are keyed hashes. `file` has a size of 1 048 876 bytes, and
-its second chunk starts at offset 1 048 576. `dir` has one xattr, `file` has a ctime.
+its second chunk starts at offset 1 048 576. `dir` has one xattr, `file` has a ctime. No entry
+has an [extra field](#extra-field): a version 1 build writes none.
 
 Each line holds the bytes of one field in hex, then what they mean:
 
@@ -409,7 +462,9 @@ encodes it back to the same bytes.
 `ark debug node <id> [path]` prints a stored node as JSON: the snapshot's root, or the directory
 at `path`. Each entry is an object in an `entries` array, with chunk ids and tree hashes in hex,
 times in nanoseconds and the mode in octal. For the root of a snapshot with a
-[root node](#root-node), the object also holds that node's one entry under `root`. In a snapshot
+[root node](#root-node), the object also holds that node's one entry under `root`. An entry with
+an [extra field](#extra-field) lists its pairs under `extra`, each with its `key` and its `value`
+in base64; no other command shows them. In a snapshot
 whose top-level entries are the node above,
 `ark debug node <id>` prints this object for `file`:
 

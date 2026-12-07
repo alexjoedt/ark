@@ -521,7 +521,7 @@ follow from the counters and aren't stored.
 | `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
 | `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
 | `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
-| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, and entries stored without an xattr under a [reserved name](format/tree-node.md#reserved-xattr-names); absent means 0 |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
 | `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
 | `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
 | `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |
@@ -592,7 +592,7 @@ in `required_to_write` leaves it to an earlier build to read.
 - The object has no other key, and no object of the format has a place for keys that a reader
   passes over: a reader refuses every key it has no field for, see
   [What a reader refuses](#what-a-reader-refuses). What an earlier build need not understand goes
-  into a label under `ark/`, an extended attribute under `ark/`, or a namespace of its own.
+  into a label under `ark/`, the extra field of a tree entry, or a namespace of its own.
   [How version 1 grows](#how-version-1-grows) says what an earlier build does with each.
 - `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
   only, since it can't know what the handle is used for.
@@ -1148,21 +1148,24 @@ repository beside every other.
 | a key added to a JSON object, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
 | a later kind of key file: a key, another `version`, another `kdf` | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
 | a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type |
-| a type byte, a flag bit, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
+| a type byte, a flag bit from bit 3 to bit 7, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
+| a pair in the extra field of a tree entry | keeps it with the entry byte for byte, gives it no meaning, and shows it to nobody: a restore, an export, a listing, and a mount hand out the entry without it, see [Extra field](format/tree-node.md#extra-field) |
 | a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
 | a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
-| an extended attribute whose name starts with `ark/` | keeps it with the entry in the repository, gives it no meaning, and hands it to nobody: a restore, an export, a listing, and a mount leave it out, see [Tree node](format/tree-node.md#reserved-xattr-names) |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
 | a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
 
 - A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
   added only where earlier builds have to stop. What they may ignore goes into the three places
-  of the table that they never read or give no meaning: a namespace, a label under `ark/`, an
-  extended attribute whose name starts with `ark/`. Such an attribute is the one place for what a
-  later build stores for a single entry. It stays in the repository: a version 1 build writes
-  none, gives it no meaning, and passes it to no restore, export, listing, or mount, so an export
-  and import by a version 1 build loses it. Every other extended attribute belongs to the file:
-  a restore sets it on the restored file and an export writes it as a `SCHILY.xattr.` record.
+  of the table that they never read or give no meaning: a namespace, a label under `ark/`, the
+  extra field of a tree entry.
+- The extra field is the one place for what a later build stores for a single entry. It holds
+  only what a restore may leave out: an earlier build restores, exports, lists, and mounts the
+  entry without it, writes none itself, and loses it where it writes the entry anew, in an
+  export and import and in its next backup of the same file. What a restore must honour takes a
+  flag bit of the tree node or a feature, which an earlier build refuses. An extended attribute
+  is no such place: it belongs to the file, and every build sets it on the restored file and
+  writes it into an export.
 - A later format byte keeps the envelope of a [sealed object](#sealed-objects): one byte, the
   nonce, XChaCha20-Poly1305 under the same key, and the same associated data. Only then does the
   tag verify for an earlier build, which tells a later codec from damage by nothing else. `0x01`

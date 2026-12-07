@@ -63,13 +63,15 @@ func pageDump(t *testing.T, page, section string) []dumpLine {
 }
 
 var (
-	dumpBytesRe = regexp.MustCompile(`^(?:name|target|value): (\d+) bytes, "(.*)"$`)
+	dumpBytesRe = regexp.MustCompile(`^(?:name|target|key|value): (\d+) bytes, "(.*)"$`)
 	dumpTimeRe  = regexp.MustCompile(`^[cm]time (-?\d+) ns$`)
 	dumpModeRe  = regexp.MustCompile(`^mode (0[0-7]+)$`)
 	dumpUintRe  = regexp.MustCompile(`^(?:version|type|uid|gid|inode|major|minor|length) (\d+)\b`)
-	dumpCountRe = regexp.MustCompile(`^(\d+) (?:entry|entries|chunks|xattrs?)$`)
+	dumpCountRe = regexp.MustCompile(`^(\d+) (?:entry|entries|chunks|xattrs?|pairs?)$`)
 	dumpHashRe  = regexp.MustCompile(`^(?:tree hash|id), bytes \d+ to \d+$`)
-	dumpFlags   = map[string]byte{"flags: none": 0, "flags: bit 0, ctime": 1, "flags: bit 1, xattrs": 2}
+	dumpFlags   = map[string]byte{
+		"flags: none": 0, "flags: bit 0, ctime": 1, "flags: bit 1, xattrs": 2, "flags: bit 2, extra": 4,
+	}
 )
 
 // dumpCommentBytes is the encoding of the value a comment of the dump states,
@@ -176,6 +178,36 @@ func TestTreeNodePageRootNodeIsARootNode(t *testing.T) {
 	}
 }
 
+// TestTreeNodePageExtraFieldIsKept: the page's entry with an extra field is
+// the node its comments describe and encodes back to the bytes of the page.
+func TestTreeNodePageExtraFieldIsKept(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(treeNodePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	stored := dumpBytes(t, pageDump(t, page, "Extra field"))
+	want := &treeNode{Entries: []treeEntry{{
+		Name: "pipe", Type: FileTypeFifo, Mode: 0o600, UID: 1000, GID: 1000,
+		ModTime: time.Date(2026, 11, 21, 18, 35, 7, 123456789, time.UTC),
+		Extra:   map[string][]byte{"k1": {}, "k2": []byte("later")},
+	}}}
+	node, err := decodeTreeNode(stored)
+	if err != nil {
+		t.Fatalf("decodeTreeNode(the entry with an extra field): %v", err)
+	}
+	if !reflect.DeepEqual(node, want) {
+		t.Errorf("the dump is not the node its comments describe:\n got %+v\nwant %+v", node, want)
+	}
+	if again := mustEncodeNode(t, node); !bytes.Equal(again, stored) {
+		t.Errorf("the dump encodes to other bytes:\n got %x\nwant %x", again, stored)
+	}
+	if say := fmt.Sprintf("This node is %d bytes", len(stored)); !strings.Contains(page, say) {
+		t.Errorf("%s does not say %q", treeNodePage, say)
+	}
+}
+
 func TestTreeNodePageExampleRoundTrips(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(treeNodePage)
@@ -224,44 +256,52 @@ var nodeRefusalRows = map[string]string{
 	"version zero":          "a version byte other than `0x01`",
 	"file type zero":        "a type byte of `0x00` or above `0x07`",
 	"unknown file type":     "a type byte of `0x00` or above `0x07`",
-	"unknown flag bit":      "a flag bit other than bit 0 and bit 1",
-	"unknown high flag bit": "a flag bit other than bit 0 and bit 1",
+	"unknown flag bit":      "a flag bit from bit 3 to bit 7",
+	"unknown high flag bit": "a flag bit from bit 3 to bit 7",
 
-	"non-minimal uvarint as count":          "a uvarint that isn't in its shortest form",
-	"non-minimal uvarint as zero":           "a uvarint that isn't in its shortest form",
-	"non-minimal uvarint in an entry":       "a uvarint that isn't in its shortest form",
-	"uvarint above 64 bits":                 "a uvarint that doesn't fit 64 bits",
-	"entries descending":                    "entries not in strictly ascending order, two of one name too",
-	"entries of one name":                   "entries not in strictly ascending order, two of one name too",
-	"xattrs descending":                     "xattrs of an entry not in strictly ascending order, two of one name too",
-	"xattrs of one name":                    "xattrs of an entry not in strictly ascending order, two of one name too",
-	"empty name":                            "an empty name",
-	"name with a slash":                     "a name that holds `/` or NUL",
-	"name with a NUL":                       "a name that holds `/` or NUL",
-	"name that is a dot":                    "the name `.` or `..`",
-	"name that is two dots":                 "the name `.` or `..`",
-	"symlink without a target":              "a symlink or hardlink with an empty target",
-	"hardlink without a target":             "a symlink or hardlink with an empty target",
-	"mode above 07777":                      "a mode above `07777`",
-	"uid above 32 bits":                     "a uid or gid above `4294967295`",
-	"gid above 32 bits":                     "a uid or gid above `4294967295`",
-	"device major above 32 bits":            "a device major or minor above `4294967295`",
-	"device minor above 32 bits":            "a device major or minor above `4294967295`",
-	"zero-length chunk":                     "a chunk of length 0",
-	"xattr flag with count zero":            "flag bit 1 with an xattr count of 0",
-	"entry count the input cannot hold":     "an entry count above the bytes after it divided by 17",
-	"huge entry count":                      "an entry count above the bytes after it divided by 17",
-	"chunk count the input cannot hold":     "a chunk count above the bytes after it divided by 33",
-	"huge chunk count":                      "a chunk count above the bytes after it divided by 33",
-	"xattr count the input cannot hold":     "an xattr count above the bytes after it divided by 2",
-	"huge xattr count":                      "an xattr count above the bytes after it divided by 2",
-	"name longer than the input":            "a name, target, xattr name or value longer than the rest of the input",
-	"link target longer than the input":     "a name, target, xattr name or value longer than the rest of the input",
-	"trailing bytes":                        "bytes after the last entry",
-	"trailing bytes after an empty node":    "bytes after the last entry",
-	"empty input":                           "an empty input, or one that ends inside a field",
-	"chunk length above an int64":           "chunk lengths of one file whose sum is above `9223372036854775807`",
-	"chunk lengths above an int64 together": "chunk lengths of one file whose sum is above `9223372036854775807`",
+	"non-minimal uvarint as count":              "a uvarint that isn't in its shortest form",
+	"non-minimal uvarint as zero":               "a uvarint that isn't in its shortest form",
+	"non-minimal uvarint in an entry":           "a uvarint that isn't in its shortest form",
+	"uvarint above 64 bits":                     "a uvarint that doesn't fit 64 bits",
+	"entries descending":                        "entries not in strictly ascending order, two of one name too",
+	"entries of one name":                       "entries not in strictly ascending order, two of one name too",
+	"xattrs descending":                         "xattrs of an entry not in strictly ascending order, two of one name too",
+	"xattrs of one name":                        "xattrs of an entry not in strictly ascending order, two of one name too",
+	"extra pairs descending":                    "extra pairs of an entry not in strictly ascending order, two of one key too",
+	"extra pairs of one key":                    "extra pairs of an entry not in strictly ascending order, two of one key too",
+	"empty name":                                "an empty name",
+	"name with a slash":                         "a name that holds `/` or NUL",
+	"name with a NUL":                           "a name that holds `/` or NUL",
+	"name that is a dot":                        "the name `.` or `..`",
+	"name that is two dots":                     "the name `.` or `..`",
+	"symlink without a target":                  "a symlink or hardlink with an empty target",
+	"hardlink without a target":                 "a symlink or hardlink with an empty target",
+	"mode above 07777":                          "a mode above `07777`",
+	"uid above 32 bits":                         "a uid or gid above `4294967295`",
+	"gid above 32 bits":                         "a uid or gid above `4294967295`",
+	"device major above 32 bits":                "a device major or minor above `4294967295`",
+	"device minor above 32 bits":                "a device major or minor above `4294967295`",
+	"zero-length chunk":                         "a chunk of length 0",
+	"xattr flag with count zero":                "flag bit 1 with an xattr count of 0",
+	"extra flag with count zero":                "flag bit 2 with an extra count of 0",
+	"extra flag with nothing behind it":         "an empty input, or one that ends inside a field",
+	"extra flag with nothing behind the xattrs": "an empty input, or one that ends inside a field",
+	"extra count the input cannot hold":         "an xattr count or an extra count above the bytes after it divided by 2",
+	"huge extra count":                          "an xattr count or an extra count above the bytes after it divided by 2",
+	"extra value longer than the input":         "a name, target, xattr name, extra key or value longer than the rest of the input",
+	"entry count the input cannot hold":         "an entry count above the bytes after it divided by 17",
+	"huge entry count":                          "an entry count above the bytes after it divided by 17",
+	"chunk count the input cannot hold":         "a chunk count above the bytes after it divided by 33",
+	"huge chunk count":                          "a chunk count above the bytes after it divided by 33",
+	"xattr count the input cannot hold":         "an xattr count or an extra count above the bytes after it divided by 2",
+	"huge xattr count":                          "an xattr count or an extra count above the bytes after it divided by 2",
+	"name longer than the input":                "a name, target, xattr name, extra key or value longer than the rest of the input",
+	"link target longer than the input":         "a name, target, xattr name, extra key or value longer than the rest of the input",
+	"trailing bytes":                            "bytes after the last entry",
+	"trailing bytes after an empty node":        "bytes after the last entry",
+	"empty input":                               "an empty input, or one that ends inside a field",
+	"chunk length above an int64":               "chunk lengths of one file whose sum is above `9223372036854775807`",
+	"chunk lengths above an int64 together":     "chunk lengths of one file whose sum is above `9223372036854775807`",
 }
 
 // TestTreeNodePageStatesEveryRefusal ties each refusal the decoder is tested

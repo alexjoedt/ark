@@ -157,11 +157,6 @@ The complete program is
   snapshot stores its mode, owner, `ModTime` and `Xattrs`. A source that yields none, as
   `ark.NewStreamSource` does, leaves the snapshot without a root entry; nothing is made up for it.
   A root that isn't a directory, or a second one, fails the backup.
-- **Reserved xattr names.** A name in `Xattrs` that starts with `ark.ReservedXattrPrefix`, `ark/`,
-  is never stored: the entry is stored without it and with its other xattrs, listed in
-  `Snapshot.Warnings` with an error that wraps `ark.ErrReservedXattr`, and counted in
-  `SnapshotStats.Warnings`. An entry that also changed still has one error and counts once: the
-  error wraps both when the entry is stored, and `ark.ErrEntryChanged` alone when it is left out.
 - **The open function.** Pass `nil` for everything but a regular file. For a regular file, the
   function yields at most `Size` bytes and does no work until it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the
@@ -288,9 +283,7 @@ The complete program is
 | `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create |
 | `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open` |
 
-Entries arrive in walk order: parents before children, and a hardlink after its target. No entry
-carries an xattr under `ark.ReservedXattrPrefix`: the core takes those out, so a sink sets every
-xattr it's given.
+Entries arrive in walk order: parents before children, and a hardlink after its target.
 
 The root directory's own entry arrives first, as a directory with the path `./`, when the snapshot
 stores one and the restore isn't limited with `ark.WithRestorePaths`. Apply it only to a target

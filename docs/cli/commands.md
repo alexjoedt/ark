@@ -470,6 +470,10 @@ device numbers, xattrs. A name, link target, or xattr name that isn't valid UTF-
 base64 in a `name_raw`, `target_raw`, or xattr `name_raw` field. `path` takes the stored bytes as
 they are, so a directory whose name isn't valid UTF-8 opens too.
 
+An entry that a later build stored with an
+[extra field](../format/tree-node.md#extra-field) lists its pairs under `extra`, each `value` in
+base64. This build gives them no meaning, and no other command shows them.
+
 - Without `path`, a snapshot that stores its root directory also shows that entry, under `root`:
   the mode, owner, times and xattrs of the directory the snapshot was taken of.
 - Exits 1 when `path` isn't a directory of the snapshot.
@@ -526,8 +530,7 @@ Writes a snapshot as an uncompressed tar stream to `file` or stdout: `metadata.j
 
 The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
 read. An entry carries its mtime to the nanosecond, also one before 1970, and its xattrs as
-`SCHILY.xattr.` records, except an xattr whose name starts with `ark/`, which stays in the
-repository. A device number above 2097151 leaves as a `SCHILY.devmajor` or
+`SCHILY.xattr.` records. A device number above 2097151 leaves as a `SCHILY.devmajor` or
 `SCHILY.devminor` record, which bsdtar reads and GNU tar doesn't. An entry without an mtime
 leaves with the time 0, 1970-01-01.
 
@@ -538,10 +541,6 @@ ark import <file|->
 ```
 
 Reads a tar archive written by `ark export` from `file` or stdin and stores it as a new snapshot.
-
-An entry with a `SCHILY.xattr.` record whose name starts with `ark/` is stored without that xattr:
-the name is reserved. `import` prints one `warning: <path>: <reason>` line per such entry on
-stderr and still exits 0. `--quiet` hides the lines. `--json` lists them under `warnings`.
 
 ## unlock
 

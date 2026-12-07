@@ -44,12 +44,12 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
   it chunked and stored the data. A reader gives the string no meaning, and a manifest without
   it is legal.
 - What an older build may ignore goes where the format already ignores: a label under `ark/`,
-  an extended attribute whose name starts with `ark/`, a namespace of its own.
-- Extended attribute names under `ark/` are reserved for this (added 2026-12-06, before the
-  tag). A build of version 1 stores none: an entry that a source yields with one is stored
-  without it and counts a warning. It gives one that a later build stored no meaning and passes
-  it to no sink, export, listing or mount; the core takes it out where an entry leaves the tree,
-  not each sink. Every other extended attribute still leaves with its file.
+  the extra field of a tree entry, a namespace of its own.
+- The extra field (amended 2026-12-07, before the tag) replaces the extended attribute this ADR
+  first named here, and the prefix `ark/` of xattr names that it reserved for one day. A build
+  of version 1 writes no such field, keeps one that a later build stored byte for byte, gives
+  it no meaning and passes it to no sink, export, listing or mount (ADR 0037). No xattr name is
+  reserved: an xattr named `ark/x` is stored, restored and exported like any other.
 - From this follows what a release line can promise: a 1.x release from v1.1.0 on writes nothing
   that an earlier one refuses, unless the user turns it on.
 
@@ -57,12 +57,14 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
   older builds the restore, the one operation a backup tool must keep.
 - Not an object of ignorable keys in the manifest or the lock, because "ignorable" is a claim
   only the later build can make: an older build that forgets, prunes or copies the object acts
-  without the key (ADR 0034). Labels and extended attributes are already carried by every build.
-- Not any extended attribute as the ignorable place for an entry, as this ADR first said,
+  without the key (ADR 0034). Labels are already carried by every build, and the extra field
+  of a tree entry is read and kept by every build from v1.1.0 on.
+- Not an extended attribute as the ignorable place for an entry, as this ADR first said,
   because a build of version 1 sets every stored attribute on the file it restores and writes
   it into every export: what a later build keeps for itself would land on the user's files.
-- Not a refusal of a source that yields a reserved name, because one odd attribute on one file
-  would fail the whole backup; the snapshot is stored and the warning names the entry.
+- Not a reserved prefix of xattr names, the first amendment, because a file that really carries
+  such a name would lose it with a warning on every backup, and the core would filter xattrs
+  wherever an entry leaves the tree. A field of the node that no reader hands out needs neither.
 - Not a label `ark/version` for the writer, because a label is part of what the user filters and
   sees, and a key costs nothing while the format is still open.
 - Not an option to set the writer, because a value the caller chooses says nothing about the
@@ -87,17 +89,15 @@ exported. The promise starts with v1.1.0.
 An older build cannot remove a stale lock in a repository that requires a feature to write. The
 build that turned the feature on can.
 
-A reserved extended attribute does not survive a build of version 1 that copies the entry: an
-export and import, or a later backup of the same source, stores the entry without it. It is a
-place for what a later build can lose and rebuild, not for what a restore needs. A file that
-carries an attribute under `ark/` in the source, which Linux does not allow and macOS does, is
-backed up with a warning every time. `TestFixtureV1KeepsReservedXattrsToItself` reads three
-such attributes out of the stored fixture and finds them in no reader,
-`TestBackupDropsAReservedXattrWithAWarning` and `TestImportDropsAReservedXattrWithAWarning` pin
-the writer.
-
 `writer` is not authenticated beyond the manifest's own tag, and whoever holds the key can
 write any string. It is a hint for support, not a fact a reader may act on.
+
+The extra field of a tree entry does not survive a build of version 1 that writes the entry
+anew: an export and import, or a later backup of the same source, stores the entry without it.
+It is a place for what a later build can lose and rebuild, not for what a restore needs.
+`TestFixtureV1KeepsTheExtraFieldToItself` reads three such entries out of the stored fixture and
+finds their pairs in no reader, `TestAnXattrUnderArkIsAnXattrLikeAnyOther` pins that no xattr
+name is reserved.
 
 `TestAFeatureRequiredToWrite` runs every exported method of `Repository` against a repository
 with a name in `required_to_write`, compares the stored objects before and after, and fails for

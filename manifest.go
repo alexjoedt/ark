@@ -143,6 +143,10 @@ func (m *manifest) stored() *manifest {
 type fileEntry struct {
 	FileInfo
 	Chunks []chunkRef
+	// Extra is the extra field of the entry to store. No build of version 1
+	// fills it in but as internal/laterbuild asks, and no entry read from a
+	// tree carries it.
+	Extra map[string][]byte
 }
 
 // manifestStats is what a manifest stores of SnapshotStats: the counters and

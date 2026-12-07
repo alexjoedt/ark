@@ -205,11 +205,10 @@ setgid and sticky modes, and an mtime before 1970. Their source yields its root 
 each manifest has `root`. The second has `comment`, `excludes` with one string in `hex:` form,
 and `warnings` 1: one file changed while the backup read it and is stored without an mtime.
 
-Three entries of each of the two carry an xattr whose name starts with `ark/`: the root directory,
-`bin/tool`, where the name is `ark/` alone and the only xattr, and `docs/readme.txt`. A version 1
-build stores no such name, so the fixture was written the way a later build would write it. A
-reader of version 1 hands none of the three out, see
-[Reserved xattr names](tree-node.md#reserved-xattr-names).
+Three entries of each of the two carry an [extra field](tree-node.md#extra-field): the root
+directory and `docs/readme.txt` beside their xattrs, and `bin/tool`, with an empty value and a
+key that isn't valid UTF-8. A version 1 build writes no such field, so the fixture was written
+the way a later build would write it. A reader of version 1 keeps the pairs and hands none out.
 
 The third snapshot is a series of its own, of source type `stream`. It holds one file without an
 mtime and no root directory, so its manifest has `root_tree`. It has no tags and no labels.
@@ -221,4 +220,4 @@ lost-pack marker. Every pack is stored: the marker stands for no loss.
 The fixture is stored, not generated: its keys, salts, nonces, and IDs are random. It's never
 stored again after `v1.1.0` is tagged, so a reader that restores the three snapshots as ark does
 reads what a build of format version 1 writes. `ark restore` and `ark debug node` show what the
-fixture holds, the second with the reserved xattrs.
+fixture holds.

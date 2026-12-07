@@ -43,7 +43,7 @@ before the format is frozen.
 node  = version (1 byte, value 1), count (uvarint), entry * count
 entry = name_len (uvarint), name
         type (1 byte)      1 file, 2 dir, 3 symlink, 4 hardlink, 5 fifo, 6 chardev, 7 blockdev
-        flags (1 byte)     bit 0 ctime present, bit 1 xattrs present
+        flags (1 byte)     bit 0 ctime present, bit 1 xattrs present, bit 2 extra present
         mode (uint16)      mode_t & 07777
         uid (uvarint), gid (uvarint)
         mtime (int64)      nanoseconds since the epoch
@@ -56,6 +56,7 @@ entry = name_len (uvarint), name
           chardev, blockdev  dev_major (uvarint), dev_minor (uvarint)
           fifo               nothing
         xattr_count (uvarint), { name_len, name, value_len, value } each, only if flagged
+        extra_count (uvarint), { key_len, key, value_len, value } each, only if flagged
 ```
 
 What the fields mean:
@@ -73,6 +74,12 @@ What the fields mean:
 - A file is its chunks in order, each the 32-byte id and the length of the content it holds. The
   size of the file is the sum of the lengths and the offset of a chunk is the sum of the lengths
   before it. Neither is stored. A reader builds both once when it decodes the node.
+- The extra field (added 2026-12-07, before the tag) is the place of an entry that an earlier
+  build passes over: pairs of a key and a value in the encoding of the xattrs, sorted by key,
+  behind flag bit 2. A build of version 1 writes none. It reads the pairs, checks their form,
+  gives them no meaning, warns about nothing and keeps them, so a node it decodes and encodes
+  again is the same bytes. The field has no place in a `FileInfo` and reaches no sink, export,
+  listing or mount; `ark debug node` prints it.
 - A fifo, a character device and a block device are entries of their own, the devices with their
   major and minor numbers. A socket is still skipped by a backup and counted. Owner and group
   names, a birth time, a map of sparse regions and file flags are not stored and will not be.
@@ -82,27 +89,48 @@ decoded gives back the bytes it read, and the name of a node, the keyed hash of 
 belongs to one tree and no other. It refuses, as a corrupt tree:
 
 - a uvarint that is not in its shortest form, or that does not fit 64 bits,
-- entries, or the xattrs of an entry, that are not in strictly ascending order,
+- entries, or the xattrs or the extra pairs of an entry, that are not in strictly ascending
+  order,
 - an empty name, the names `.` and `..`, and a name that holds `/` or NUL,
 - a symlink or a hardlink without a target,
 - a mode above 07777,
 - a uid, a gid or a device number above 32 bits,
 - a chunk of length zero, and chunk lengths that add up to more than an int64 holds,
-- the xattr flag with a count of zero,
+- the xattr flag or the extra flag with a count of zero,
 - a count the rest of the input cannot hold, which is refused before anything is allocated for
   it, and input that ends inside a field,
 - bytes after the last entry.
 
-A version byte other than 1, a type byte outside 1 to 7 and a flag bit other than the two above
-are `ErrUnsupportedFormat` (0034): a later build wrote them. The writer refuses every node the
+A version byte other than 1, a type byte outside 1 to 7 and a flag bit other than the three
+above are `ErrUnsupportedFormat` (0034): a later build wrote them. The writer refuses every node the
 reader would refuse, an entry with a field its type has no place for, such as a link target on a
 regular file, and a regular file whose size is not the sum of its chunk lengths, so nothing a
 source filled in is dropped without a word. The size of any other entry is not stored and not
 looked at. That of a hardlink is its target's.
 
 The version byte is the only way the layout grows. There are no reserved bytes and no optional
-fields beyond the two flags. Any change is node version 2, and a build that writes it into an
+fields beyond the three flags. Any change is node version 2, and a build that writes it into an
 existing repository marks the repository through the features object first.
+
+Amended 2026-12-07, before the tag: this ADR first said "no optional fields beyond the two
+flags". The third flag and the extra field behind it are the one exception, and they don't
+change the rule above for anything a restore has to honour. The field holds only what a restore
+may leave out, since an earlier build restores, exports and lists the entry without it and
+loses it where it writes the entry anew: in an export and import, and in its next backup of the
+same file. What a restore must honour still takes a flag bit from bit 3 to bit 7, a type byte,
+node version 2 or a feature, each of which an earlier build refuses.
+
+- Not a reserved prefix of xattr names for this, as 0048 had it for one day, because it puts
+  ark's data into the user's xattr namespace: a file that really carries such a name, which
+  macOS allows, loses it with a warning on every backup, and the core needs a filter wherever an
+  entry leaves the tree.
+- Not one opaque payload instead of pairs, because two later features have to share the field
+  and a build that knows one must pass over the other, and because version 1 can then check
+  the canonical form, the order and no key twice, which the name of a node and deduplication
+  rest on. The cost is the xattr codec called a second time.
+- Not a warning for a pair the reader doesn't know, because every pair is unknown to version 1
+  and a later build stores them on purpose: the warning would fire on every read.
+- Not a refusal of the node, which is what bits 3 to 7 are for.
 
 Only the tree node is binary. The manifest, the lock, the key file, the config and the features
 object are read once per snapshot or once per run and stay JSON.
@@ -173,7 +201,13 @@ The layout is frozen with the first stable release. What holds it in place until
 are the tests that pin every refusal by name, the bytes of one node written out by hand, and the
 check that whatever a changed bit leaves decodable encodes back to itself.
 
-Tests: `TestTreeNodeLayout`, `TestTreeNodeRoundTrips`, `TestTreeNodeDecodeRefuses`,
+An entry with an extra field is still one encoding: the pairs are part of the bytes the node is
+named by, so two entries that differ in a pair are two nodes, and a later build that adds a pair
+to an unchanged directory stores that node again.
+
+Tests: `TestTreeNodeKeepsTheExtraFieldOfALaterBuild`, `TestTreeNodeRefusesEveryFlagBitOfALaterBuild`,
+`TestOnlyALaterBuildStoresAnExtraField`, `TestFixtureV1KeepsTheExtraFieldToItself`,
+`TestTreeNodeLayout`, `TestTreeNodeRoundTrips`, `TestTreeNodeDecodeRefuses`,
 `TestTreeNodeHasOneEncoding`, `TestTreeNodeEncodeRefuses`,
 `TestTreeNodeStoresANegativeIDAsItsBits`, `TestTreeNodeTimesHaveNoZoneAndSaturate`,
 `TestTreeNodeDecodeSharesNoMemoryWithItsInput`.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -15,9 +16,9 @@ import (
 // snapshot root) decoded as indented JSON, for people who inspect a
 // repository. For the root of a snapshot that stores its root directory the
 // object also holds that entry, the one entry of the root node, as "root". dir is a slash-separated path of stored names; unlike the
-// io/fs methods it may hold bytes that are not UTF-8. A name, link target or xattr name that is not valid UTF-8 keeps
-// its bytes in a sibling *_raw field as base64. The shape may change in any
-// release.
+// io/fs methods it may hold bytes that are not UTF-8. A name, link target, xattr name or extra key that is not valid UTF-8 keeps
+// its bytes in a sibling *_raw field as base64. It is the one reader that
+// shows the extra field of an entry. The shape may change in any release.
 func (s *SnapshotFS) DebugNode(dir string) ([]byte, error) {
 	fail := func(err error) ([]byte, error) {
 		return nil, &fs.PathError{Op: "read node", Path: dir, Err: err}
@@ -75,6 +76,7 @@ type debugEntry struct {
 	DevMajor  *uint32      `json:"dev_major,omitempty"`
 	DevMinor  *uint32      `json:"dev_minor,omitempty"`
 	Xattrs    []debugXattr `json:"xattrs,omitempty"`
+	Extra     []debugExtra `json:"extra,omitempty"`
 }
 
 type debugChunk struct {
@@ -86,6 +88,12 @@ type debugXattr struct {
 	Name    string `json:"name"`
 	NameRaw string `json:"name_raw,omitempty"`
 	Value   string `json:"value"`
+}
+
+type debugExtra struct {
+	Key    string `json:"key"`
+	KeyRaw string `json:"key_raw,omitempty"`
+	Value  string `json:"value"`
 }
 
 func newDebugEntry(te treeEntry) debugEntry {
@@ -105,14 +113,14 @@ func newDebugEntry(te treeEntry) debugEntry {
 	if te.Type == FileTypeCharDevice || te.Type == FileTypeBlockDevice {
 		d.DevMajor, d.DevMinor = &te.DevMajor, &te.DevMinor
 	}
-	names := make([]string, 0, len(te.Xattrs))
-	for n := range te.Xattrs {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(te.Xattrs)) {
 		d.Xattrs = append(d.Xattrs, debugXattr{
 			Name: n, NameRaw: rawIfInvalid(n), Value: base64.StdEncoding.EncodeToString(te.Xattrs[n]),
+		})
+	}
+	for _, k := range slices.Sorted(maps.Keys(te.Extra)) {
+		d.Extra = append(d.Extra, debugExtra{
+			Key: k, KeyRaw: rawIfInvalid(k), Value: base64.StdEncoding.EncodeToString(te.Extra[k]),
 		})
 	}
 	return d

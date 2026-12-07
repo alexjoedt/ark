@@ -22,6 +22,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
 // Dir is where the fixture repository with a password lives, relative to the
@@ -68,7 +69,15 @@ type File struct {
 	// its reader reports ark.ErrEntryChanged, so the backup keeps the bytes,
 	// stores the entry without its ModTime and counts a warning.
 	Changed bool
+	// Extra is the extra field of the entry's tree node: pairs that no build
+	// of version 1 writes, stored as a later build would store them. No
+	// reader hands them out.
+	Extra map[string][]byte
 }
+
+// ExtraNote is the value of one extra pair of the fixture, of bytes that
+// occur nowhere else in it: a reader that hands the pair out shows them.
+const ExtraNote = "what a later build keeps for itself"
 
 // Snapshot is one backup of the fixture: what the source yields and how the
 // backup is recorded. Snapshots that share Meta's name and type form a series.
@@ -93,6 +102,18 @@ func (s Snapshot) Options() []ark.BackupOption {
 		ark.WithLabels(s.Labels),
 		ark.WithComment(s.Comment),
 	}
+}
+
+// Context returns ctx for the backup of s: under it the backup stores the
+// Extra of each file, which no backup of version 1 does on its own.
+func (s Snapshot) Context(ctx context.Context) context.Context {
+	extra := map[string]map[string][]byte{}
+	for _, f := range s.Files {
+		if len(f.Extra) > 0 {
+			extra[f.Path] = f.Extra
+		}
+	}
+	return laterbuild.WithEntryExtra(ctx, extra)
 }
 
 // Warnings is how many entries of s change while they are read.
@@ -163,6 +184,10 @@ func noise(n int) []byte {
 // those files from the first. One of the files it adds changes while it is
 // read, and its source records two excludes, one of them not UTF-8.
 //
+// Three entries of the file series carry an extra field in both snapshots:
+// the root directory and docs/readme.txt beside their xattrs, bin/tool with
+// an empty value and a key that is not UTF-8.
+//
 // The stream snapshot is what ark.NewStreamSource yields, with a fixed owner:
 // one file without an mtime and no root, so its manifest names the node of
 // the top-level entries.
@@ -188,13 +213,12 @@ func Snapshots() []Snapshot {
 	first := []File{
 		{
 			Path: ".", Type: ark.FileTypeDirectory, Mode: 0o751 | os.ModeSetgid, UID: user, GID: group,
-			ModTime: at(-80 * time.Hour),
-			Xattrs:  map[string][]byte{"user.root": {0x00, 0xff}, ark.ReservedXattrPrefix + "fixture.root": {0x01}},
+			ModTime: at(-80 * time.Hour), Xattrs: map[string][]byte{"user.root": {0x00, 0xff}},
+			Extra: map[string][]byte{"fixture/root": {0x01}},
 		},
 		dir("bin", 0o775|os.ModeSetgid, 0, 50, -48*time.Hour),
-		// The prefix alone is a reserved name, and here the only xattr.
-		withXattrs(file("bin/tool", 0o755|os.ModeSetuid, []byte("#!/bin/sh\necho fixture\n"), -47*time.Hour, 11),
-			map[string][]byte{ark.ReservedXattrPrefix: nil}),
+		withExtra(file("bin/tool", 0o755|os.ModeSetuid, []byte("#!/bin/sh\necho fixture\n"), -47*time.Hour, 11),
+			map[string][]byte{"fixture/": {}, "fixture/\xffraw": {0x00, 0xff}}),
 		dir("data", 0o750, user, group, -40*time.Hour),
 		file("data/big.bin", 0o640, big, -39*time.Hour, 21),
 		{
@@ -227,12 +251,11 @@ func Snapshots() []Snapshot {
 			Path: "docs/latest", Type: ark.FileTypeSymlink, LinkDest: "readme.txt", Mode: 0o777,
 			UID: user, GID: group, ModTime: at(-29 * time.Hour),
 		},
-		withXattrs(file("docs/readme.txt", 0o644, readme, -28*time.Hour, 32), map[string][]byte{
-			"user.comment":                      []byte("fixture"),
-			"user.bytes":                        {0x00, 0x01, 0xfe, 0xff},
-			"user.\xffraw":                      []byte("a name that is not UTF-8"),
-			ark.ReservedXattrPrefix + "fixture": []byte("what a later build stores for itself"),
-		}),
+		withExtra(withXattrs(file("docs/readme.txt", 0o644, readme, -28*time.Hour, 32), map[string][]byte{
+			"user.comment": []byte("fixture"),
+			"user.bytes":   {0x00, 0x01, 0xfe, 0xff},
+			"user.\xffraw": []byte("a name that is not UTF-8"),
+		}), map[string][]byte{"fixture/note": []byte(ExtraNote)}),
 		dir("names", 0o700, 100000, 100001, -20*time.Hour),
 		withOwner(file("names/caf\xe9.txt", 0o644, []byte("latin-1 name\n"), -19*time.Hour, 41), 100000, 100001),
 		{
@@ -290,6 +313,11 @@ func Snapshots() []Snapshot {
 
 func withXattrs(f File, x map[string][]byte) File {
 	f.Xattrs = x
+	return f
+}
+
+func withExtra(f File, x map[string][]byte) File {
+	f.Extra = x
 	return f
 }
 

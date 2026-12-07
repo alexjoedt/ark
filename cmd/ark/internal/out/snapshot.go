@@ -44,17 +44,14 @@ func NewSnapshot(s *ark.Snapshot) Snapshot {
 	}
 }
 
-// Backup is the JSON shape of a backup or import result: the snapshot and its
-// warnings, one per entry in walk order. An entry is there because it changed
-// while the backup ran, and was left out or stored as read, or because it is
-// stored whole but without an xattr under the reserved prefix "ark/", or
-// both; the text tells them apart. Warnings is never null.
+// Backup is the JSON shape of a backup result: the snapshot and the entries
+// that changed while it ran. Warnings is never null.
 type Backup struct {
 	Snapshot
 	Warnings []string `json:"warnings"`
 }
 
-// NewBackup maps the snapshot a backup or an import returned.
+// NewBackup maps the snapshot a backup returned.
 func NewBackup(s *ark.Snapshot) Backup {
 	w := make([]string, 0, len(s.Warnings))
 	for _, err := range s.Warnings {

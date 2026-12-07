@@ -1,22 +1,23 @@
 // Package laterbuild stands in for a later build of ark: it marks a context
-// under which the core stores what version 1 reserves for its successors. Only
-// the writer of the format fixture and the tests that write the fixture again
+// under which the core stores what version 1 keeps for its successors and
+// never writes itself. Only the writer of the format fixture and the tests
 // use it, so the stored fixture holds what a later build would leave in a
 // repository. Nothing outside this module can import it.
 package laterbuild
 
 import "context"
 
-type reservedXattrs struct{}
+type entryExtra struct{}
 
-// WithReservedXattrs returns a context under which a backup stores the
-// extended attributes under ark.ReservedXattrPrefix that its source yields.
-func WithReservedXattrs(ctx context.Context) context.Context {
-	return context.WithValue(ctx, reservedXattrs{}, true)
+// WithEntryExtra returns a context under which a backup stores extra[path] as
+// the extra field of the tree entry its source yields under path.
+func WithEntryExtra(ctx context.Context, extra map[string]map[string][]byte) context.Context {
+	return context.WithValue(ctx, entryExtra{}, extra)
 }
 
-// StoresReservedXattrs reports whether ctx comes from WithReservedXattrs.
-func StoresReservedXattrs(ctx context.Context) bool {
-	stores, _ := ctx.Value(reservedXattrs{}).(bool)
-	return stores
+// EntryExtra returns the extra field ctx asks for at path: nil unless ctx
+// comes from WithEntryExtra and names path.
+func EntryExtra(ctx context.Context, path string) map[string][]byte {
+	extra, _ := ctx.Value(entryExtra{}).(map[string]map[string][]byte)
+	return extra[path]
 }

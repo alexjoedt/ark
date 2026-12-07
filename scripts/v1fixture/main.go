@@ -4,10 +4,6 @@
 // password in the first and without one in the second, then a backup of each
 // snapshot, a held lock, a lost-pack marker and a check.
 //
-// Three entries carry an extended attribute under ark.ReservedXattrPrefix,
-// which no build of version 1 stores: the backups run as a later build would
-// (internal/laterbuild), so the fixture pins that version 1 reads past them.
-//
 // The lock is the one the last backup took: its delete never reaches the
 // backend, as when the holder dies. It records the host name, user name and
 // process ID the script ran with. The marker is stored by a check that is not
@@ -20,6 +16,11 @@
 //	CGO_ENABLED=0 go build -buildvcs=false -o DIR/v1fixture ./scripts/v1fixture
 //	docker run --rm --network none --hostname fixture-host --user "$(id -u):$(id -g)" \
 //	    -e USER=fixture -e HOME=/tmp -v DIR:/t alpine /t/v1fixture -root /t
+//
+// Three entries of the file series carry an extra field in their tree nodes,
+// which no build of version 1 writes: the backups run as a later build would
+// (internal/laterbuild), so the fixture pins that version 1 keeps the field
+// and shows it to nobody.
 //
 // The repositories are written once and committed; the tests that read them
 // and write them again pin the chunk and tree-node names version 1 stores.
@@ -44,7 +45,6 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
-	"github.com/alexjoedt/ark/internal/laterbuild"
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
@@ -144,8 +144,8 @@ func write(ctx context.Context, out string, pw ark.Password) (err error) {
 	snaps := v1fixture.Snapshots()
 	for i, s := range snaps {
 		b.keepLocks = i == len(snaps)-1
-		// As a later build: the xattrs under ark.ReservedXattrPrefix are stored.
-		snap, err := repo.Backup(laterbuild.WithReservedXattrs(ctx), s.Source(), s.Options()...)
+		// As a later build: the extra fields of the fixture's entries are stored.
+		snap, err := repo.Backup(s.Context(ctx), s.Source(), s.Options()...)
 		if err != nil {
 			return fmt.Errorf("backup snapshot %d: %w", i, err)
 		}

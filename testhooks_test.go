@@ -202,6 +202,16 @@ func DecodeTreeNode(data []byte) error {
 	return err
 }
 
+// ReencodeTreeNode decodes a stored tree node and returns what this build
+// stores for the node it read.
+func ReencodeTreeNode(data []byte) ([]byte, error) {
+	node, err := decodeTreeNode(data)
+	if err != nil {
+		return nil, err
+	}
+	return encodeTreeNode(node)
+}
+
 // ReplaceRootTree stores data as the node of the top-level entries of
 // snapshot id and points its manifest at it, through a root node that carries
 // the stored root on when the snapshot has one.

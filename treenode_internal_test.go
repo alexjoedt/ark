@@ -48,7 +48,8 @@ func nodeEntries() []treeEntry {
 	return []treeEntry{file, empty, dir, symlink, hardlink, base("fifo", FileTypeFifo), chardev, blockdev}
 }
 
-// fullNode holds every entry of nodeEntries plain and with ctime and xattrs.
+// fullNode holds every entry of nodeEntries plain, with ctime and xattrs, and
+// with the extra field of a later build beside them.
 func fullNode() *treeNode {
 	node := &treeNode{}
 	for _, e := range nodeEntries() {
@@ -56,7 +57,10 @@ func fullNode() *treeNode {
 		with.Name += ".meta"
 		with.ChangeTime = nodeCTime
 		with.Xattrs = map[string][]byte{"user.b": []byte("v"), "user.a\xfe": {}, "security.x": {0, 1, 2}}
-		node.Entries = append(node.Entries, e, with)
+		later := with
+		later.Name = e.Name + ".later"
+		later.Extra = map[string][]byte{"": {}, "k\xff": {0, 0xff}, "key": []byte("value")}
+		node.Entries = append(node.Entries, e, with, later)
 	}
 	slices.SortFunc(node.Entries, func(a, b treeEntry) int { return strings.Compare(a.Name, b.Name) })
 	return node
@@ -76,10 +80,14 @@ func TestTreeNodeRoundTrips(t *testing.T) {
 	cases := map[string]*treeNode{"empty node": {Entries: []treeEntry{}}, "every entry": fullNode()}
 	for _, e := range nodeEntries() {
 		cases[string(e.Type)+" "+e.Name] = &treeNode{Entries: []treeEntry{e}}
-		ctime, xattrs, both := e, e, e
+		ctime, xattrs, both, extra, all := e, e, e, e, e
 		ctime.ChangeTime = nodeCTime
 		xattrs.Xattrs = map[string][]byte{"user.k": []byte("value")}
 		both.ChangeTime, both.Xattrs = nodeCTime, xattrs.Xattrs
+		extra.Extra = map[string][]byte{"k": []byte("value")}
+		all.ChangeTime, all.Xattrs, all.Extra = nodeCTime, xattrs.Xattrs, extra.Extra
+		cases[string(e.Type)+" "+e.Name+" with extra"] = &treeNode{Entries: []treeEntry{extra}}
+		cases[string(e.Type)+" "+e.Name+" with all three"] = &treeNode{Entries: []treeEntry{all}}
 		cases[string(e.Type)+" "+e.Name+" with ctime"] = &treeNode{Entries: []treeEntry{ctime}}
 		cases[string(e.Type)+" "+e.Name+" with xattrs"] = &treeNode{Entries: []treeEntry{xattrs}}
 		cases[string(e.Type)+" "+e.Name+" with both"] = &treeNode{Entries: []treeEntry{both}}
@@ -107,7 +115,7 @@ func TestTreeNodeRoundTrips(t *testing.T) {
 func TestTreeNodeLayout(t *testing.T) {
 	t.Parallel()
 	stored := unhex(t, `
-		01 02
+		01 03
 		01 61  01 03  ed 09  e8 07  00
 		08 07 06 05 04 03 02 01
 		ff ff ff ff ff ff ff ff
@@ -117,7 +125,12 @@ func TestTreeNodeLayout(t *testing.T) {
 		01 62  06 00  80 01  00  00
 		00 00 00 00 00 00 00 00
 		00
-		01 03`)
+		01 03
+		01 63  05 06  80 01  00  00
+		00 00 00 00 00 00 00 00
+		00
+		01  06 75 73 65 72 2e 6b  00
+		02  00 00  01 6b  02 00 ff`)
 	node := &treeNode{Entries: []treeEntry{
 		{
 			Name: "a", Type: FileTypeRegular, Mode: 0o4755, UID: 1000,
@@ -126,6 +139,11 @@ func TestTreeNodeLayout(t *testing.T) {
 			Xattrs: map[string][]byte{"user.k": []byte("v")},
 		},
 		{Name: "b", Type: FileTypeCharDevice, Mode: 0o600, ModTime: time.Unix(0, 0).UTC(), DevMajor: 1, DevMinor: 3},
+		{
+			Name: "c", Type: FileTypeFifo, Mode: 0o600, ModTime: time.Unix(0, 0).UTC(),
+			Xattrs: map[string][]byte{"user.k": {}},
+			Extra:  map[string][]byte{"": {}, "k": {0x00, 0xff}},
+		},
 	}}
 	if got := mustEncodeNode(t, node); !bytes.Equal(got, stored) {
 		t.Errorf("encoded:\n got %x\nwant %x", got, stored)
@@ -197,7 +215,7 @@ func nodeRefusals() []nodeRefusal {
 		{name: "version zero", stored: []byte{0, 0}, want: unsupported},
 		{name: "file type zero", stored: rawNode(1, rawEntry("a", 0, 0)), want: unsupported},
 		{name: "unknown file type", stored: rawNode(1, rawEntry("a", 8, 0)), want: unsupported},
-		{name: "unknown flag bit", stored: rawNode(1, fifo(4)), want: unsupported},
+		{name: "unknown flag bit", stored: rawNode(1, fifo(8)), want: unsupported},
 		{name: "unknown high flag bit", stored: rawNode(1, fifo(0x80)), want: unsupported},
 
 		{name: "non-minimal uvarint as count", stored: append([]byte{1, 0x81, 0x00}, rawFifo("a")...), want: corrupt},
@@ -214,6 +232,16 @@ func nodeRefusals() []nodeRefusal {
 		{
 			name:   "xattrs of one name",
 			stored: rawNode(1, fifo(2).uv(2).str("a").str("").str("a").str("")),
+			want:   corrupt,
+		},
+		{
+			name:   "extra pairs descending",
+			stored: rawNode(1, fifo(4).uv(2).str("b").str("").str("a").str("")),
+			want:   corrupt,
+		},
+		{
+			name:   "extra pairs of one key",
+			stored: rawNode(1, fifo(4).uv(2).str("a").str("").str("a").str("")),
 			want:   corrupt,
 		},
 		{name: "empty name", stored: rawNode(2, rawFifo(""), rawFifo("ab")), want: corrupt},
@@ -240,6 +268,13 @@ func nodeRefusals() []nodeRefusal {
 		{name: "device minor above 32 bits", stored: rawNode(1, rawEntry("a", 7, 0).uv(0).uv(tooWide)), want: corrupt},
 		{name: "zero-length chunk", stored: rawNode(1, file.uv(1).id().uv(0)), want: corrupt},
 		{name: "xattr flag with count zero", stored: rawNode(1, fifo(2).uv(0)), want: corrupt},
+		{name: "extra flag with count zero", stored: rawNode(1, fifo(4).uv(0)), want: corrupt, text: "has none"},
+		{name: "extra flag with nothing behind it", stored: rawNode(1, fifo(4)), want: corrupt},
+		{
+			name:   "extra flag with nothing behind the xattrs",
+			stored: rawNode(1, fifo(6).uv(1).str("a").str("")),
+			want:   corrupt,
+		},
 		{
 			name:   "entry count the input cannot hold",
 			stored: rawNode(2, rawFifo("a")),
@@ -261,6 +296,18 @@ func nodeRefusals() []nodeRefusal {
 			text:   "do not fit",
 		},
 		{name: "huge xattr count", stored: rawNode(1, fifo(2).uv(1<<62)), want: corrupt, text: "do not fit"},
+		{
+			name:   "extra count the input cannot hold",
+			stored: rawNode(1, fifo(4).uv(2).str("a").str("")),
+			want:   corrupt,
+			text:   "do not fit",
+		},
+		{name: "huge extra count", stored: rawNode(1, fifo(4).uv(1<<62)), want: corrupt, text: "do not fit"},
+		{
+			name:   "extra value longer than the input",
+			stored: rawNode(1, fifo(4).uv(1).str("a").uv(5).add('x')),
+			want:   corrupt,
+		},
 		{name: "name longer than the input", stored: rawNode(1, raw{}.uv(1<<40).add(rawFifo("a")...)), want: corrupt},
 		{
 			name:   "link target longer than the input",
@@ -276,6 +323,57 @@ func nodeRefusals() []nodeRefusal {
 			stored: rawNode(1, file.uv(2).id().uv(math.MaxInt64).id().uv(1)),
 			want:   corrupt,
 		},
+	}
+}
+
+// TestTreeNodeKeepsTheExtraFieldOfALaterBuild reads a node as a later build
+// stores it, with pairs behind flag bit 2 that this build gives no meaning:
+// the entry is read like any other, hands none of it out as a FileInfo, and
+// encodes back to the bytes it was read from, so the name of the node holds.
+func TestTreeNodeKeepsTheExtraFieldOfALaterBuild(t *testing.T) {
+	t.Parallel()
+	pairs := raw{}.uv(3).str("").str("").str("later/a").str("kept").str("later/\xff").add(3, 0, 0xfe, 0xff)
+	body := func(flags byte) raw { return rawEntry("f", 1, flags).uv(0).uv(1).str("user.k").str("v") }
+	plain, later := body(2), append(body(6), pairs...)
+
+	node, err := decodeTreeNode(rawNode(1, later))
+	if err != nil {
+		t.Fatalf("decodeTreeNode: %v", err)
+	}
+	e := node.Entries[0]
+	want := map[string][]byte{"": {}, "later/\xff": {0, 0xfe, 0xff}, "later/a": []byte("kept")}
+	if !reflect.DeepEqual(e.Extra, want) {
+		t.Errorf("extra pairs %q, want %q", e.Extra, want)
+	}
+	if again := mustEncodeNode(t, node); !bytes.Equal(again, rawNode(1, later)) {
+		t.Errorf("the node encodes to other bytes:\n got %x\nwant %x", again, rawNode(1, later))
+	}
+
+	without, err := decodeTreeNode(rawNode(1, plain))
+	if err != nil {
+		t.Fatalf("decodeTreeNode: %v", err)
+	}
+	if got, want := e.fileInfo("f"), without.Entries[0].fileInfo("f"); !reflect.DeepEqual(got, want) {
+		t.Errorf("the entry leaves the tree as %+v, without the extra field as %+v", got, want)
+	}
+	// Without the field the bit is clear and no byte stands for it.
+	if again := mustEncodeNode(t, without); !bytes.Equal(again, rawNode(1, plain)) {
+		t.Errorf("the node without the field encodes to other bytes:\n got %x\nwant %x", again, rawNode(1, plain))
+	}
+}
+
+// TestTreeNodeRefusesEveryFlagBitOfALaterBuild: bits 3 to 7 are no field of
+// version 1, alone and beside the three it knows.
+func TestTreeNodeRefusesEveryFlagBitOfALaterBuild(t *testing.T) {
+	t.Parallel()
+	for bit := 3; bit < 8; bit++ {
+		for _, known := range []byte{0, 1, 2, 4, 7} {
+			flags := known | 1<<bit
+			_, err := decodeTreeNode(rawNode(1, rawEntry("a", 5, flags)))
+			if !errors.Is(err, ErrUnsupportedFormat) || errors.Is(err, ErrCorruptTree) {
+				t.Errorf("flags %#02x: decodeTreeNode = %v, want ErrUnsupportedFormat", flags, err)
+			}
+		}
 	}
 }
 

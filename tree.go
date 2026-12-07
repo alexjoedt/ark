@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/alexjoedt/ark/chunker"
-	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
 // treeNode is a directory node in the snapshot Merkle tree. It lives in the
@@ -42,6 +41,12 @@ type treeEntry struct {
 
 	// Xattrs maps an extended attribute name to its value.
 	Xattrs map[string][]byte
+
+	// Extra maps a key to its value: what a later build stored in the entry
+	// for itself. This build writes none and gives none a meaning. It is
+	// held so that the node encodes back to the bytes it was read from, and
+	// has no place in a FileInfo.
+	Extra map[string][]byte
 
 	// ChangeTime and Inode are what a later backup compares to skip the
 	// file; tar sources carry neither.
@@ -90,10 +95,8 @@ func goMode(mode uint32) os.FileMode {
 	return m
 }
 
-// fileInfo is the entry as a FileInfo under path, the form in which it leaves
-// the package: without the extended attributes under ReservedXattrPrefix.
+// fileInfo is the entry as a FileInfo under path.
 func (e treeEntry) fileInfo(path string) FileInfo {
-	xattrs, _ := splitReservedXattrs(e.Xattrs)
 	return FileInfo{
 		Path:     path,
 		Type:     e.Type,
@@ -103,7 +106,7 @@ func (e treeEntry) fileInfo(path string) FileInfo {
 		ModTime:  e.ModTime,
 		Size:     e.Size,
 		LinkDest: e.LinkDest,
-		Xattrs:   xattrs,
+		Xattrs:   e.Xattrs,
 
 		ChangeTime: e.ChangeTime,
 		Inode:      e.Inode,
@@ -231,48 +234,6 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 	}
 	s[norm] = entry
 	return fi, nil
-}
-
-// splitReservedXattrs returns xattrs without the names under
-// ReservedXattrPrefix, and those names in order. The map itself comes back
-// when it holds none of them, and nil when it holds nothing else.
-func splitReservedXattrs(xattrs map[string][]byte) (kept map[string][]byte, reserved []string) {
-	for name := range xattrs {
-		if strings.HasPrefix(name, ReservedXattrPrefix) {
-			reserved = append(reserved, name)
-		}
-	}
-	if reserved == nil {
-		return xattrs, nil
-	}
-	slices.Sort(reserved)
-	if len(reserved) == len(xattrs) {
-		return nil, reserved
-	}
-	kept = maps.Clone(xattrs)
-	for _, name := range reserved {
-		delete(kept, name)
-	}
-	return kept, reserved
-}
-
-// dropReservedXattrs is fi as a backup or an import stores it, after
-// sourcePaths.add: without the extended attributes under ReservedXattrPrefix.
-// reason names them, wraps ErrReservedXattr and is nil for an entry without
-// one, and for an entry of a type that is not stored; the caller puts the path
-// before it. Reads strip the same names in treeEntry.fileInfo. Under a context
-// of laterbuild nothing is dropped: the fixture writer stores what a later
-// build would. The context is asked only for an entry with such a name.
-func dropReservedXattrs(ctx context.Context, fi FileInfo) (stored FileInfo, reason error) {
-	if !storedType(fi.Type) {
-		return fi, nil
-	}
-	kept, reserved := splitReservedXattrs(fi.Xattrs)
-	if reserved == nil || laterbuild.StoresReservedXattrs(ctx) {
-		return fi, nil
-	}
-	fi.Xattrs = kept
-	return fi, fmt.Errorf("stored without the extended attributes %q: %w", reserved, ErrReservedXattr)
 }
 
 // storedType reports whether a tree stores an entry of type t; a backup drops
@@ -505,6 +466,7 @@ func newTreeEntry(child fileEntry, hashes map[string]string) (treeEntry, error) 
 		GID:     child.GID,
 		ModTime: child.ModTime,
 		Xattrs:  child.Xattrs,
+		Extra:   child.Extra,
 
 		ChangeTime: child.ChangeTime,
 		Inode:      child.Inode,
