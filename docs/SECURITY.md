@@ -162,6 +162,10 @@ writer, every accepted risk included.
   `TestManifestIsDecodedStrictly`, `TestLockWithAnUnknownKeyStopsTheOperation`,
   `TestOpenRefusesUnknownKeys`, `TestLockThatDoesNotDecodeStopsTheOperation`,
   `TestManifestThatDoesNotDecodeIsUnsupported`.
+- What a key file seals is the exception: a `key` whose tag verifies over anything but a master
+  key the build uses fails like a wrong password, with the same error, message and exit code, so
+  a failed Open tells whoever stored the key file nothing about the password:
+  `TestKeyThatSealsNoMasterKeyIsAWrongPassword`, `TestPlantedKeyFileFailsLikeAWrongPassword`.
 - A key file with any byte changed, or one from another repository, does not open:
   `TestEveryFlippedKeyFileByteFailsOpen`, `TestKeyFileDoesNotOpenElsewhere`.
 - A config that is flipped, truncated, reformatted or replaced by another repository's fails Open
@@ -224,6 +228,14 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - A key file may ask for up to 1 GiB of argon2id memory, which Open allocates at once. Release builds
   are amd64 and arm64 only. A 32-bit build from source keeps the cap and can run out of memory on a
   forged key file instead of failing with an error: `TestOpenRejectsUnknownKeyFiles`.
+- XChaCha20-Poly1305 does not commit to its key, and ark adds no commitment. Whoever can store key
+  files can build one whose tag verifies under up to 28 guessed passwords, 560 per Open with the
+  20 argon2id runs. Open answers it like a wrong password, so the guesses show only in the
+  microseconds Open takes, which is out of scope. A planted key file that seals a usable master
+  key under one guess still answers that guess, 20 per Open, and each probe is a run that fails in
+  front of the user with the genuine key file out of reach. A reader of the storage guesses
+  offline on the genuine key file without any of this:
+  `TestPlantedKeyFileFailsLikeAWrongPassword`.
 - A planted key file without a password opens only if the user switches to `--insecure-no-password`
   after `ErrNotPasswordProtected`, whose message says to do so only if the user created the
   repository that way or removed its password: `TestNotPasswordProtectedErrorWarnsAboutPlantedKeyFiles`.

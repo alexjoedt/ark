@@ -253,13 +253,12 @@ func loadMasterKey(
 	decodes := json.Unmarshal(data, &stored) == nil
 
 	// Precedence when nothing opens bound: a changed config, a key without a
-	// binding, a key this build does not read, a file that was tried with a
-	// matching kind of passphrase, a
+	// binding, a file that was tried with a matching kind of passphrase, a
 	// foreign key, then a password or no-password mismatch, then an
 	// unreadable header.
 	var failed, untried bool
 	var runs, skipped, left int
-	var changed, unbound, unknown, foreign, mismatch, unsupported error
+	var changed, unbound, foreign, mismatch, unsupported error
 	for i, name := range names {
 		kf, err := readKeyFile(ctx, b, name)
 		if errors.Is(err, ErrNotFound) {
@@ -296,10 +295,8 @@ func loadMasterKey(
 		}
 		mk, err := kf.open(codec, name, pw)
 		switch {
-		case errors.Is(err, ErrUnsupportedFormat):
-			unknown = err
 		case err != nil:
-			failed = true
+			failed = true // whatever the reason, see keyFile.open
 		case mk.ConfigHash == hash:
 			return mk, name, kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}, nil
 		case mk.ConfigHash == "":
@@ -319,11 +316,10 @@ func loadMasterKey(
 		err = changed
 	case unbound != nil:
 		err = unbound
-	case unknown != nil:
-		err = unknown
 	case failed:
 		// A sealed key with a changed byte fails its tag like a wrong
-		// password, so the message names both and guesses neither.
+		// password, so the message names both and guesses neither. A key
+		// that opened on something else than a master key ends here too.
 		err = fmt.Errorf("%w, or a key file is damaged", ErrWrongPassword)
 	case foreign != nil:
 		err = foreign
@@ -433,12 +429,15 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 	return &kf, nil
 }
 
-// open unseals the master key of kf, the key file name, under pw. A key that
-// does not open is an error the caller reports as a wrong password: that and
-// a tampered key are indistinguishable by design. A key that opens under a
-// format byte this build does not know, or does not decode into the master
-// key of this build, is ErrUnsupportedFormat: only a holder of the wrap key
-// can have sealed it.
+// open unseals the master key of kf, the key file name, under pw. Every
+// failure is one error, which the caller reports as a wrong password: a tag
+// that does not verify, and a tag that verifies over an unknown format byte
+// or over something that is no master key of this build. The wrap key comes
+// from a password, so whoever stores a key file can seal one under a guess,
+// or under several at once since the tag does not commit to its key. An error
+// of its own for what lies behind a verified tag would tell them whether the
+// password is among the guesses (ADR 0055). A later build that changes the
+// master key says so in the header, which readKeyFile judges without a key.
 func (kf *keyFile) open(codec *objectCodec, name string, pw Password) (*masterKey, error) {
 	sealed, err := hex.DecodeString(kf.Key)
 	if err != nil {
@@ -456,10 +455,7 @@ func (kf *keyFile) open(codec *objectCodec, name string, pw Password) (*masterKe
 	}
 	var mk masterKey
 	if err := decodeStrict("the master key of key file "+name, blob, &mk); err != nil {
-		if errors.Is(err, ErrUnsupportedFormat) {
-			return nil, err
-		}
-		return nil, fmt.Errorf("%w: the master key of key file %s does not decode: %w", ErrUnsupportedFormat, name, err)
+		return nil, fmt.Errorf("the master key of key file %s does not decode: %w", name, err)
 	}
 	for _, f := range []struct {
 		name    string
@@ -471,8 +467,7 @@ func (kf *keyFile) open(codec *objectCodec, name string, pw Password) (*masterKe
 		{"repository_id", mk.RepositoryID == ""},
 	} {
 		if f.missing {
-			return nil, fmt.Errorf("%w: the master key of key file %s has no %s",
-				ErrUnsupportedFormat, name, f.name)
+			return nil, fmt.Errorf("the master key of key file %s has no %s", name, f.name)
 		}
 	}
 	mk.Created = mk.Created.UTC()

@@ -104,6 +104,30 @@ func initProtected(t *testing.T, pw string) string {
 	return dir
 }
 
+// A key file planted under a guess of the password fails like any wrong
+// password, in the exit code and in the message: a difference would tell
+// whoever stored it that the guess was right.
+func TestPlantedKeyFileExitsLikeAWrongPassword(t *testing.T) {
+	repo := initProtected(t, "planted")
+	keys := filepath.Join(repo, "keys")
+	// The genuine key file goes out of reach, the planted one takes its place.
+	if err := os.RemoveAll(keys); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(keys, os.DirFS("../../testdata/planted-key")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARK_INSECURE_NO_PASSWORD", "")
+	t.Setenv("ARK_PASSWORD", "planted")
+	guessed, _, said := runCaptureAll(t, "-r", repo, "snapshots")
+	t.Setenv("ARK_PASSWORD", "other")
+	other, _, want := runCaptureAll(t, "-r", repo, "snapshots")
+	if guessed != 6 || other != 6 || said != want || !strings.Contains(said, "wrong password") {
+		t.Errorf("under the guess: exit %d, %q; under another password: exit %d, %q; want exit 6 and one message",
+			guessed, said, other, want)
+	}
+}
+
 // The message for a repository of v0.4.1 names its format: the password
 // is right, and "wrong password" would send the user after it.
 func TestRepositoryOfAnEarlierBuildIsNamedAsSuch(t *testing.T) {

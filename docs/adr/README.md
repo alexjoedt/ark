@@ -69,3 +69,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0052 | [Every single object has a maximum](0052-every-single-object-has-a-maximum.md) | accepted | 2026-12-07 |
 | 0053 | [A backup goes on beside a manifest it refuses](0053-a-backup-goes-on-beside-a-manifest-it-refuses.md) | accepted | 2026-12-07 |
 | 0054 | [A reader refuses junk it can name and states what it never checks](0054-a-reader-refuses-junk-it-can-name-and-states-what-it-never-checks.md) | accepted | 2026-12-07 |
+| 0055 | [A key that seals no master key fails like a wrong password](0055-a-key-that-seals-no-master-key-fails-like-a-wrong-password.md) | accepted | 2026-12-07 |

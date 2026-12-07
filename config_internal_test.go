@@ -292,13 +292,12 @@ func resealMasterKey(t *testing.T, b Backend, repo *Repository, blob []byte) {
 	}
 }
 
-// TestOpenRefusesUnknownKeys: the config and the master key are decoded
-// strictly. A key this build does not know, in the object or in a nested one,
-// is something a later build wrote for a reader to act on, so Open refuses
-// the repository and names the key instead of dropping it. The key file
-// header is a row of TestOpenRejectsUnknownKeyFiles. A master key sealed
-// under a format byte this build does not know, or with a value of another
-// type, is refused the same way, not taken for a wrong password.
+// TestOpenRefusesUnknownKeys: the config is decoded strictly. A key this
+// build does not know, in the object or in a nested one, is something a later
+// build wrote for a reader to act on, so Open refuses the repository and
+// names the key instead of dropping it. The key file header is a row of
+// TestOpenRejectsUnknownKeyFiles. What a key file seals is not judged apart
+// from the password, see TestKeyThatSealsNoMasterKeyIsAWrongPassword.
 func TestOpenRefusesUnknownKeys(t *testing.T) {
 	ctx := context.Background()
 	later := func(data []byte, before string) []byte {
@@ -315,28 +314,6 @@ func TestOpenRefusesUnknownKeys(t *testing.T) {
 		"config chunker": {func(t *testing.T, b Backend) {
 			rebindConfigBytes(t, b, func(data []byte) []byte { return later(data, `"min"`) })
 		}, laterKey},
-		"master key format byte": {func(t *testing.T, b Backend) {
-			repo, err := Open(ctx, b, NoPassword())
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer repo.Close()
-			kf, err := readKeyFile(ctx, b, repo.keyName)
-			if err != nil {
-				t.Fatalf("readKeyFile: %v", err)
-			}
-			sealed, _ := hex.DecodeString(kf.Key)
-			var wrap [32]byte
-			h := Handle{Type: KeyFile, Name: repo.keyName}
-			if sealed, err = retag(&wrap, objectAAD(h), sealed, 0x04); err != nil {
-				t.Fatalf("retag: %v", err)
-			}
-			kf.Key = hex.EncodeToString(sealed)
-			data, _ := json.Marshal(kf)
-			if err := b.Put(ctx, h, bytes.NewReader(data)); err != nil {
-				t.Fatalf("put key file: %v", err)
-			}
-		}, "0x04"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newStubBackend()
@@ -550,8 +527,8 @@ func TestOpenCostsOneGetForTheFeatures(t *testing.T) {
 }
 
 // A master key without a key field, or with an all-zero one, would seal and
-// name every object under zero keys: only a wrap key holder can write it, and
-// Open refuses it rather than run on it.
+// name every object under zero keys. Open does not run on it, and says no
+// more than for a key that did not open: the wrap key is a password's.
 func TestOpenRefusesAMasterKeyWithoutAKey(t *testing.T) {
 	ctx := context.Background()
 	zero := `"` + strings.Repeat("0", 64) + `"`
@@ -594,8 +571,8 @@ func TestOpenRefusesAMasterKeyWithoutAKey(t *testing.T) {
 			resealMasterKey(t, b, repo, blob)
 
 			_, err = Open(ctx, b, NoPassword())
-			if !errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), tc.field) {
-				t.Errorf("Open = %v, want ErrUnsupportedFormat naming %s", err, tc.field)
+			if err == nil || err.Error() != wrongPassword {
+				t.Errorf("Open = %v, want %q", err, wrongPassword)
 			}
 		})
 	}

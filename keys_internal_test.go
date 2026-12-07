@@ -2,6 +2,11 @@ package ark
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -78,5 +83,122 @@ func TestChangePasswordKeepsRaisedKDFParameters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// wrongPassword is all Open says when a key file was tried and none opened.
+const wrongPassword = "ark: wrong password or no key file matches, or a key file is damaged"
+
+// TestKeyThatSealsNoMasterKeyIsAWrongPassword: a tag that verifies over
+// something this build does not read as a master key fails Open exactly like
+// a tag that does not verify. An error of its own would tell whoever stored
+// the key file that the password is one it was sealed under.
+func TestKeyThatSealsNoMasterKeyIsAWrongPassword(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		blob   func([]byte) []byte
+		format byte
+	}{
+		"key of a later build":  {func([]byte) []byte { return []byte(`{"later":true}`) }, 0},
+		"value of another type": {func([]byte) []byte { return []byte(`{"created":1}`) }, 0},
+		"no JSON":               {func([]byte) []byte { return []byte("no master key") }, 0},
+		"unknown format byte":   {func(b []byte) []byte { return b }, 0x04},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newStubBackend()
+			if err := Init(ctx, b, NoPassword()); err != nil {
+				t.Fatalf("Init: %v", err)
+			}
+			repo, err := Open(ctx, b, NoPassword())
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer repo.Close()
+			blob, err := json.Marshal(repo.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resealMasterKey(t, b, repo, tc.blob(blob))
+			if tc.format != 0 {
+				h := Handle{Type: KeyFile, Name: repo.keyName}
+				kf, err := readKeyFile(ctx, b, h.Name)
+				if err != nil {
+					t.Fatalf("readKeyFile: %v", err)
+				}
+				sealed, _ := hex.DecodeString(kf.Key)
+				var wrap [32]byte
+				if sealed, err = retag(&wrap, objectAAD(h), sealed, tc.format); err != nil {
+					t.Fatalf("retag: %v", err)
+				}
+				kf.Key = hex.EncodeToString(sealed)
+				data, _ := json.Marshal(kf)
+				putObject(t, b, h, data)
+			}
+
+			_, err = Open(ctx, b, NoPassword())
+			if !errors.Is(err, ErrWrongPassword) || err.Error() != wrongPassword {
+				t.Errorf("Open = %v, want %q", err, wrongPassword)
+			}
+		})
+	}
+}
+
+// TestPlantedKeyFileFailsLikeAWrongPassword: testdata/planted-key holds a key
+// file sealed under the password "planted" over something that is no master
+// key, with the cheapest argon2id parameters a reader takes. With the genuine
+// key file out of reach, Open under that password fails as under any other.
+// cmd/ark pins the exit code on the same file.
+func TestPlantedKeyFileFailsLikeAWrongPassword(t *testing.T) {
+	ctx := context.Background()
+	const dir = "testdata/planted-key"
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%s: %v, %d files, want 1", dir, err, len(files))
+	}
+	planted := Handle{Type: KeyFile, Name: files[0].Name()}
+	body, err := os.ReadFile(filepath.Join(dir, planted.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	guess := NewPassword("planted")
+	b := newStubBackend()
+	if err := Init(ctx, b, guess); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	repo, err := Open(ctx, b, guess)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	genuine := Handle{Type: KeyFile, Name: repo.keyName}
+	repo.Close()
+	if err := b.Delete(ctx, genuine); err != nil {
+		t.Fatal(err)
+	}
+	putObject(t, b, planted, body)
+
+	// The file is what it claims to be: its tag verifies under the guess.
+	kf, err := readKeyFile(ctx, b, planted.Name)
+	if err != nil {
+		t.Fatalf("readKeyFile: %v", err)
+	}
+	salt, _ := hex.DecodeString(kf.Salt)
+	sealed, _ := hex.DecodeString(kf.Key)
+	wrap := kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}.derive("planted", salt)
+	codec := newObjectCodec()
+	defer codec.Close()
+	if _, err := codec.open(&wrap, objectAAD(planted), sealed); err != nil {
+		t.Fatalf("the planted key does not open under its password: %v", err)
+	}
+
+	_, guessed := Open(ctx, b, guess)
+	_, other := Open(ctx, b, NewPassword("other"))
+	for _, err := range []error{guessed, other} {
+		if !errors.Is(err, ErrWrongPassword) || errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("Open = %v, want ErrWrongPassword alone", err)
+		}
+	}
+	if guessed == nil || other == nil || guessed.Error() != other.Error() {
+		t.Errorf("Open under the guess = %v, under another password = %v, want one message", guessed, other)
 	}
 }

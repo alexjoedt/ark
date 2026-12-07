@@ -134,6 +134,8 @@ var (
 	// files this build does not read were passed over, or when more key
 	// files asked for the KDF than Open runs it for. A key file whose sealed
 	// key was damaged fails like a wrong password, so the message names both.
+	// So does one whose key opens on something this build does not use as a
+	// master key: a planted key file learns nothing from the error.
 	ErrWrongPassword = errors.New("ark: wrong password or no key file matches")
 
 	// ErrPasswordRequired is returned by Open when NoPassword is given
