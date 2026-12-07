@@ -496,3 +496,102 @@ func TestLockWithAnUnknownKeyStopsTheOperation(t *testing.T) {
 		t.Errorf("Restore after the unlock: %v", err)
 	}
 }
+
+// TestOperationsBesideARefusedManifest: a manifest the build refuses stops
+// every operation that lists or reads it. A backup finds no parent, stores a
+// snapshot without one and says so in a warning; import, reads of another
+// snapshot, forget of another id, repair index and a password change run.
+func TestOperationsBesideARefusedManifest(t *testing.T) {
+	for name, edit := range map[string]func(t *testing.T, m []byte) []byte{
+		"unknown key":       func(t *testing.T, m []byte) []byte { return withKey(t, m) },
+		"another version":   func(t *testing.T, m []byte) []byte { return later(t, m, "2") },
+		"does not decode":   func(_ *testing.T, m []byte) []byte { return m[:len(m)/2] },
+		"another type":      func(t *testing.T, m []byte) []byte { return chunks(t, m, `"1"`) },
+		"trailing data":     func(_ *testing.T, m []byte) []byte { return append(m, "{}"...) },
+		"a later and a bad": func(t *testing.T, m []byte) []byte { return chunks(t, later(t, m, "2"), "-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := arkmem.New()
+			repo, other := backupFixture(t, b)
+			var archive bytes.Buffer
+			if err := repo.Export(ctx, other, &archive); err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			spare, err := repo.Backup(ctx, stubSource{name: "spare", content: "spare"})
+			if err != nil {
+				t.Fatalf("Backup: %v", err)
+			}
+			refused, err := repo.Backup(ctx, stubSource{name: "app", content: "one"})
+			if err != nil {
+				t.Fatalf("Backup: %v", err)
+			}
+			h := ark.Handle{Type: ark.SnapshotFile, Name: string(refused.ID)}
+			m, err := ark.OpenObject(ctx, repo, h.Type, h.Name)
+			if err != nil {
+				t.Fatalf("open the manifest: %v", err)
+			}
+			if err := ark.PutObject(ctx, repo, h, edit(t, bytes.Clone(m))); err != nil {
+				t.Fatalf("store the manifest: %v", err)
+			}
+
+			snap, err := repo.Backup(ctx, stubSource{name: "app", content: "two"})
+			if err != nil {
+				t.Fatalf("Backup beside the refused manifest: %v", err)
+			}
+			if snap.ParentID != "" || len(snap.Warnings) != 1 {
+				t.Fatalf("Backup: parent %q, %d warnings, want no parent and one warning",
+					snap.ParentID, len(snap.Warnings))
+			}
+			wantUnsupported(t, "the warning", snap.Warnings[0], string(refused.ID))
+			if got := strings.Count(snap.Warnings[0].Error(), string(refused.ID)); got != 1 {
+				t.Errorf("the warning names the manifest %d times: %v", got, snap.Warnings[0])
+			}
+			if _, err := b.Stat(ctx, ark.Handle{Type: ark.SnapshotFile, Name: string(snap.ID)}); err != nil {
+				t.Errorf("the snapshot of the backup: %v, want it stored", err)
+			}
+
+			_, err = repo.Snapshots(ctx, ark.SnapshotFilter{})
+			wantUnsupported(t, "Snapshots", err, string(refused.ID))
+			_, err = repo.Prune(ctx)
+			wantUnsupported(t, "Prune", err, string(refused.ID))
+
+			beside := map[string]func(context.Context) error{
+				"Forget of another id": func(ctx context.Context) error {
+					_, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{other}})
+					return err
+				},
+				"Import": func(ctx context.Context) error {
+					_, err := repo.Import(ctx, &archive)
+					return err
+				},
+				"Restore": func(ctx context.Context) error {
+					_, err := repo.Restore(ctx, spare.ID, discardSink{})
+					return err
+				},
+				"Verify": func(ctx context.Context) error {
+					_, err := repo.Verify(ctx, spare.ID)
+					return err
+				},
+				"Export": func(ctx context.Context) error { return repo.Export(ctx, spare.ID, io.Discard) },
+				"Walk": func(ctx context.Context) error {
+					return repo.Walk(ctx, spare.ID, func(ark.FileInfo) error { return nil })
+				},
+				"RebuildIndex": func(ctx context.Context) error {
+					_, err := repo.RebuildIndex(ctx)
+					return err
+				},
+				"ChangePassword": func(ctx context.Context) error {
+					return repo.ChangePassword(ctx, ark.NewPassword("another password"))
+				},
+			}
+			for _, op := range []string{
+				"Restore", "Verify", "Export", "Walk", "RebuildIndex", "ChangePassword", "Forget of another id", "Import",
+			} {
+				if err := beside[op](ctx); err != nil {
+					t.Errorf("%s beside the refused manifest: %v", op, err)
+				}
+			}
+		})
+	}
+}

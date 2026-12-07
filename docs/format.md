@@ -299,11 +299,18 @@ such an object and never reports it as damaged.
   open the repository, see [Key file](#key-file).
 - A lock that a reader refuses stops every operation that would take a lock, and it's never
   stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
-- A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
+- A manifest that a reader refuses stops every operation that lists the manifests or reads that
+  one: `ark snapshots`, `find`, `info`, `check`, `prune`, forget by policy, a restore, `ls`,
+  export or verify of that snapshot. Beside it
+  these run, because they read no other manifest: restore, `ls`, export and verify of another
+  snapshot by its full id, `forget <id>` of another snapshot, import, `repair index` and
+  `key passwd`. `ark backup` runs too, since it can do without a parent: it finds none, reads
+  every file again, stores the snapshot without a `parent_id` and warns once, naming the refused
+  manifest, so that it exits 7. `ark forget <id>` still
   deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's stored
-  above its maximum, unread, as it deletes one whose tag doesn't verify. It deletes no other refused manifest. A manifest whose
-  `version` is absent or anything but `1`, or that has a key the reader has no field for, is
-  refused for that, whatever else in it doesn't decode.
+  above its maximum, unread, as it deletes one whose tag doesn't verify. It deletes no other
+  refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
+  the reader has no field for, is refused for that, whatever else in it doesn't decode.
 
 ### Config
 

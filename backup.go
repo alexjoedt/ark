@@ -39,11 +39,14 @@ func (r *Repository) runBackup(
 
 	logger := r.logger.With("component", "backup", "source", meta.Name, "host", opts.host)
 	parentID := opts.parent
+	var lookupWarning []error
 	if parentID == "" {
 		var err error
 		parentID, err = r.latestSnapshotID(ctx, seriesKey{meta.Type, meta.Name, opts.host})
 		if err != nil {
 			logger.WarnContext(ctx, "failed to resolve the parent snapshot", "error", err)
+			lookupWarning = []error{fmt.Errorf(
+				"no parent snapshot, so every file is read again and the snapshot has no parent: %w", err)}
 		}
 	}
 
@@ -268,6 +271,7 @@ func (r *Repository) runBackup(
 	// After checkReused, which numbers the entries as the walk appended them.
 	scannedEntries, warnings := dropChanged(scannedEntries, changes)
 	stats.Warnings = int64(len(warnings))
+	warnings = append(lookupWarning, warnings...)
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]
 		if fe.Type == FileTypeHardlink {
