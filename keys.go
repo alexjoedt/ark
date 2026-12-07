@@ -249,7 +249,8 @@ func loadMasterKey(
 	var stored struct {
 		ID string `json:"id"`
 	}
-	_ = json.Unmarshal(data, &stored) // a zero value only means no id matches
+	// A config that does not decode matches no id, and is named as damage.
+	decodes := json.Unmarshal(data, &stored) == nil
 
 	// Precedence when nothing opens bound: a changed config, a key without a
 	// binding, a key this build does not read, a file that was tried with a
@@ -304,9 +305,11 @@ func loadMasterKey(
 		case mk.ConfigHash == "":
 			unbound = fmt.Errorf("%w: key file %s has no config binding", ErrCorruptConfig, name)
 		case mk.RepositoryID == stored.ID:
-			changed = fmt.Errorf("%w: the config was changed after Init", ErrCorruptConfig)
+			changed = fmt.Errorf("%w: the config was changed after Init, or it is damaged", ErrCorruptConfig)
+		case !decodes:
+			foreign = fmt.Errorf("%w: the config does not decode, it may be damaged or cut short", ErrCorruptConfig)
 		default:
-			foreign = fmt.Errorf("%w: key file %s belongs to repository %s, or the config was replaced",
+			foreign = fmt.Errorf("%w: key file %s belongs to repository %s, or the config was replaced or is damaged",
 				ErrCorruptConfig, name, mk.RepositoryID)
 		}
 	}
@@ -319,7 +322,9 @@ func loadMasterKey(
 	case unknown != nil:
 		err = unknown
 	case failed:
-		err = ErrWrongPassword
+		// A sealed key with a changed byte fails its tag like a wrong
+		// password, so the message names both and guesses neither.
+		err = fmt.Errorf("%w, or a key file is damaged", ErrWrongPassword)
 	case foreign != nil:
 		err = foreign
 	case mismatch != nil:
@@ -385,7 +390,8 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 		if errors.Is(err, ErrUnsupportedFormat) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("%w: key file %s is not valid JSON: %w", ErrUnsupportedFormat, name, err)
+		return nil, fmt.Errorf("%w: key file %s does not decode, it may be damaged: %w",
+			ErrUnsupportedFormat, name, err)
 	}
 	if kf.Version == 1 {
 		return nil, earlierKeyFileError{fmt.Errorf(

@@ -305,6 +305,9 @@ such an object and never reports it as damaged.
   in a way its [stored form](#stored-form-of-a-string) doesn't allow, or data follows its JSON
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
+  A key file is plain JSON, so damage can leave one like that as well: the class stays, and the
+  message says the key file may be damaged. A changed byte in its `key` fails like a wrong
+  password, and the message of `ErrWrongPassword` names a damaged key file beside it.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
   namespace, for example `ErrCorruptManifest`. An object stored above its maximum is the
   exception: a reader refuses it by its size, before it checks the tag, see
