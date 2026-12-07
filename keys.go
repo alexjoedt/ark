@@ -98,8 +98,8 @@ const (
 	keyFileNameBytes = 16
 	saltBytes        = 16
 	// maxKeyHex is the longest key a writer of version 1 stores: the sealed
-	// master key with a nine-digit fraction of a second in created and no
-	// label, in hex. A shorter one is a compressed or shorter-fraction key.
+	// master key with a nine-digit fraction of a second in created, in hex.
+	// A shorter one is a compressed or shorter-fraction key.
 	maxKeyHex = 970
 	// maxKeyObjects is how many objects the keys namespace may hold. Open
 	// reads the header of each and refuses a repository with more.
@@ -131,7 +131,6 @@ type masterKey struct {
 	// ConfigHash is configHash of the config object Init stored.
 	ConfigHash string    `json:"config_hash"`
 	Created    time.Time `json:"created"`
-	Label      string    `json:"label,omitempty"`
 }
 
 // secretKey is 32 bytes of key material, hex in JSON.

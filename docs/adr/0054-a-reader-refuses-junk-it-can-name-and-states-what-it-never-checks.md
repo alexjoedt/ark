@@ -18,10 +18,12 @@ Refused with `ErrUnsupportedFormat`, naming the key, before any KDF run:
 - A `time`, `memory`, `threads` or `salt` in a `kdf: none` key file, where a writer stores none.
 - A config `id` that is not lowercase hex of the length `Init` writes.
 - A key file `key` above 970 hex characters. That is the most a writer of version 1 stores: a
-  master key that did not compress, with nine fractional digits in `created` and no `label`. It
-  stores fewer when the key compresses or the fraction is shorter. The bound counts a `label`
-  too, so a master key with one must still seal to 970 characters or fewer, and one that already
-  fills them has room for none. There is no lower bound, a short key fails at unseal.
+  master key that did not compress, with nine fractional digits in `created`. It stores fewer
+  when the key compresses or the fraction is shorter. The master key has no free-text field, so
+  nothing a user writes can push a key past the bound; an earlier draft of this ADR counted a
+  `label` field, dropped 2026-12-07 because no build wrote or read it, and a master key that
+  carries one is refused like any unknown key. There is no lower bound, a short key fails at
+  unseal.
 
 Kept, and stated on the format pages as unchecked:
 

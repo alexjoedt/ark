@@ -525,7 +525,6 @@ The JSON inside a key file's `key`. Every key file of a repository seals the sam
 | `repository_id` | string, 64 lowercase hex | no | the config's `id` |
 | `config_hash` | string, 64 lowercase hex | no | the SHA-256 of the config bytes |
 | `created` | string, time | no | when the master key was made |
-| `label` | string | yes | free text, counted in the 970 characters of the key file's `key`: a master key that fills them has room for none; no build of version 1 writes it |
 
 ark checks nothing more of `repository_id`: any non-empty string opens, also one that differs from
 the config's `id`, and `config_hash` is what binds the key to the config.
