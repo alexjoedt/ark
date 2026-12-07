@@ -85,6 +85,10 @@ const (
 	kdfNone          = "none"
 	keyFileNameBytes = 16
 	saltBytes        = 16
+	// maxKeyHex is the longest key a writer of version 1 stores: the sealed
+	// master key with a nine-digit fraction of a second in created and no
+	// label, in hex. A shorter one is a compressed or shorter-fraction key.
+	maxKeyHex = 970
 	// maxKeyObjects is how many objects the keys namespace may hold. Open
 	// reads the header of each and refuses a repository with more.
 	maxKeyObjects = 1000
@@ -373,8 +377,16 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 		return nil, fmt.Errorf("%w: key file %s has version %d, this build reads version %d",
 			ErrUnsupportedFormat, name, kf.Version, keyFileVersion)
 	}
+	if len(kf.Key) > maxKeyHex {
+		return nil, fmt.Errorf("%w: key file %s has a key of %d characters, a writer stores at most %d",
+			ErrUnsupportedFormat, name, len(kf.Key), maxKeyHex)
+	}
 	switch kf.KDF {
 	case kdfNone:
+		if kf.Time != 0 || kf.Memory != 0 || kf.Threads != 0 || kf.Salt != "" {
+			return nil, fmt.Errorf("%w: key file %s has kdf none with the key time, memory, threads or salt",
+				ErrUnsupportedFormat, name)
+		}
 	case kdfArgon2id:
 		if kf.Time < 1 || kf.Time > maxKDFTime || kf.Threads < 1 ||
 			kf.Memory < 8*uint32(kf.Threads) || kf.Memory > maxKDFMemory {

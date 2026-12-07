@@ -337,30 +337,6 @@ func TestOpenRefusesUnknownKeys(t *testing.T) {
 				t.Fatalf("put key file: %v", err)
 			}
 		}, "0x04"},
-		"master key": {func(t *testing.T, b Backend) {
-			repo, err := Open(ctx, b, NoPassword())
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer repo.Close()
-			blob, err := json.Marshal(repo.key)
-			if err != nil {
-				t.Fatalf("marshal master key: %v", err)
-			}
-			resealMasterKey(t, b, repo, later(blob, `"data_key"`))
-		}, laterKey},
-		"master key value of another type": {func(t *testing.T, b Backend) {
-			repo, err := Open(ctx, b, NoPassword())
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer repo.Close()
-			blob, err := json.Marshal(repo.key)
-			if err != nil {
-				t.Fatalf("marshal master key: %v", err)
-			}
-			resealMasterKey(t, b, repo, bytes.Replace(blob, []byte(`"created":"`), []byte(`"created":1,"label":"`), 1))
-		}, "master key"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newStubBackend()
@@ -1028,5 +1004,30 @@ func TestManifestNamesItsWriter(t *testing.T) {
 	}
 	if got, err := repo.Snapshot(ctx, m.ID); err != nil || got.Writer != "" {
 		t.Fatalf("Snapshot = %+v, %v, want one without a writer", got, err)
+	}
+}
+
+// A master key with a key of a later build never reaches this check through
+// Open: such a key file is longer than a writer of version 1 stores and is
+// passed over for that. The master key still refuses it by name.
+func TestMasterKeyRefusesWhatItHasNoFieldFor(t *testing.T) {
+	blob, err := json.Marshal(newMasterKey("id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		blob  []byte
+		names string
+	}{
+		"a later key":  {bytes.Replace(blob, []byte(`{`), []byte(`{"later":true,`), 1), `"later"`},
+		"another type": {bytes.Replace(blob, []byte(`"created":"`), []byte(`"created":1,"label":"`), 1), "cannot unmarshal"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mk masterKey
+			err := decodeStrict("the master key of key file x", tc.blob, &mk)
+			if err == nil || !strings.Contains(err.Error(), tc.names) {
+				t.Errorf("decodeStrict = %v, want it to name %s", err, tc.names)
+			}
+		})
 	}
 }

@@ -443,6 +443,9 @@ var unreadKeyFiles = []string{
 	`{"version":2,"kdf":"scrypt","key":"00"}`,
 	`{"version":3,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00","key":"00"}`,
 	`{"version":2,"kdf":"none","key":"00","later":true}`,
+	`{"version":2,"kdf":"none","time":99,"threads":0,"salt":"zz","key":"00"}`,
+	`{"version":2,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00000000000000000000000000000000","key":"` +
+		strings.Repeat("00", 486) + `"}`,
 }
 
 // keyRepo returns a repository whose own key file is not listed yet, with
@@ -509,9 +512,10 @@ func TestOpenRunsTheKDFForAtMostTwentyKeyFiles(t *testing.T) {
 		}
 		b := &readBackend{Backend: keys}
 		_, err := ark.Open(ctx, b, pw)
+		leftOut := fmt.Sprintf("left out: %d", len(unreadKeyFiles)+1)
 		if !errors.Is(err, ark.ErrWrongPassword) || !strings.Contains(err.Error(), "first 20 key files") ||
-			!strings.Contains(err.Error(), "left out: 4") || !strings.Contains(err.Error(), "passed over: 20") {
-			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap, 4 left out and 20 passed over", err)
+			!strings.Contains(err.Error(), leftOut) || !strings.Contains(err.Error(), "passed over: 20") {
+			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap, the rest left out and 20 passed over", err)
 		}
 		var keyReads int
 		for _, h := range b.reads {

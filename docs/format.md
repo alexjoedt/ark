@@ -128,6 +128,8 @@ The zstd frame follows RFC 8878:
   8878 asks every decoder to support. ark reads windows up to 512 MiB.
 - A frame whose tag verifies and that doesn't decompress, with a dictionary, a larger window, or
   bytes that aren't a frame, is `ErrUnsupportedFormat`, like an unknown format byte.
+- A `0x02` object whose payload is empty or holds only a skippable frame reads as empty content.
+  ark doesn't check for it, and it stays valid.
 - ark also reads several frames in a row and skippable frames. No writer of version 1 writes
   them, and another reader may refuse them.
 - The codec is the writer's choice. ark writes zstd at its default level and falls back to raw,
@@ -274,6 +276,9 @@ such an object and never reports it as damaged.
 | a `version` from 0 to 4294967295 other than 2 | key file |
 | a `kdf` other than `argon2id` or `none` | key file |
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
+| with `none`, a `time`, `memory`, `threads`, or `salt` | key file |
+| a `key` of more than 970 characters | key file |
+| an `id` that isn't 64 lowercase hex characters | config |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
 | a lock above 65536 bytes, a manifest above 1048576 bytes, or an index object above 67108864 bytes, stored or decompressed | lock, manifest, index object |
@@ -340,7 +345,9 @@ in bytes.
 
 `ark init` writes `min` 262144 (256 KiB), `avg` 1048576 (1 MiB), and `max` 4194304 (4 MiB),
 unless `--chunk-min`, `--chunk-avg`, or `--chunk-max` is given, see [init](cli/commands.md#init).
-The bound on `max` lets every reader hold a buffer of `max` bytes, as ark's chunker does.
+The bound on `max` lets every reader hold a buffer of `max` bytes, as ark's chunker does. `max`
+binds the writer of this repository only: no reader compares the size of a chunk it reads with
+it, so a later writer may cut differently.
 
 ### Chunker algorithm
 
@@ -477,7 +484,7 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 | `memory` | number, 8 to 1048576 | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |
 | `threads` | number, 1 to 255 | yes, absent with `none` | argon2id lanes |
 | `salt` | string, lowercase hex | yes, absent with `none` | 16 random bytes; a reader refuses any other length |
-| `key` | string, lowercase hex | no | the sealed [master key](#master-key) |
+| `key` | string, lowercase hex | no | the sealed [master key](#master-key), at most 970 characters: what ark writes with nine fractional digits in `created`, less when the master key compresses or the fraction is shorter |
 
 The wrap key is argon2id (RFC 9106) of version `0x13`, with:
 
@@ -504,6 +511,9 @@ The JSON inside a key file's `key`. Every key file of a repository seals the sam
 | `config_hash` | string, 64 lowercase hex | no | the SHA-256 of the config bytes |
 | `created` | string, time | no | when the master key was made |
 | `label` | string | yes | free text; no build of version 1 writes it |
+
+ark checks nothing more of `repository_id`: any non-empty string opens, also one that differs from
+the config's `id`, and `config_hash` is what binds the key to the config.
 
 A master key whose tag doesn't verify is `ErrWrongPassword`. One that opens with a `config_hash`
 that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorruptConfig`.

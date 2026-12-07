@@ -429,7 +429,10 @@ func editJSON(t *testing.T, data []byte, change func(map[string]json.RawMessage)
 const (
 	rowKDF = "with `argon2id`, a `time`, `memory`, " +
 		"or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex"
-	rowChunker = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
+	rowNoneKDF  = "with `none`, a `time`, `memory`, `threads`, or `salt`"
+	rowKeyLen   = "a `key` of more than 970 characters"
+	rowConfigID = "an `id` that isn't 64 lowercase hex characters"
+	rowChunker  = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
 		"an `avg` above `max`, or an `avg` that isn't a power of two"
 	rowMasterKey = "a master key whose `data_key`, `id_key`, " +
 		"or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty"
@@ -536,6 +539,43 @@ var formatRefusals = []struct {
 			return storeKeyFile(t, r, func(kf *keyFile) {
 				*kf = keyFile{keyFileVersion, kdfArgon2id, 3, 65536, 4, strings.Repeat("00", saltBytes-1), kf.Key}
 			})
+		},
+	},
+	{
+		"key file with kdf none and a time",
+		rowNoneKDF,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Time = 99 })
+		},
+	},
+	{
+		"key file with kdf none and a salt",
+		rowNoneKDF,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Salt = "zz" })
+		},
+	},
+	{
+		"key file with a key of 971 characters",
+		rowKeyLen,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Key = strings.Repeat("0", maxKeyHex+1) })
+		},
+	},
+	{
+		"config with an id in upper case",
+		rowConfigID,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.ID = strings.ToUpper(c.ID) })
+			return openRefused(r)
+		},
+	},
+	{
+		"config with an id of 31 bytes",
+		rowConfigID,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.ID = c.ID[:repoIDBytes*2-2] })
+			return openRefused(r)
 		},
 	},
 	{

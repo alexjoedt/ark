@@ -265,7 +265,8 @@ func TestSaveManifestRefusesANegativeNumber(t *testing.T) {
 }
 
 func TestConfigNumberOutsideItsRangeIsUnsupported(t *testing.T) {
-	good := `{"version":1,"id":"00","created_at":"2026-01-01T00:00:00Z","chunker":{"min":262144,"avg":1048576,"max":4194304}}`
+	good := `{"version":1,"id":"` + strings.Repeat("0", 64) +
+		`","created_at":"2026-01-01T00:00:00Z","chunker":{"min":262144,"avg":1048576,"max":4194304}}`
 	if _, err := parseRepositoryConfig([]byte(good)); err != nil {
 		t.Fatalf("parseRepositoryConfig of the control: %v", err)
 	}

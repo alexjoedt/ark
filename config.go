@@ -369,6 +369,10 @@ func parseRepositoryConfig(data []byte) (repositoryConfig, error) {
 	if invalid := cfg.Chunker.validate(); invalid != nil {
 		return repositoryConfig{}, fmt.Errorf("%w: %w", ErrUnsupportedFormat, invalid)
 	}
+	if id, err := hex.DecodeString(cfg.ID); err != nil || len(id) != repoIDBytes || hex.EncodeToString(id) != cfg.ID {
+		return repositoryConfig{}, fmt.Errorf("%w: config has an id that is not %d bytes of lowercase hex",
+			ErrUnsupportedFormat, repoIDBytes)
+	}
 	cfg.CreatedAt = cfg.CreatedAt.UTC()
 	return cfg, nil
 }
