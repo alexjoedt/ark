@@ -321,7 +321,8 @@ decodes the node as before.
 - The field doesn't outlive a version 1 build that writes the entry anew. An export to tar holds
   no record of it, so an export and import loses it, and the snapshot of a later backup by a
   version 1 build stores the entry without it, also for a file it takes unread from its parent.
-  The node of a directory with such an entry is then another node under another name.
+  The node of a directory with such an entry is then another node under another name. The build
+  reports neither loss: it prints no warning and counts none in the snapshot.
 
 So the field holds only what a restore may leave out and a later build can do without or build
 again. What a restore must honour doesn't belong there: it takes a flag bit from bit 3 to bit 7

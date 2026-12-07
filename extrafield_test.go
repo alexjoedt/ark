@@ -169,7 +169,7 @@ func TestOnlyALaterBuildStoresAnExtraField(t *testing.T) {
 		{Path: "a", Type: ark.FileTypeRegular, Mode: 0o644, Size: 3, ModTime: mtime, ChangeTime: mtime, Inode: 7},
 	}}
 	later := laterbuild.WithEntryExtra(ctx, map[string]map[string][]byte{
-		".": {"k": []byte(mark)}, "a": {"k": []byte(mark), "": nil},
+		".": {"k": []byte(mark)}, "./a": {"k": []byte(mark), "": nil},
 	})
 	withField, err := repo.Backup(later, src)
 	if err != nil {

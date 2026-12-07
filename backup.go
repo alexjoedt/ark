@@ -122,12 +122,24 @@ func (r *Repository) runBackup(
 	defer scan.stop()
 
 	taken := sourcePaths{}
+	// extra stays nil in every backup but the one a fixture or a test runs
+	// as a later build.
+	var extra map[string]map[string][]byte
+	for path, pairs := range laterbuild.EntryExtra(ctx) {
+		if extra == nil {
+			extra = map[string]map[string][]byte{}
+		}
+		extra[normEntryPath(path)] = pairs
+	}
 	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
 		entry, err := taken.add(entry)
 		if err != nil {
 			return err
 		}
-		fe := fileEntry{FileInfo: entry, Extra: laterbuild.EntryExtra(ctx, entry.Path)}
+		fe := fileEntry{FileInfo: entry}
+		if extra != nil {
+			fe.Extra = extra[normEntryPath(entry.Path)]
+		}
 
 		switch entry.Type {
 		case FileTypeDirectory:

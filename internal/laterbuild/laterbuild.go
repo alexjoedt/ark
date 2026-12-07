@@ -10,14 +10,15 @@ import "context"
 type entryExtra struct{}
 
 // WithEntryExtra returns a context under which a backup stores extra[path] as
-// the extra field of the tree entry its source yields under path.
+// the extra field of the tree entry its source yields under path, however
+// the two spell the path.
 func WithEntryExtra(ctx context.Context, extra map[string]map[string][]byte) context.Context {
 	return context.WithValue(ctx, entryExtra{}, extra)
 }
 
-// EntryExtra returns the extra field ctx asks for at path: nil unless ctx
-// comes from WithEntryExtra and names path.
-func EntryExtra(ctx context.Context, path string) map[string][]byte {
+// EntryExtra returns the extra fields ctx asks for, by path: nil unless ctx
+// comes from WithEntryExtra.
+func EntryExtra(ctx context.Context) map[string]map[string][]byte {
 	extra, _ := ctx.Value(entryExtra{}).(map[string]map[string][]byte)
-	return extra[path]
+	return extra
 }

@@ -39,9 +39,10 @@ import (
 // the bytes of theirs and its extra pairs by the bytes of their keys, all
 // without duplicates. Names, link targets, xattr names and extra keys are raw
 // bytes. The extra pairs are what a later build stores for itself: this build
-// writes none, gives none a meaning and keeps what it reads. A node has exactly one encoding: decodeTreeNode refuses
-// every other spelling of it, so encodeTreeNode(decodeTreeNode(b)) is b for
-// every b it accepts. docs/adr/0037-binary-tree-node.md has the reasons.
+// writes none, gives none a meaning and keeps what it reads. A node has
+// exactly one encoding: decodeTreeNode refuses every other spelling of it, so
+// encodeTreeNode(decodeTreeNode(b)) is b for every b it accepts.
+// docs/adr/0037-binary-tree-node.md has the reasons.
 
 // treeNodeVersion is the first byte of every stored tree node. Any change to
 // the layout is another version.
