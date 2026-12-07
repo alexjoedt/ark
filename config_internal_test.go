@@ -1022,7 +1022,8 @@ func TestMasterKeyRefusesWhatItHasNoFieldFor(t *testing.T) {
 		names string
 	}{
 		"a later key":  {bytes.Replace(blob, []byte(`{`), []byte(`{"later":true,`), 1), `"later"`},
-		"another type": {bytes.Replace(blob, []byte(`"created":"`), []byte(`"created":1,"label":"`), 1), "cannot unmarshal"},
+		"a label":      {bytes.Replace(blob, []byte(`{`), []byte(`{"label":"x",`), 1), `"label"`},
+		"another type": {bytes.Replace(blob, []byte(`"created":"`), []byte(`"created":1,"created":"`), 1), "cannot unmarshal"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var mk masterKey
