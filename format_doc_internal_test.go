@@ -150,7 +150,7 @@ func TestJSONObjectsStoreTimesInUTC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	_, lock, err := repo.acquire(ctx, false, true)
+	_, lock, err := repo.acquire(ctx, false, accessWrite)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -698,6 +698,20 @@ var formatRefusals = []struct {
 			}
 			defer again.Close()
 			_, err = again.Backup(context.Background(), NewStreamSource("g", strings.NewReader("more")))
+			return err
+		},
+	},
+	{
+		"feature required to remove, at a prune",
+		"a name in `required_to_remove`, in an operation that removes",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putFeatures(t, r.backend, `{"required":[],"required_to_remove":["later"]}`)
+			again, err := Open(context.Background(), r.backend, NoPassword())
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer again.Close()
+			_, err = again.Prune(context.Background())
 			return err
 		},
 	},

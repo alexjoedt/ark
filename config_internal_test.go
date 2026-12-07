@@ -759,6 +759,24 @@ func (nopSink) Close() error { return nil }
 // that stores nothing but its own lock and refuses every other. The table
 // names every exported method of Repository.
 func TestAFeatureRequiredToWrite(t *testing.T) {
+	testAFeatureRequired(t, "required_to_write", accessWrite)
+}
+
+// A name in required_to_remove refuses every operation that removes a
+// snapshot, a pack, an index object or the locks of others, and leaves the
+// repository open to every other: backup, import and a password change store
+// what they store, a reader stores the lost-pack marker. The handle was open
+// before the name appeared, and refuses at its next lock.
+func TestAFeatureRequiredToRemove(t *testing.T) {
+	testAFeatureRequired(t, "required_to_remove", accessRemove)
+}
+
+// testAFeatureRequired runs every exported method of Repository in a
+// repository whose features object names a feature in the list key, and wants
+// every operation with an access of refused or more refused, naming the
+// feature, without a change to the repository.
+func testAFeatureRequired(t *testing.T, key string, refused access) {
+	t.Helper()
 	ctx := context.Background()
 	stub := newStubBackend()
 	if err := Init(ctx, stub, NoPassword()); err != nil {
@@ -795,7 +813,7 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 	}
 
 	h := Handle{Type: ConfigFile, Name: featuresName}
-	if err := repo.putSealed(ctx, h, []byte(`{"required":[],"required_to_write":["packv2"]}`)); err != nil {
+	if err := repo.putSealed(ctx, h, []byte(`{"required":[],"`+key+`":["packv2"]}`)); err != nil {
 		t.Fatal(err)
 	}
 	if again, err := Open(ctx, stub, NoPassword()); err != nil {
@@ -807,43 +825,46 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 	one := SnapshotFilter{IDs: []SnapshotID{snap.ID}}
 	ops := []struct {
 		name   string
-		writes bool
+		access access
 		run    func() error
 	}{
-		{"ID", false, func() error { _ = repo.ID(); return nil }},
-		{"Snapshots", false, func() error { _, err := repo.Snapshots(ctx, SnapshotFilter{}); return err }},
-		{"Snapshot", false, func() error { _, err := repo.Snapshot(ctx, snap.ID); return err }},
-		{"Locks", false, func() error { _, err := repo.Locks(ctx); return err }},
-		{"Info", false, func() error { _, err := repo.Info(ctx); return err }},
-		{"Info exact", false, func() error { _, err := repo.Info(ctx, WithInfoExact()); return err }},
-		{"Restore", false, func() error { _, err := repo.Restore(ctx, snap.ID, nopSink{}); return err }},
-		{"Export", false, func() error { return repo.Export(ctx, snap.ID, io.Discard) }},
-		{"Verify", false, func() error { _, err := repo.Verify(ctx, snap.ID); return err }},
-		{"Check", false, func() error { _, err := repo.Check(ctx); return err }},
-		{"Walk", false, func() error { return repo.Walk(ctx, snap.ID, func(FileInfo) error { return nil }) }},
-		{"OpenReader", false, func() error {
+		{"ID", accessRead, func() error { _ = repo.ID(); return nil }},
+		{"Snapshots", accessRead, func() error { _, err := repo.Snapshots(ctx, SnapshotFilter{}); return err }},
+		{"Snapshot", accessRead, func() error { _, err := repo.Snapshot(ctx, snap.ID); return err }},
+		{"Locks", accessRead, func() error { _, err := repo.Locks(ctx); return err }},
+		{"Info", accessRead, func() error { _, err := repo.Info(ctx); return err }},
+		{"Info exact", accessRead, func() error { _, err := repo.Info(ctx, WithInfoExact()); return err }},
+		{"Restore", accessRead, func() error { _, err := repo.Restore(ctx, snap.ID, nopSink{}); return err }},
+		{"Export", accessRead, func() error { return repo.Export(ctx, snap.ID, io.Discard) }},
+		{"Verify", accessRead, func() error { _, err := repo.Verify(ctx, snap.ID); return err }},
+		{"Check", accessRead, func() error { _, err := repo.Check(ctx); return err }},
+		{"Walk", accessRead, func() error { return repo.Walk(ctx, snap.ID, func(FileInfo) error { return nil }) }},
+		{"OpenReader", accessRead, func() error {
 			rd, err := repo.OpenReader(ctx)
 			if err == nil {
 				err = rd.Close()
 			}
 			return err
 		}},
-		{"Forget dry run", false, func() error {
+		{"Forget dry run", accessRead, func() error {
 			_, err := repo.Forget(ctx, ForgetPolicy{}, one, WithForgetDryRun())
 			return err
 		}},
-		{"Prune dry run", false, func() error { _, err := repo.Prune(ctx, WithPruneDryRun()); return err }},
-		{"Backup", true, func() error {
+		{"Prune dry run", accessRead, func() error { _, err := repo.Prune(ctx, WithPruneDryRun()); return err }},
+		{"Backup", accessWrite, func() error {
 			_, err := repo.Backup(ctx, NewStreamSource("f", bytes.NewReader(content)))
 			return err
 		}},
-		{"Import", true, func() error { _, err := repo.Import(ctx, bytes.NewReader(archive.Bytes())); return err }},
-		{"Forget", true, func() error { _, err := repo.Forget(ctx, ForgetPolicy{}, one); return err }},
-		{"Prune", true, func() error { _, err := repo.Prune(ctx); return err }},
-		{"RebuildIndex", true, func() error { _, err := repo.RebuildIndex(ctx); return err }},
-		{"ChangePassword", true, func() error { return repo.ChangePassword(ctx, NewPassword("pw")) }},
-		{"Unlock", true, func() error { _, err := repo.Unlock(ctx); return err }},
-		{"Unlock force", true, func() error { _, err := repo.Unlock(ctx, WithForce()); return err }},
+		{"Import", accessWrite, func() error {
+			_, err := repo.Import(ctx, bytes.NewReader(archive.Bytes()))
+			return err
+		}},
+		{"Forget", accessRemove, func() error { _, err := repo.Forget(ctx, ForgetPolicy{}, one); return err }},
+		{"Prune", accessRemove, func() error { _, err := repo.Prune(ctx); return err }},
+		{"RebuildIndex", accessRemove, func() error { _, err := repo.RebuildIndex(ctx); return err }},
+		{"ChangePassword", accessWrite, func() error { return repo.ChangePassword(ctx, NewPassword("pw")) }},
+		{"Unlock", accessRemove, func() error { _, err := repo.Unlock(ctx); return err }},
+		{"Unlock force", accessRemove, func() error { _, err := repo.Unlock(ctx, WithForce()); return err }},
 	}
 
 	listed := map[string]bool{"Close": true}
@@ -853,7 +874,7 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 	}
 	for typ, i := reflect.TypeFor[*Repository](), 0; i < typ.NumMethod(); i++ {
 		if name := typ.Method(i).Name; !listed[name] {
-			t.Errorf("Repository.%s is not in the table: say whether it writes", name)
+			t.Errorf("Repository.%s is not in the table: say whether it writes or removes", name)
 		}
 	}
 
@@ -862,24 +883,24 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 		defer stub.mu.Unlock()
 		return maps.Clone(stub.objects)
 	}
-	want := objects()
-	run := func(t *testing.T) {
-		t.Helper()
-		for _, op := range ops {
-			err := op.run()
-			switch {
-			case !op.writes && err != nil:
-				t.Errorf("%s = %v, want it to run", op.name, err)
-			case op.writes && (!errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), "packv2") ||
-				!strings.Contains(err.Error(), "writing")):
-				t.Errorf("%s = %v, want ErrUnsupportedFormat naming the feature", op.name, err)
-			}
-			if !maps.EqualFunc(want, objects(), bytes.Equal) {
-				t.Fatalf("%s changed the repository, or left its lock", op.name)
-			}
+	verb := "removing"
+	if refused == accessWrite {
+		verb = "writing"
+	}
+	for _, op := range ops {
+		want := objects()
+		err := op.run()
+		switch {
+		case op.access < refused && err != nil:
+			t.Errorf("%s = %v, want it to run", op.name, err)
+		case op.access >= refused && (!errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), "packv2") ||
+			!strings.Contains(err.Error(), verb)):
+			t.Errorf("%s = %v, want ErrUnsupportedFormat naming the feature", op.name, err)
+		}
+		if (op.access == accessRead || op.access >= refused) && !maps.EqualFunc(want, objects(), bytes.Equal) {
+			t.Fatalf("%s changed the repository, or left its lock", op.name)
 		}
 	}
-	run(t)
 
 	// With a data pack gone, an operation that loads the data index would
 	// store the lost-pack marker. It is none of the locks, so it stays out.
@@ -895,7 +916,15 @@ func TestAFeatureRequiredToWrite(t *testing.T) {
 	if lost == 0 {
 		t.Fatal("the repository holds no data pack")
 	}
-	want = objects()
+	if refused == accessRemove {
+		// It adds a marker and removes nothing, and only a prune drops it.
+		_, _ = repo.Check(ctx)
+		if !repo.lostPacksMarked(ctx) {
+			t.Fatal("Check stored no lost-pack marker in a repository that requires a feature only to remove")
+		}
+		return
+	}
+	want := objects()
 	for _, name := range []string{"Info exact", "Prune dry run", "Check", "Verify"} {
 		for _, op := range ops {
 			if op.name != name {

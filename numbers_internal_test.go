@@ -83,7 +83,7 @@ func TestLockWithIDsAbove31BitsConflicts(t *testing.T) {
 	}
 
 	for _, exclusive := range []bool{false, true} {
-		if _, _, err := repo.acquire(ctx, exclusive, true); !errors.Is(err, ErrRepoLocked) {
+		if _, _, err := repo.acquire(ctx, exclusive, accessWrite); !errors.Is(err, ErrRepoLocked) {
 			t.Errorf("acquire(exclusive=%v) = %v, want ErrRepoLocked", exclusive, err)
 		}
 	}

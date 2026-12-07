@@ -282,6 +282,7 @@ such an object and never reports it as damaged.
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name in `required_to_write`, in an operation that writes | features |
+| a name in `required_to_remove`, in an operation that removes | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
 | both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
@@ -600,12 +601,14 @@ When a lock is stale, and how locks are taken, refreshed, and released, is in
 `config/features` is a sealed JSON object. It's optional, and a repository without it requires
 nothing. No build of version 1 writes it. A later release writes it when it changes what a whole
 repository means: a name in `required` makes every earlier build refuse that repository, a name
-in `required_to_write` leaves it to an earlier build to read.
+in `required_to_write` leaves it to an earlier build to read, and a name in `required_to_remove`
+leaves it to an earlier build to read and to add to.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
 | `required` | array of strings | no | the features a build must know to open the repository |
 | `required_to_write` | array of strings | yes | the features a build must know to write to the repository |
+| `required_to_remove` | array of strings | yes | the features a build must know to remove from the repository |
 
 - A name in `required` that the build doesn't know refuses the repository with
   `ErrUnsupportedFormat`. Version 1 knows no name, so any name refuses.
@@ -616,8 +619,15 @@ in `required_to_write` leaves it to an earlier build to read.
   and a dry run of forget or prune, and it leaves the [lost-pack marker](#lost-pack-marker)
   unstored when one of them finds data lost. The column "Writes" under
   [Which lock an operation takes](#which-lock-an-operation-takes) lists every operation.
-- A name counts the same in both lists: a build knows a feature or it doesn't. A name in
-  `required` needs no entry in `required_to_write`.
+- A build that doesn't know a name in `required_to_remove` removes no snapshot, pack, index
+  object, or lock of others. It refuses forget, by ID and by policy, prune, repair index, and
+  unlock, `--force` included, with `ErrUnsupportedFormat`. It still runs every operation that
+  only adds or replaces: backup, import, and key passwd, and every operation that
+  `required_to_write` leaves running. It stores the lost-pack marker as usual, which only prune
+  removes. The column "Writes" names these operations "removes".
+- A name counts the same in every list: a build knows a feature or it doesn't. A name in
+  `required` needs no entry in the other two, a name in `required_to_write` none in
+  `required_to_remove`.
 - The object has no other key, and no object of the format has a place for keys that a reader
   passes over: a reader refuses every key it has no field for, see
   [What a reader refuses](#what-a-reader-refuses). What an earlier build need not understand goes
@@ -866,10 +876,10 @@ Durations are spelled as in [Config](#config).
 | forget with `--dry-run` | shared | no |
 | mount | shared, until it's unmounted | no |
 | debug node | shared | no |
-| forget | exclusive | yes |
-| prune | exclusive | yes |
+| forget | exclusive | removes |
+| prune | exclusive | removes |
 | prune with `--dry-run` | exclusive | no |
-| repair index | exclusive | yes |
+| repair index | exclusive | removes |
 | key passwd | exclusive | yes |
 | info with `--exact` | exclusive | no |
 
@@ -878,10 +888,11 @@ Durations are spelled as in [Config](#config).
 the exclusive lock for the forget, releases it, and takes it again for the prune.
 
 "Writes" says whether the operation stores, replaces, or removes an object other than its own
-lock, which decides whether a feature in `required_to_write` stops it, see
-[Features](#features). The lost-pack marker doesn't count: an operation with "no" stores it when
-it finds data lost, and leaves it out where it may not write. Of the operations without a lock,
-`init` and `unlock` write.
+lock, which decides whether a feature in `required_to_write` stops it, and "removes" whether it
+removes a snapshot, a pack, an index object, or a lock of others, which decides whether a feature
+in `required_to_remove` stops it too, see [Features](#features). The lost-pack marker doesn't
+count: an operation with "no" stores it when it finds data lost, and leaves it out where it may
+not write. Of the operations without a lock, `init` writes and `unlock` removes.
 
 Prune needs the exclusive lock because it deletes every pack that no index lists and every blob
 that no snapshot references. A backup that runs has both: packs it has stored before the index
@@ -1184,6 +1195,7 @@ repository beside every other.
 | a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
 | a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
+| a name in `required_to_remove` of `features` | reads the repository, backs up and imports into it, and removes no snapshot, pack, index object, or lock of others |
 
 - A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
   added only where earlier builds have to stop. What they may ignore goes into the three places
@@ -1206,7 +1218,9 @@ repository beside every other.
   either goes under a new format byte on the sealed table or object, or behind a feature.
 - A feature is for a change to what the whole repository means, where refusing single objects
   isn't enough: `required` when an earlier build would misread what it restores,
-  `required_to_write` when it would only write wrongly. A change to the envelope of a sealed
+  `required_to_write` when it would only write wrongly, `required_to_remove` when it would only
+  remove wrongly, a snapshot a later build keeps from forget or a blob prune can't see is
+  referenced. A change to the envelope of a sealed
   object is one for `required`. The build that turns a feature on stores `features` under the
   exclusive lock, before the first object that depends on it.
 - The config never changes: its bytes are written once and the master key seals their hash. A

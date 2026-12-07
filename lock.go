@@ -322,18 +322,19 @@ type repoLock struct {
 
 // acquire takes a lock of the requested class and returns it together with a
 // context that is cancelled when refreshing fails for lockRefreshTimeout.
-// writes says whether the operation stores, replaces or removes anything but
-// this lock: one that does is refused in a repository whose features object
-// names a feature to write that this build does not know, one that does not
-// runs there, and checkLock refuses what it tries to store after all.
+// a says what the operation does beside taking this lock: one that writes is
+// refused in a repository whose features object names a feature to write that
+// this build does not know, one that removes also where it names such a
+// feature to remove. One that only reads runs there, and checkLock refuses
+// what it tries to store after all.
 //
 // The protocol is list, put, wait, list again: the second listing catches a
 // writer whose Put was not yet visible during the first, and both sides then
 // back off, so no pair of conflicting locks survives.
-func (r *Repository) acquire(ctx context.Context, exclusive, writes bool) (context.Context, *repoLock, error) {
+func (r *Repository) acquire(ctx context.Context, exclusive bool, a access) (context.Context, *repoLock, error) {
 	deadline := r.now().Add(r.lockWait)
 	for attempt := 0; ; attempt++ {
-		lockCtx, l, err := r.tryAcquire(ctx, exclusive, writes)
+		lockCtx, l, err := r.tryAcquire(ctx, exclusive, a)
 		if err == nil {
 			return lockCtx, l, nil
 		}
@@ -381,7 +382,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func (r *Repository) lockNow() time.Time { return r.now().Round(0) }
 
 func (r *Repository) tryAcquire(
-	ctx context.Context, exclusive, writes bool,
+	ctx context.Context, exclusive bool, a access,
 ) (context.Context, *repoLock, error) {
 	now := r.lockNow()
 
@@ -430,9 +431,9 @@ func (r *Repository) tryAcquire(
 	// A build that turns a feature on stores the features object under the
 	// exclusive lock, so a read after the second listing sees it: a handle
 	// that stays open learns of it here, not only in Open.
-	noWrite, err := checkFeatures(ctx, r.backend, r.codec, r.key)
-	if err == nil && writes {
-		err = noWrite
+	gate, err := checkFeatures(ctx, r.backend, r.codec, r.key)
+	if err == nil {
+		err = gate.refuse(a)
 	}
 	if err != nil {
 		r.dropLock(ctx, name, exclusive)
@@ -448,7 +449,7 @@ func (r *Repository) tryAcquire(
 	l := &repoLock{
 		repo: r, name: name, exclusive: exclusive, obj: obj, timeout: lockRefreshTimeout,
 		ctx: lockCtx, cancel: cancel, done: make(chan struct{}), expired: make(chan struct{}),
-		stored: stored, started: started, noWrite: noWrite,
+		stored: stored, started: started, noWrite: gate.write,
 	}
 	go l.keepAlive(lockCtx)
 	go l.watch(lockCheckInterval)
@@ -654,14 +655,14 @@ func WithForce() UnlockOption { return func(c *unlockConfig) { c.force = true } 
 //
 // It removes the locks of others, so it reads the features object first and
 // removes nothing when the repository requires a feature this build does not
-// know, to write or at all.
+// know, to remove, to write or at all.
 func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {
 		o(cfg)
 	}
-	noWrite, err := checkFeatures(ctx, r.backend, r.codec, r.key)
-	if err = cmp.Or(err, noWrite); err != nil {
+	gate, err := checkFeatures(ctx, r.backend, r.codec, r.key)
+	if err = cmp.Or(err, gate.refuse(accessRemove)); err != nil {
 		return 0, err
 	}
 
