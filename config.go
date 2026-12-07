@@ -82,7 +82,7 @@ func (g featureGate) refuse(a access) error {
 	case accessRead:
 		return nil
 	}
-	return nil
+	panic(fmt.Sprintf("ark: access %d has no feature gate", a))
 }
 
 // checkFeatures reads the features object, when there is one, and refuses a

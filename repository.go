@@ -791,7 +791,7 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	result := &CheckResult{SnapshotsChecked: len(ids)}
 	for _, name := range unreadable {
 		result.Warnings = append(result.Warnings,
-			fmt.Sprintf("lock %s does not open and is ignored, Unlock with WithForce removes it", name))
+			fmt.Sprintf("lock %s does not open and is ignored, Unlock with WithForce removes it unless a feature this build does not know refuses that", name))
 	}
 	if l, ok := r.backend.(Leftovers); ok {
 		locks := LockFile.String() + "/"

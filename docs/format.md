@@ -624,7 +624,9 @@ leaves it to an earlier build to read and to add to.
   unlock, `--force` included, with `ErrUnsupportedFormat`. It still runs every operation that
   only adds or replaces: backup, import, and key passwd, and every operation that
   `required_to_write` leaves running. It stores the lost-pack marker as usual, which only prune
-  removes. The column "Writes" names these operations "removes".
+  removes. The column "Writes" names these operations "removes". A lock it doesn't read, which a
+  later build left behind, stops its backups too, until a build that knows the feature removes
+  it with `ark unlock --force`.
 - A name counts the same in every list: a build knows a feature or it doesn't. A name in
   `required` needs no entry in the other two, a name in `required_to_write` none in
   `required_to_remove`.
@@ -1219,10 +1221,10 @@ repository beside every other.
 - A feature is for a change to what the whole repository means, where refusing single objects
   isn't enough: `required` when an earlier build would misread what it restores,
   `required_to_write` when it would only write wrongly, `required_to_remove` when it would only
-  remove wrongly, a snapshot a later build keeps from forget or a blob prune can't see is
-  referenced. A change to the envelope of a sealed
-  object is one for `required`. The build that turns a feature on stores `features` under the
-  exclusive lock, before the first object that depends on it.
+  remove wrongly, such as a snapshot a later build keeps from forget or a blob referenced where
+  prune can't see it. A change to the envelope of a sealed object is one for `required`. The
+  build that turns a feature on stores `features` under the exclusive lock, before the first
+  object that depends on it.
 - The config never changes: its bytes are written once and the master key seals their hash. A
   key added to it exists only in a repository created with it, which every earlier build refuses.
 

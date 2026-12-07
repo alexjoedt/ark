@@ -205,7 +205,8 @@ func (r *Repository) loadLocks(ctx context.Context) (
 			continue // released since the listing
 		case errors.Is(err, ErrUnsupportedFormat) && refused == nil:
 			refused = fmt.Errorf(
-				"%w; a forced unlock removes it with every other lock, so no operation of any build may be running",
+				"%w; a forced unlock removes it with every other lock, so no operation of any build may be running; "+
+					"where the features object names one this build does not know, only a build that knows it may unlock",
 				err,
 			)
 			fallthrough
@@ -391,7 +392,12 @@ func (r *Repository) tryAcquire(
 		return nil, nil, err
 	}
 	for _, name := range unreadable {
-		r.logger.WarnContext(ctx, "ignoring a lock that does not open, Unlock with WithForce removes it", "lock", name)
+		r.logger.WarnContext(
+			ctx,
+			"ignoring a lock that does not open, Unlock with WithForce removes it unless a feature this build does not know refuses that",
+			"lock",
+			name,
+		)
 	}
 	if held := conflict(locks, "", exclusive, now); held != nil {
 		err := lockedError(held[0], now)

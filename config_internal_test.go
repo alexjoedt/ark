@@ -897,8 +897,12 @@ func testAFeatureRequired(t *testing.T, key string, refused access) {
 			!strings.Contains(err.Error(), verb)):
 			t.Errorf("%s = %v, want ErrUnsupportedFormat naming the feature", op.name, err)
 		}
-		if (op.access == accessRead || op.access >= refused) && !maps.EqualFunc(want, objects(), bytes.Equal) {
+		changed := !maps.EqualFunc(want, objects(), bytes.Equal)
+		if (op.access == accessRead || op.access >= refused) && changed {
 			t.Fatalf("%s changed the repository, or left its lock", op.name)
+		}
+		if op.access == accessWrite && op.access < refused && !changed {
+			t.Errorf("%s stored nothing, want it to write as in any repository", op.name)
 		}
 	}
 
@@ -918,7 +922,9 @@ func testAFeatureRequired(t *testing.T, key string, refused access) {
 	}
 	if refused == accessRemove {
 		// It adds a marker and removes nothing, and only a prune drops it.
-		_, _ = repo.Check(ctx)
+		if _, err := repo.Check(ctx); err != nil {
+			t.Fatalf("Check = %v, want the loss in its result", err)
+		}
 		if !repo.lostPacksMarked(ctx) {
 			t.Fatal("Check stored no lost-pack marker in a repository that requires a feature only to remove")
 		}

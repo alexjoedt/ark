@@ -84,8 +84,8 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
 
 A later release has three classes for a change to a whole repository and has to pick:
 `required` when an older build would misread what it restores, `required_to_write` when it would
-only write wrongly, `required_to_remove` when it would only remove wrongly. A change to how a single object reads is still a new format byte or a new
-version of that object.
+only write wrongly, `required_to_remove` when it would only remove wrongly. A change to how a
+single object reads is still a new format byte or a new version of that object.
 
 A build of another implementation has to classify each of its operations the same way. The
 table in `docs/format.md` under "Which lock an operation takes" lists ark's.
@@ -95,7 +95,10 @@ repository as soon as a later build has stored a snapshot in it, and every archi
 exported. The promise starts with v1.1.0.
 
 An older build cannot remove a stale lock in a repository that requires a feature to write or to
-remove. The build that turned the feature on can.
+remove. The build that turned the feature on can. A lock that the older build does not read, which
+a later build left behind when it crashed, never counts as stale and stops every operation of the
+older build, the backups that `required_to_remove` leaves it included, until a build that knows
+the feature runs a forced unlock. The error and the warning about such a lock say so.
 
 `writer` is not authenticated beyond the manifest's own tag, and whoever holds the key can
 write any string. It is a hint for support, not a fact a reader may act on.

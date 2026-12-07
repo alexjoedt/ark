@@ -55,7 +55,9 @@ object format byte, a file type, a JSON key, or an object that doesn't decode.
   instead of skipping it.
 - If the message names a lock, a newer release holds it or left it behind. `ark unlock --force`
   removes it together with every other lock. Run it only when no ark command of any release is
-  using the repository. `ark unlock` alone leaves such a lock and prints the same message.
+  using the repository. `ark unlock` alone leaves such a lock and prints the same message. If the
+  repository requires a feature your release doesn't know, the unlock is refused too: run it
+  with the newer release.
 - If the message names a snapshot that doesn't decode and the newer release doesn't read it
   either, `ark forget <id>` removes the snapshot.
 
