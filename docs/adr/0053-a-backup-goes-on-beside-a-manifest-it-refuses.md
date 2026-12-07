@@ -8,8 +8,9 @@ Date: 2026-12-07
 The format page said a manifest that a reader refuses stops every operation that reads it. Beside
 a manifest with a key the build has no field for, `snapshots`, `find`, `info`, `check`, `prune` and
 policy forget stopped, and `backup` stored a snapshot without `parent_id` and exited 0. Import,
-`forget <other id>`, repair index, `key passwd`, restore, `ls`, export and `verify` of other IDs
-ran too. Nothing was lost, but every file is read again at each such backup, and the freeze would
+`forget <other id>`, repair index, `key passwd`, and restore, `ls`, export and `verify` of another
+snapshot by its full id ran too; a prefix stops, because resolving it lists the manifests. Nothing
+was lost, but every file is read again at each such backup, and the freeze would
 make whatever the first release does permanent.
 
 ## Decision
@@ -28,4 +29,9 @@ per operation what stops and what runs.
 
 A repository with one later manifest stays writable for earlier builds, at the price of full reads
 until the manifest is forgotten or the build is replaced. Exit 7 makes a script notice. Pinned by
-`TestOperationsBesideARefusedManifest`, one case per operation.
+`TestOperationsBesideARefusedManifest`, one case per kind of refused manifest, each covering every
+operation.
+
+The backup treats every failed lookup of the parent this way, not only a refused manifest: when
+listing the manifests fails at the backend, it also reads every file again, stores the snapshot
+without a parent, warns and exits 7. The warning carries the error, which tells the two apart.

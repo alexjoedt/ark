@@ -17,13 +17,16 @@ Refused with `ErrUnsupportedFormat`, naming the key, before any KDF run:
 
 - A `time`, `memory`, `threads` or `salt` in a `kdf: none` key file, where a writer stores none.
 - A config `id` that is not lowercase hex of the length `Init` writes.
-- A key file `key` above 970 hex characters. A writer stores 694 to 970, since the key is
-  compressed and the fraction varies; there is no lower bound, a short key fails at unseal.
+- A key file `key` above 970 hex characters. That is the most a writer of version 1 stores: a
+  master key that did not compress, with nine fractional digits in `created` and no `label`. It
+  stores fewer when the key compresses or the fraction is shorter. The bound counts a `label`
+  too, so a master key with one must still seal to 970 characters or fewer, and one that already
+  fills them has room for none. There is no lower bound, a short key fails at unseal.
 
 Kept, and stated on the format pages as unchecked:
 
-- Any `repository_id` in a master key, and a config `id` that differs from it: `config_hash`
-  binds them.
+- Any non-empty `repository_id` in a master key, and a config `id` that differs from it:
+  `config_hash` binds them.
 - A `0x02` object with an empty payload.
 - A chunk longer than `max`, which binds the writer of this repository only.
 
