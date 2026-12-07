@@ -1009,9 +1009,9 @@ func TestManifestNamesItsWriter(t *testing.T) {
 	}
 }
 
-// A master key with a key of a later build never reaches this check through
-// Open: such a key file is longer than a writer of version 1 stores and is
-// passed over for that. The master key still refuses it by name.
+// A master key with a key of a later build is refused by name. Open reaches
+// this check only for a key file that stays inside the bound on its length,
+// so the check is the backstop for one a later build kept short.
 func TestMasterKeyRefusesWhatItHasNoFieldFor(t *testing.T) {
 	blob, err := json.Marshal(newMasterKey("id"))
 	if err != nil {
@@ -1023,7 +1023,7 @@ func TestMasterKeyRefusesWhatItHasNoFieldFor(t *testing.T) {
 	}{
 		"a later key":  {bytes.Replace(blob, []byte(`{`), []byte(`{"later":true,`), 1), `"later"`},
 		"a label":      {bytes.Replace(blob, []byte(`{`), []byte(`{"label":"x",`), 1), `"label"`},
-		"another type": {bytes.Replace(blob, []byte(`"created":"`), []byte(`"created":1,"created":"`), 1), "cannot unmarshal"},
+		"another type": {editJSON(t, blob, func(f map[string]json.RawMessage) { f["created"] = json.RawMessage(`1`) }), "cannot unmarshal"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var mk masterKey
