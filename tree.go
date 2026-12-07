@@ -188,11 +188,13 @@ func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 	if err := checkEntryPath(fi.Path); err != nil {
 		return fi, err
 	}
-	_, uidOK := id32(fi.UID)
-	_, gidOK := id32(fi.GID)
-	if storedType(fi.Type) && (!uidOK || !gidOK) {
-		return fi, fmt.Errorf("the source yielded %q with uid %d or gid %d, which does not fit 32 bits",
-			fi.Path, fi.UID, fi.GID)
+	if storedType(fi.Type) {
+		if _, ok := id32(fi.UID); !ok {
+			return fi, fmt.Errorf("the source yielded %q with uid %d, which does not fit 32 bits", fi.Path, fi.UID)
+		}
+		if _, ok := id32(fi.GID); !ok {
+			return fi, fmt.Errorf("the source yielded %q with gid %d, which does not fit 32 bits", fi.Path, fi.GID)
+		}
 	}
 	norm := normEntryPath(fi.Path)
 	if norm == "" {

@@ -343,15 +343,17 @@ func TestBackupRefusesAnOwnerBeyond32BitsBeforeStoringAnything(t *testing.T) {
 	if strconv.IntSize < 64 {
 		t.Skip("an int of 32 bits cannot hold the id")
 	}
-	big := 1 << 32
+	bits := 32 // not a constant: 1 << 32 does not compile where int has 32 bits
+	big := 1 << bits
 	for name, src := range map[string]ownerSource{"uid": {uid: big}, "gid": {gid: big}} {
 		src.opened = new(bool)
 		b := &putCountingBackend{Backend: arkmem.New(), puts: map[ark.HandleType]int{}}
 		repo := openRepo(t, b)
 		b.take()
 		_, err := repo.Backup(context.Background(), src)
-		if err == nil || !strings.Contains(err.Error(), "data.txt") || !strings.Contains(err.Error(), "32 bits") {
-			t.Errorf("%s: Backup = %v, want an error naming data.txt and 32 bits", name, err)
+		want := `"data.txt" with ` + name + " " + strconv.Itoa(big) + ", which does not fit 32 bits"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: Backup = %v, want an error with %q", name, err, want)
 		}
 		if *src.opened {
 			t.Errorf("%s: the file was read before the entry was refused", name)
