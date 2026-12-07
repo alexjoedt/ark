@@ -506,9 +506,32 @@ func TestSnapshotThatDoesNotOpenKeepsItsDirectory(t *testing.T) {
 		t.Errorf("mode %o ino %d mtime %d, want a directory 755, ino 7 and mtime %d",
 			attr.Mode, attr.Ino, attr.Mtime, created.Unix())
 	}
+	if size, errno := n.Listxattr(context.Background(), nil); size != 0 || errno != 0 {
+		t.Errorf("Listxattr = %d, %v, want an empty list", size, errno)
+	}
+	if _, errno := n.Getxattr(context.Background(), "user.ark", nil); errno != syscall.Errno(fuse.ENOATTR) {
+		t.Errorf("Getxattr = %v, want ENOATTR", errno)
+	}
 	below := &snapNode{snap: missing, name: "f", root: 7}
 	if errno := below.Getattr(context.Background(), nil, &attr); errno == 0 {
 		t.Error("Getattr below a snapshot that does not open = 0, want an error")
+	}
+	if _, errno := below.Listxattr(context.Background(), nil); errno == 0 {
+		t.Error("Listxattr below a snapshot that does not open = 0, want an error")
+	}
+}
+
+func TestXattrReplyRefusesWhatLinuxCannotRead(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the limit is Linux's")
+	}
+	for _, size := range []int{0, 1 << 20} {
+		if n, errno := xattrReply(make([]byte, size), make([]byte, xattrSizeMax+1)); n != 0 || errno != syscall.E2BIG {
+			t.Errorf("buffer of %d: %d, %v, want E2BIG", size, n, errno)
+		}
+	}
+	if n, errno := xattrReply(nil, make([]byte, xattrSizeMax)); n != xattrSizeMax || errno != syscall.ERANGE {
+		t.Errorf("a value of the limit: %d, %v, want its length and ERANGE", n, errno)
 	}
 }
 

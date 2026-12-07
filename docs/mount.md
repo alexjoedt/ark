@@ -102,8 +102,13 @@ leave fifos out, for example with `find -type f`.
 
 A file name that isn't valid UTF-8 shows up under the bytes the snapshot stores, so you can list,
 read, and copy it like any other file. The extended attributes a snapshot stores show up as well:
-`getfattr -d` lists them and `cp -a` carries them along. A hardlink shows its target's attributes.
-The mount is read-only, so setting an attribute fails.
+`getfattr -d -m -` lists them and `cp -a` carries them along. Plain `getfattr -d` shows only the
+`user.` ones. A hardlink shows its target's attributes. The mount is read-only, so setting an
+attribute fails. On Linux, a value or a list of names longer than 64 KiB can't be read through the
+mount: the kernel hands out no more, and reading it fails with "Argument list too long".
+
+ark mounts with `nosuid` on Linux, so a setuid bit or a file capability a snapshot stores gives a
+program run from the mount no privilege on your machine.
 
 ## Details: the directory of a snapshot
 

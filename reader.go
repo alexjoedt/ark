@@ -143,7 +143,9 @@ func (rd *Reader) FS(snapshotID SnapshotID) (*SnapshotFS, error) {
 // Reader.FS. Names are io/fs paths relative to the snapshot root, "." for
 // the root itself, except that an element may hold bytes that are not valid
 // UTF-8, as a stored name may: such an entry is listed and opened under its
-// stored bytes.
+// stored bytes. The helpers of io/fs that check a name themselves with
+// [fs.ValidPath], such as [fs.Sub], still refuse such a name; call the
+// methods of SnapshotFS for it.
 //
 // Every entry's FileInfo carries mode, size and modification time from the
 // snapshot, and Sys returns the entry as an ark.FileInfo, with Path set to
