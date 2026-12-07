@@ -1,6 +1,7 @@
 package ark
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,13 +138,14 @@ func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string)
 			return nil, fmt.Errorf("tree: the source yielded %q more than once", path.Join(dir, name))
 		}
 	}
+	shown := cmp.Or(dir, ".") // the root, as a source names it
 	data, err := encodeTreeNode(&node)
 	if err != nil {
-		return nil, fmt.Errorf("tree: directory %q: %w", dir, err)
+		return nil, fmt.Errorf("tree: directory %q: %w", shown, err)
 	}
 	if !sealedBlobFits(int64(len(data)) + sealOverhead) {
 		return nil, fmt.Errorf("tree: directory %q: its node is %d bytes, over the limit of %d bytes for a stored blob",
-			dir, len(data), maxSealedBlob-sealOverhead)
+			shown, len(data), maxSealedBlob-sealOverhead)
 	}
 	return data, nil
 }

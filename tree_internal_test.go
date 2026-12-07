@@ -259,6 +259,10 @@ func TestMarshalTreeNodeRefusesANodeOverTheBlobLimit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `directory "d"`) || !strings.Contains(err.Error(), want) {
 		t.Errorf("marshalTreeNode = %v, want an error naming directory d and %q", err, want)
 	}
+	_, err = marshalTreeNode("", []fileEntry{{Path: "f", Type: FileTypeRegular}}, nil)
+	if err == nil || !strings.Contains(err.Error(), `directory "."`) {
+		t.Errorf("marshalTreeNode of the root = %v, want an error naming directory .", err)
+	}
 }
 
 // TestMarshalTreeNodeRefusesANameTwice: a node holds a name once, whatever

@@ -273,11 +273,11 @@ reader takes it for a root node.
 - A time outside 1677-09-21 to 2262-04-11 is stored as the nearest bound. An mtime before it is
   stored as `-9223372036854775807`, one above the lowest value, which as mtime means no mtime.
 - A node is one blob, and the writer refuses a node that, uncompressed and sealed, would be 4 GiB or
-  more, naming the directory, before it stores the node. The ceiling is per directory: a node holds the chunk lists of every file of its directory. A chunk ref takes about
-  35 bytes, its 32-byte id and a length of about 3, so a directory holds about 122 million chunks,
-  which is about 117 TiB of content at the default average chunk of 1 MiB and about 1.8 TiB at
-  16 KiB. The ceiling falls with the
-  `avg` the repository was created with.
+  more, naming the directory, before it stores the node. The ceiling is per directory: a node holds
+  the chunk lists of every file of its directory. A chunk ref takes about 35 bytes, its 32-byte id
+  and a length of about 3, so a directory holds about 122 million chunks, which is about 117 TiB of
+  content at the default average chunk of 1 MiB and about 1.8 TiB at 16 KiB. The ceiling falls with
+  the `avg` the repository was created with.
 - Chunk lists are stored inline. A file of 1 TiB has about a million chunks, so a backup that
   changes such a file, or another entry in its directory, stores a node of about 37 MB again.
 - A name, a target, an xattr and an extra pair have no limit of their own in the node.
