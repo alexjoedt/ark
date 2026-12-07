@@ -50,6 +50,10 @@ refuses the objects that use it, or the whole repository, and never misreads the
 release may add, and what an older one does with each addition, is in
 [How version 1 grows](format.md#how-version-1-grows).
 
+A later format version doesn't end that. Every later release, of any major version, still lists,
+restores, exports and checks a repository of version 1, but backs up only into its own format.
+To keep backing up after such a release, export the repository and import it into a new one.
+
 Dependency versions, including the Docker SDK, aren't covered.
 
 ## Why not v1.0.0

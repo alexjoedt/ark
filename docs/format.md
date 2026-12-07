@@ -13,15 +13,17 @@ Fixed inputs and outputs for the wrap key, sealing, names, packs, and index obje
 
 The `config` object carries `version`.
 
-- A build opens only its own version. It refuses any other with `ErrUnsupportedFormat`; the
-  message names the version found and the version the build reads.
+- A build opens its own version and every earlier one from version 1 on. It refuses a later
+  version with `ErrUnsupportedFormat`; the message names the version found and the version the
+  build reads.
 - Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
   1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
   unless the user turns it on.
 - A later release changes version 1 only in ways an earlier build refuses, never reads, or
   carries without giving it a meaning, see [How version 1 grows](#how-version-1-grows). Anything
   else is another format version.
-- ark doesn't migrate an older format. Create a new repository with `ark init` and back up again.
+- A later format version reads version 1 for good, but writes only itself (ADR 0051). Moving a
+  repository to it is an export and an import into a new repository.
 
 ## Errors
 
@@ -1134,7 +1136,8 @@ doesn't require that: a table opens from the tail of its pack (see [Packs](#pack
 
 ## How version 1 grows
 
-ark migrates no repository, so a format version 2 would be a new repository for every user.
+A format version 2 would still read version 1 but store only into new repositories, so every
+user who goes on backing up would move to one.
 Version 1 therefore grows in place, and only by the moves below. Each is something a `v1.1.0`
 build refuses with `ErrUnsupportedFormat`, never reads, or carries without giving it a meaning,
 so an earlier build never misreads, repairs, or deletes what a later one stored.
