@@ -65,20 +65,14 @@ type kdfParams struct {
 var defaultKDF = kdfParams{Time: 3, Memory: 64 * 1024, Threads: 4}
 
 // newKDF returns the parameters a password change writes: those of the key
-// file that opened the repository when none of them is below the defaults,
-// else the defaults. A user who raised them keeps them, and one who lowered
-// them, or had none, gets today's defaults. A key file that can no longer be
-// read counts as none: the change goes on with the defaults.
-func (r *Repository) newKDF(ctx context.Context) kdfParams {
-	kf, err := readKeyFile(ctx, r.backend, r.keyName)
-	if err != nil || kf.KDF != kdfArgon2id {
+// file that opened the repository, as Open read them, when none of them is
+// below the defaults, else the defaults. A user who raised them keeps them,
+// and one who lowered them, or had none, gets today's defaults.
+func (r *Repository) newKDF() kdfParams {
+	if r.kdf.Time < defaultKDF.Time || r.kdf.Memory < defaultKDF.Memory || r.kdf.Threads < defaultKDF.Threads {
 		return defaultKDF
 	}
-	own := kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}
-	if own.Time < defaultKDF.Time || own.Memory < defaultKDF.Memory || own.Threads < defaultKDF.Threads {
-		return defaultKDF
-	}
-	return own
+	return r.kdf
 }
 
 // maxKDFMemory and maxKDFTime cap the work a key file may ask for, so a
@@ -212,7 +206,8 @@ var errStopList = errors.New("stop listing")
 
 // loadMasterKey tries the key files in listing order and returns the master
 // key of the first that opens under pw and is bound to the config bytes data,
-// with the name of that key file. Nothing but the key files is read.
+// with the name and the argon2id parameters of that key file, zero for one
+// without a password. Nothing but the key files is read.
 //
 // It reads the header of up to maxKeyObjects key files and refuses a
 // repository that holds more. A key file this build does not read is passed
@@ -233,7 +228,7 @@ func loadMasterKey(
 	codec *objectCodec,
 	data []byte,
 	pw Password,
-) (*masterKey, string, error) {
+) (*masterKey, string, kdfParams, error) {
 	var names []string
 	err := b.List(ctx, KeyFile, func(info BlobInfo) error {
 		names = append(names, info.Name)
@@ -243,10 +238,10 @@ func loadMasterKey(
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStopList) {
-		return nil, "", fmt.Errorf("ark: failed to list key files: %w", err)
+		return nil, "", kdfParams{}, fmt.Errorf("ark: failed to list key files: %w", err)
 	}
 	if len(names) > maxKeyObjects {
-		return nil, "", fmt.Errorf("%w: the repository holds more than %d key files",
+		return nil, "", kdfParams{}, fmt.Errorf("%w: the repository holds more than %d key files",
 			ErrUnsupportedFormat, maxKeyObjects)
 	}
 
@@ -279,7 +274,7 @@ func loadMasterKey(
 			continue
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, "", kdfParams{}, err
 		}
 		switch {
 		case kf.KDF == kdfNone && !pw.none:
@@ -305,7 +300,7 @@ func loadMasterKey(
 		case err != nil:
 			failed = true
 		case mk.ConfigHash == hash:
-			return mk, name, nil
+			return mk, name, kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}, nil
 		case mk.ConfigHash == "":
 			unbound = fmt.Errorf("%w: key file %s has no config binding", ErrCorruptConfig, name)
 		case mk.RepositoryID == stored.ID:
@@ -330,14 +325,14 @@ func loadMasterKey(
 	case mismatch != nil:
 		err = mismatch
 	case unsupported != nil:
-		return nil, "", unsupported
+		return nil, "", kdfParams{}, unsupported
 	default:
-		return nil, "", fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
+		return nil, "", kdfParams{}, fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
 	// A changed config or a key without a binding is the whole cause: the
 	// password opened that key file, and no other key file changes it.
 	if changed != nil || unbound != nil {
-		return nil, "", err
+		return nil, "", kdfParams{}, err
 	}
 	if untried {
 		err = fmt.Errorf("%w; only the first %d key files were tried, key files left out: %d",
@@ -346,7 +341,7 @@ func loadMasterKey(
 	if skipped > 0 {
 		err = fmt.Errorf("%w; key files that this build does not read were passed over: %d", err, skipped)
 	}
-	return nil, "", err
+	return nil, "", kdfParams{}, err
 }
 
 // kdfKeyFiles returns how many of the key files names Open runs argon2id

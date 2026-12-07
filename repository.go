@@ -91,6 +91,7 @@ type Repository struct {
 	id      string         // repository id from the config object
 	key     *masterKey     // unsealed from the key file Open matched
 	keyName string         // name of that key file
+	kdf     kdfParams      // argon2id parameters of that key file, zero for none
 	chunker chunker.Config // chunker parameters of the config, keyed from key
 
 	// prefetchBytes is the floor of the restore prefetch budget, zero for the
@@ -163,7 +164,7 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		return nil, err
 	}
 	codec := newObjectCodec()
-	key, keyName, err := loadMasterKey(ctx, b, codec, data, pw)
+	key, keyName, kdf, err := loadMasterKey(ctx, b, codec, data, pw)
 	if err != nil {
 		codec.Close()
 		return nil, err
@@ -193,6 +194,7 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		id:          rc.ID,
 		key:         key,
 		keyName:     keyName,
+		kdf:         kdf,
 		chunker:     cc,
 	}, nil
 }
@@ -248,7 +250,8 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 				runs, maxKDFRuns)
 		}
 	}
-	name, err := putKeyFileWith(ctx, r.backend, r.codec, r.key, pw, r.newKDF(ctx))
+	kdf := r.newKDF()
+	name, err := putKeyFileWith(ctx, r.backend, r.codec, r.key, pw, kdf)
 	if err != nil {
 		return err
 	}
@@ -269,6 +272,10 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 		)
 	}
 	r.keyName = name
+	if pw.none {
+		kdf = kdfParams{}
+	}
+	r.kdf = kdf
 	return nil
 }
 

@@ -35,7 +35,8 @@ func storedKDF(t *testing.T, b Backend) kdfParams {
 
 // A password change writes the parameters of the key file that opened when
 // none of them is below the defaults, so a raised cost survives it, and the
-// defaults when one is below, so a lowered cost does not.
+// defaults when one is below, so a lowered cost does not. A second change on
+// the same Repository starts from the key file the first one wrote.
 func TestChangePasswordKeepsRaisedKDFParameters(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct{ stored, defaults, want kdfParams }{
@@ -64,11 +65,13 @@ func TestChangePasswordKeepsRaisedKDFParameters(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer repo.Close()
-			if err := repo.ChangePassword(ctx, NewPassword("new")); err != nil {
-				t.Fatal(err)
-			}
-			if got := storedKDF(t, b); got != tc.want {
-				t.Errorf("key file after ChangePassword = %+v, want %+v", got, tc.want)
+			for _, pw := range []string{"new", "newer"} {
+				if err := repo.ChangePassword(ctx, NewPassword(pw)); err != nil {
+					t.Fatal(err)
+				}
+				if got := storedKDF(t, b); got != tc.want {
+					t.Errorf("key file after ChangePassword to %q = %+v, want %+v", pw, got, tc.want)
+				}
 			}
 		})
 	}
