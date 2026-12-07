@@ -582,10 +582,12 @@ func TestBackupKeepsAFileWithAClampedTimeUnchanged(t *testing.T) {
 	files := func() map[string]statFile {
 		late := time.Date(2300, 1, 2, 3, 4, 5, 0, time.UTC)
 		early := time.Date(1600, 1, 2, 3, 4, 5, 0, time.UTC)
+		// The ctime is what the kernel set at the last write, long ago.
+		ctime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 		return map[string]statFile{
-			"late.txt":  {content: "late", mtime: late, ctime: late, inode: 1},
-			"early.txt": {content: "early", mtime: early, ctime: early, inode: 2},
-			"grown.txt": {content: "grown", mtime: late, ctime: late, inode: 3},
+			"late.txt":  {content: "late", mtime: late, ctime: ctime, inode: 1},
+			"early.txt": {content: "early", mtime: early, ctime: ctime, inode: 2},
+			"grown.txt": {content: "grown", mtime: late, ctime: ctime, inode: 3},
 		}
 	}
 	if _, err := repo.Backup(ctx, newStatSource("app", files())); err != nil {
@@ -606,6 +608,42 @@ func TestBackupKeepsAFileWithAClampedTimeUnchanged(t *testing.T) {
 	}
 	if snap.Stats.FilesUnchanged != 2 {
 		t.Errorf("FilesUnchanged = %d, want 2", snap.Stats.FilesUnchanged)
+	}
+	checkRestore(t, repo, snap.ID, second)
+}
+
+// A clamped mtime stands for every time beyond its bound, so it is no
+// evidence that a file kept its content: without a ctime and an inode, or
+// with a ctime in the tick the parent read the file in, the file is read.
+func TestBackupRereadsAFileWhoseClampedTimeProvesNothing(t *testing.T) {
+	ctx := context.Background()
+	repo := openRepo(t, arkmem.New())
+	late := time.Date(2300, 1, 2, 3, 4, 5, 0, time.UTC)
+	early := time.Date(1600, 1, 2, 3, 4, 5, 0, time.UTC)
+	now := time.Now()
+	if _, err := repo.Backup(ctx, newStatSource("app", map[string]statFile{
+		"late.bin":  {content: "old", mtime: late},
+		"early.bin": {content: "old", mtime: early},
+		"same.bin":  {content: "old", mtime: late},
+		"racy.bin":  {content: "old", mtime: late, ctime: now, inode: 4},
+	})); err != nil {
+		t.Fatalf("first backup: %v", err)
+	}
+
+	second := map[string]statFile{
+		"late.bin":  {content: "new", mtime: late.AddDate(100, 0, 0)},
+		"early.bin": {content: "new", mtime: early.AddDate(-100, 0, 0)},
+		"same.bin":  {content: "new", mtime: late},
+		"racy.bin":  {content: "new", mtime: late, ctime: now, inode: 4},
+	}
+	src := newStatSource("app", second)
+	snap, err := repo.Backup(ctx, src)
+	if err != nil {
+		t.Fatalf("second backup: %v", err)
+	}
+	want := []string{"early.bin", "late.bin", "racy.bin", "same.bin"}
+	if got := src.opened(); !slices.Equal(got, want) {
+		t.Errorf("opened %v, want %v", got, want)
 	}
 	checkRestore(t, repo, snap.ID, second)
 }
