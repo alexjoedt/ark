@@ -38,7 +38,10 @@ of two snapshots of one instant every run counts the same one as the newer.
 ## Consequences
 
 A forget by policy loads the tree index under the lock it
-already holds. A snapshot that lost a tree below its root, or a chunk, is still counted like any
+already holds. When the index does not load, the run fails and removes nothing, a dry run too:
+going on would count every snapshot again, which is the behaviour this decision ends
+(`TestForgetPolicyStopsWhenTheTreeIndexDoesNotLoad`). A snapshot that lost a tree below its root,
+or a chunk, is still counted like any
 other: only `ark check` finds those. `TestForgetPolicyPassesOverASnapshotWithoutItsTree` pins the
 rule for a dry run and a real one, `TestForgetWarnsAboutASnapshotWithoutItsTree` the warning.
 

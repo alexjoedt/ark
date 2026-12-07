@@ -434,6 +434,10 @@ type ForgetResult struct {
 	// policy saw them, and all are kept, so each is in Keep too: Check says
 	// what is missing, and naming the ID to Forget removes one. It is nil
 	// when there is none, and when Forget removes named IDs without a policy.
+	//
+	// Only the root tree is looked up. A snapshot whose root tree is stored
+	// and that lost a tree below it, or a chunk, is not listed and counts in
+	// the rules like any other; only Check finds it.
 	MissingTree []*Snapshot
 }
 

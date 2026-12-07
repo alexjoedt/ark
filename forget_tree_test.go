@@ -2,7 +2,9 @@ package ark_test
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +72,46 @@ func TestForgetPolicyPassesOverASnapshotWithoutItsTree(t *testing.T) {
 	}
 	if got := ids(left); !slices.Equal(got, []ark.SnapshotID{damaged, whole}) {
 		t.Errorf("after the forget the repository lists %v, want %v", got, []ark.SnapshotID{damaged, whole})
+	}
+}
+
+// listFails fails every List of one handle type.
+type listFails struct {
+	ark.Backend
+	typ ark.HandleType
+}
+
+func (b listFails) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobInfo) error) error {
+	if t == b.typ {
+		return errInjected
+	}
+	return b.Backend.List(ctx, t, fn)
+}
+
+// TestForgetPolicyStopsWhenTheTreeIndexDoesNotLoad: without the index no rule
+// can tell which snapshot restores, so a policy run fails, a dry run too, and
+// removes nothing.
+func TestForgetPolicyStopsWhenTheTreeIndexDoesNotLoad(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	repo := openRepo(t, b)
+	for _, content := range []string{"one", "two"} {
+		if _, err := repo.Backup(ctx, stubSource{name: "app", content: content}); err != nil {
+			t.Fatalf("Backup: %v", err)
+		}
+	}
+	for _, opts := range [][]ark.ForgetOption{{ark.WithForgetDryRun()}, nil} {
+		failing := openOn(t, listFails{Backend: b, typ: ark.TreePackFile})
+		_, err := failing.Forget(ctx, ark.ForgetPolicy{KeepLast: 1}, ark.SnapshotFilter{}, opts...)
+		if !errors.Is(err, errInjected) || !strings.Contains(err.Error(), "tree index") {
+			t.Fatalf("Forget = %v, want %v naming the tree index", err, errInjected)
+		}
+	}
+	left, err := openOn(t, b).Snapshots(ctx, ark.SnapshotFilter{})
+	if err != nil {
+		t.Fatalf("Snapshots: %v", err)
+	}
+	if len(left) != 2 {
+		t.Errorf("after the failed forget the repository lists %d snapshots, want 2", len(left))
 	}
 }

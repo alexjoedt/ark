@@ -166,6 +166,13 @@ restores is the newest one to the rules. Its one reason in `KeepReasons` is
 `ForgetResult.MissingTree` lists these snapshots, newest first. Each of them is in `Keep` too.
 `Check` reports what is missing. `Forget` with the ID and no policy removes one.
 
+`Forget` looks up the root tree only. A snapshot whose root tree is stored and that lost a tree
+below it, or a chunk, isn't in `MissingTree`: the rules count it like any other, and only `Check`
+finds it.
+
+The lookup reads the tree index. When the index doesn't load, `Forget` with a policy returns the
+error and removes nothing, in a dry run too. `Forget` with IDs and no policy doesn't read it.
+
 ## Snapshots of one time
 
 Of two snapshots with the same `CreatedAt`, every rule counts the one with the larger ID as the

@@ -293,6 +293,10 @@ ark keeps it all the same, and leaves it out of every rule, as it does with a sn
 
 `ark check` says what is missing, and [Check reports problems](troubleshooting.md#check-reports-problems) says how to get it back. To remove the snapshot, name its ID: `ark forget <id>`.
 
+ark looks only at the tree a snapshot starts at. A snapshot that lost a directory further down, or file data, still counts in the rules like any other, so run `ark check` before a forget when the storage may have lost something.
+
+Finding these snapshots means reading the tree index. When the index can't be read, a policy run stops with the error and removes nothing, with `--dry-run` too. `ark forget <id>` doesn't read it.
+
 ark looks only at the tree a snapshot starts at. A snapshot that lost a directory further down, or a chunk, is counted like any other. `ark check` finds those.
 
 ## Snapshots taken at the same time
