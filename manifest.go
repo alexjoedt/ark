@@ -370,6 +370,20 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 	return nil
 }
 
+// otherManifestVersion returns the version the JSON object data states, "0"
+// for none, when it is not this build's. other is false for this build's
+// version and for data whose version does not read.
+func otherManifestVersion(data []byte) (v string, other bool) {
+	var stated struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) != nil ||
+		string(stated.Version) == strconv.Itoa(manifestVersion) {
+		return "", false
+	}
+	return cmp.Or(string(stated.Version), "0"), true
+}
+
 // errManifestUndecodable marks, beside ErrUnsupportedFormat, a manifest whose
 // tag verifies and whose JSON does not decode, unless it states a version
 // other than this build's or has a key this build does not know. With one
@@ -407,13 +421,9 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	// So only a manifest that states this build's version can be one that
 	// does not decode, which a Forget by id deletes unread. One that states
 	// none has version 0.
-	var stated struct {
-		Version json.RawMessage `json:"version"`
-	}
-	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) == nil &&
-		string(stated.Version) != strconv.Itoa(manifestVersion) {
+	if v, other := otherManifestVersion(data); other {
 		return nil, fmt.Errorf("snapshot %s: %w: manifest has version %s, this build reads version %d",
-			id, ErrUnsupportedFormat, cmp.Or(string(stated.Version), "0"), manifestVersion)
+			id, ErrUnsupportedFormat, v, manifestVersion)
 	}
 	var m manifest
 	if err := decodeStrict("manifest", data, &m); err != nil {

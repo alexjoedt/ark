@@ -37,7 +37,7 @@ The first stable release will be `v1.1.0`. From then on:
 | repository format | every 1.x release reads what any earlier 1.x release wrote, and writes nothing that an earlier one refuses unless you turn it on; an older release refuses what it doesn't know with `ErrUnsupportedFormat` |
 | CLI flags | keep their meaning |
 | `--json` output | only gains fields |
-| `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it |
+| `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
 
 The API promise covers the exported API of `ark`, `arkfs`, `arkglob`, `arklocal`, `arksftp`,
 `arkuri`, `arkmem`, `arktest`, `chunker`, and `arkdocker`.

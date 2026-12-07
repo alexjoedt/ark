@@ -298,14 +298,21 @@ func TestReadersKeepNoZone(t *testing.T) {
 // next heading of the same or a higher level outside a fenced code block.
 func formatSection(t *testing.T, heading string) string {
 	t.Helper()
-	data, err := os.ReadFile("docs/format.md")
+	return pageSection(t, "docs/format.md", heading)
+}
+
+// pageSection returns the part of the docs page under heading, as
+// formatSection does for the format page.
+func pageSection(t *testing.T, page, heading string) string {
+	t.Helper()
+	data, err := os.ReadFile(page)
 	if err != nil {
-		t.Fatalf("read docs/format.md: %v", err)
+		t.Fatalf("read %s: %v", page, err)
 	}
 	level := heading[:strings.IndexByte(heading, ' ')+1]
 	_, rest, ok := strings.Cut(string(data), "\n"+heading+"\n")
 	if !ok {
-		t.Fatalf("docs/format.md has no heading %q", heading)
+		t.Fatalf("%s has no heading %q", page, heading)
 	}
 	fenced := false
 	for i := 0; i < len(rest); {

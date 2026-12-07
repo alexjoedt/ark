@@ -396,7 +396,9 @@ func TestDecodeStrict(t *testing.T) {
 func TestArchiveMetadataIsDecodedStrictly(t *testing.T) {
 	for in, names := range map[string]string{
 		`{"version":1,"source_name":"app"}`:             "",
-		`{"id":"01ab","source":{"volume":"pgdata"}}`:    `the archive metadata has the key "source"`,
+		`{"version":1,"source":{"volume":"pgdata"}}`:    `the archive metadata has the key "source"`,
+		`{"id":"01ab","source":{"volume":"pgdata"}}`:    "manifest version 0",
+		`{"version":2,"stats":{"total_files":"all"}}`:   "manifest version 2",
 		`{"version":1,"later":true}`:                    `the archive metadata has the key "later"`,
 		`{"version":1,"stats":{"later":1}}`:             `the archive metadata has the key "later"`,
 		`{"version":1,"stats":{"compression_ratio":0}}`: `the archive metadata has the key "compression_ratio"`,

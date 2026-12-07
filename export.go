@@ -21,6 +21,7 @@ import (
 // The export archive is part of the v1 promise: an uncompressed tar stream,
 // the metadata first, every entry under data/, readable by any tar tool
 // without ark. Callers who want it compressed wrap the writer themselves.
+// docs/format/archive.md specifies it.
 const (
 	exportMetadataName = "metadata.json"
 	exportDataPrefix   = "data/"
@@ -248,6 +249,9 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 
 		switch {
 		case header.Name == exportMetadataName:
+			if m != nil {
+				return nil, fmt.Errorf("import: the archive holds a second %s", exportMetadataName)
+			}
 			// Export indents the manifest, which takes a few times the bytes
 			// of the stored form checkFits judges.
 			data, err := readAtMost(tr, "the archive metadata", 4*maxManifestObject)
@@ -378,8 +382,17 @@ func maybeGunzip(reader io.Reader) (io.Reader, func(), error) {
 
 // parseArchiveMetadata reads the archive's metadata entry, a manifest. It is
 // read as strictly as a stored one: the import stores it, and a key it
-// dropped on the way would be gone for every later reader.
+// dropped on the way would be gone for every later reader. Only what a later
+// build may write is ErrUnsupportedFormat, judged in the order loadManifest
+// judges it: another version, whatever else the object holds, then a key
+// this build does not know. The archive carries no tag, so anything else that
+// does not read is a damaged archive or one no writer of version 1 made.
 func parseArchiveMetadata(data []byte) (*manifest, error) {
+	if v, other := otherManifestVersion(data); other {
+		// Saved as is, it would be a manifest no reader loads.
+		return nil, fmt.Errorf("import: %w: the archive metadata has manifest version %s, this build reads version %d",
+			ErrUnsupportedFormat, v, manifestVersion)
+	}
 	var m manifest
 	if err := decodeStrict("the archive metadata", data, &m); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
@@ -387,17 +400,12 @@ func parseArchiveMetadata(data []byte) (*manifest, error) {
 		}
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
-	if m.Version != manifestVersion {
-		// Saved as is, it would be a manifest no reader loads.
-		return nil, fmt.Errorf("import: %w: the archive metadata has manifest version %d, this build reads version %d",
-			ErrUnsupportedFormat, m.Version, manifestVersion)
-	}
 	if err := m.Stats.validate(); err != nil {
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
 	loaded, err := m.withStrings(loadedString)
 	if err != nil {
-		return nil, fmt.Errorf("import: %w: the archive metadata: %w", ErrUnsupportedFormat, err)
+		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
 	return loaded, nil
 }

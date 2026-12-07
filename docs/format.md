@@ -28,7 +28,8 @@ The `config` object carries `version`.
   carries without giving it a meaning, see [How version 1 grows](#how-version-1-grows). Anything
   else is another format version.
 - A later format version reads version 1 for good, but writes only itself (ADR 0051). Moving a
-  repository to it is an export and an import into a new repository.
+  repository to it is an export and an import into a new repository, through the
+  [Export archive](format/archive.md).
 
 ## Errors
 
