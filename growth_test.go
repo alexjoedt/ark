@@ -70,9 +70,10 @@ func growthRepo(
 	)
 
 	planted = map[string][]byte{
-		"later/object":  []byte("an object in a namespace of a later build"),
-		"config/stats":  []byte(`{"a":"file beside the config"}`),
-		"keys/" + "k0k": []byte(`{"version":3,"kdf":"none","key":"00"}`),
+		"later/object":    []byte("an object in a namespace of a later build"),
+		"config/stats":    []byte(`{"a":"file beside the config"}`),
+		"lostpacks/later": []byte("an object beside the lost-pack marker"),
+		"keys/" + "k0k":   []byte(`{"version":3,"kdf":"none","key":"00"}`),
 	}
 	for name, body := range planted {
 		path := filepath.Join(dir, name)
@@ -156,6 +157,14 @@ func TestGrowthTableRowsSurvive(t *testing.T) {
 				t.Fatalf("Open beside a key file of a later build: %v", err)
 			}
 			defer again.Close()
+			info, err := again.Info(ctx)
+			if err != nil {
+				t.Fatalf("Info: %v", err)
+			}
+			if want := dirBytes(t, dir, "config") + dirBytes(t, dir, "lostpacks"); info.Stored.Other != want {
+				t.Errorf("Info counts %d bytes of other objects, want %d: those in config/ and lostpacks/",
+					info.Stored.Other, want)
+			}
 			snaps, err := again.Snapshots(ctx, ark.SnapshotFilter{Labels: map[string]string{"ark/later": "yes"}})
 			if err != nil || !slices.ContainsFunc(snaps, func(s *ark.Snapshot) bool { return s.ID == second.ID }) {
 				t.Errorf(
@@ -176,6 +185,24 @@ func TestGrowthTableRowsSurvive(t *testing.T) {
 			}
 		})
 	}
+}
+
+// dirBytes is the size of the files in the namespace sub of the repository at dir.
+func dirBytes(t *testing.T, dir, sub string) int64 {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, sub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	for _, e := range entries {
+		fi, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += fi.Size()
+	}
+	return n
 }
 
 // TestLabelUnderArkSurvivesListFilterExportImport: version 1 keeps a label under
