@@ -48,6 +48,7 @@ res, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.S
 | `Remove` | the snapshots that were removed, or would be in a dry run |
 | `KeepReasons` | per kept snapshot ID, every rule that selected it, such as `daily snapshot` or `within 30d` |
 | `Future` | the kept snapshots that are dated in the future, see below |
+| `MissingTree` | the kept snapshots whose root tree isn't stored, see below |
 
 ## Rules
 
@@ -154,6 +155,29 @@ No rule sees such a snapshot:
 `ForgetResult.Future` lists these snapshots, newest first, so a program can warn about them as
 `ark forget` does. Each of them is in `Keep` too. `Future` is nil when there is none, and when
 `Forget` removes named IDs without a policy, which removes such a snapshot like any other.
+
+## Snapshots whose tree is missing
+
+A snapshot whose root tree no index lists in a stored pack restores nothing. `Forget` with a policy
+keeps it and shows it to no rule, like a snapshot dated in the future: the newest snapshot that
+restores is the newest one to the rules. Its one reason in `KeepReasons` is
+`tree missing, run check`, and it doesn't count as the snapshot that keeps its series.
+
+`ForgetResult.MissingTree` lists these snapshots, newest first. Each of them is in `Keep` too.
+`Check` reports what is missing. `Forget` with the ID and no policy removes one.
+
+`Forget` looks up the root tree only. A snapshot whose root tree is stored and that lost a tree
+below it, or a chunk, isn't in `MissingTree`: the rules count it like any other, and only `Check`
+finds it.
+
+The lookup reads the tree index. When the index doesn't load, `Forget` with a policy returns the
+error and removes nothing, in a dry run too. `Forget` with IDs and no policy doesn't read it.
+
+## Snapshots of one time
+
+Of two snapshots with the same `CreatedAt`, every rule counts the one with the larger ID as the
+newer, whatever order the backend lists them in. Two runs over the same snapshots keep the same
+ones.
 
 ## Next steps
 

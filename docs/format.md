@@ -224,7 +224,7 @@ ark reads more than that, because it decodes with Go's `encoding/json`:
 - a key left out that isn't optional: the field keeps its zero value too, which is the empty
   string, 0, `false`, an object of zero values, or the time `0001-01-01T00:00:00Z`. Where a rule
   of this page refuses that value, the object is refused: a `version` of 0, an empty `kdf`, a
-  chunker size of 0, a master key without `data_key`. Otherwise the object reads, and the zero
+  chunker size of 0. Otherwise the object reads, and the zero
   value counts where the key is used: a key file without `key` doesn't open and is
   `ErrWrongPassword` (see [Key file](#key-file)), a master key without `config_hash` fails `Open`
   with `ErrCorruptConfig` (see [Master key](#master-key)), and a lock without `time` carries the
@@ -279,8 +279,8 @@ such an object and never reports it as damaged.
 
 | Input | Where |
 |---|---|
-| a format byte other than `0x02` or `0x03`, on an object whose tag verifies | every sealed object |
-| a key the reader has no field for | every JSON object on this page |
+| a format byte other than `0x02` or `0x03`, on an object whose tag verifies | every sealed object but the `key` of a key file |
+| a key the reader has no field for | every JSON object on this page but the master key |
 | a `version` from 0 to 4294967295 other than 1 | config, manifest |
 | a `version` from 0 to 4294967295 other than 2 | key file |
 | a `kdf` other than `argon2id` or `none` | key file |
@@ -293,7 +293,6 @@ such an object and never reports it as damaged.
 | a lock above 65536 bytes, a manifest above 1048576 bytes, or an index object above 67108864 bytes, stored or decompressed | lock, manifest, index object |
 | more than 1000 objects in `keys/` | repository |
 | no object in `keys/` | repository |
-| a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name in `required_to_write`, in an operation that writes | features |
 | a name in `required_to_remove`, in an operation that removes | features |
@@ -305,6 +304,12 @@ such an object and never reports it as damaged.
   in a way its [stored form](#stored-form-of-a-string) doesn't allow, or data follows its JSON
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
+  A key file is plain JSON, so damage can leave one like that as well: the class stays, and the
+  message says the key file may be damaged. A changed byte in its `key` fails like a wrong
+  password, and the message of `ErrWrongPassword` names a damaged key file beside it.
+- What a key file's `key` seals is the exception to every rule above. A reader judges none of it
+  apart from the password: whatever keeps it from being a master key the reader uses is
+  `ErrWrongPassword`, see [Master key](#master-key).
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
   namespace, for example `ErrCorruptManifest`. An object stored above its maximum is the
   exception: a reader refuses it by its size, before it checks the tag, see
@@ -529,8 +534,23 @@ The JSON inside a key file's `key`. Every key file of a repository seals the sam
 ark checks nothing more of `repository_id`: any non-empty string opens, also one that differs from
 the config's `id`, and `config_hash` is what binds the key to the config.
 
-A master key whose tag doesn't verify is `ErrWrongPassword`. One that opens with a `config_hash`
-that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorruptConfig`.
+A master key whose tag doesn't verify is `ErrWrongPassword`, and so is one whose tag verifies
+over something a reader doesn't use as a master key:
+
+- a format byte other than `0x02` or `0x03`
+- a zstd frame or JSON that doesn't decode, or a key the reader has no field for
+- a `data_key`, `id_key`, or `chunker_seed` that is missing or 64 zeros, or an empty
+  `repository_id`
+
+The error and its message are the same in every case. The wrap key comes from a password, and
+whoever can store a key file can seal anything under a password they guess, or under several at
+once, because the tag of XChaCha20-Poly1305 doesn't commit to its key. An error of its own for
+what lies behind a tag that verified would tell them the password is among their guesses. So a
+later build never changes the master key in place: it stores a later kind of key file, which a
+reader tells by the plain header, see [How version 1 grows](#how-version-1-grows).
+
+A master key a reader does use, with a `config_hash` that is empty or isn't the hash of the
+config bytes, fails `Open` with `ErrCorruptConfig`.
 
 ### Manifest
 
@@ -1231,9 +1251,9 @@ repository beside every other.
 
 | Move | What an earlier build does |
 |---|---|
-| a key added to a JSON object, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
-| a later kind of key file: a key, another `version`, another `kdf` | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
-| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type. On a blob it goes with `required_to_write`: the index holds no format byte, so a backup of version 1 finds the blob by its name, references it unread, and then can't restore its own snapshot |
+| a key added to a JSON object other than the master key, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
+| a later kind of key file: a key, another `version`, another `kdf`. A later master key or another format byte on it comes as one of these, since a reader reports whatever a `key` seals as a wrong password | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
+| a format byte other than `0x02` and `0x03` on a sealed object other than the `key` of a key file | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type. On a blob it goes with `required_to_write`: the index holds no format byte, so a backup of version 1 finds the blob by its name, references it unread, and then can't restore its own snapshot |
 | a type byte, a flag bit from bit 3 to bit 7, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
 | a pair in the extra field of a tree entry | keeps it with the entry byte for byte, gives it no meaning, and shows it to nobody: a restore, an export, a listing, and a mount hand out the entry without it, see [Extra field](format/tree-node.md#extra-field) |
 | a namespace beside the ones under [Layout](#layout), or an object under another name in `config/` or `lostpacks/` | never reads it, and forget, prune, repair index, and `key passwd` leave it alone; `ark info` counts the bytes of an object in `config/` or `lostpacks/` |

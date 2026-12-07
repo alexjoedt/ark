@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,7 +141,11 @@ func (rd *Reader) FS(snapshotID SnapshotID) (*SnapshotFS, error) {
 
 // SnapshotFS is the read-only file system of one snapshot, from
 // Reader.FS. Names are io/fs paths relative to the snapshot root, "." for
-// the root itself.
+// the root itself, except that an element may hold bytes that are not valid
+// UTF-8, as a stored name may: such an entry is listed and opened under its
+// stored bytes. The helpers of io/fs that check a name themselves with
+// [fs.ValidPath], such as [fs.Sub], still refuse such a name; call the
+// methods of SnapshotFS for it.
 //
 // Every entry's FileInfo carries mode, size and modification time from the
 // snapshot, and Sys returns the entry as an ark.FileInfo, with Path set to
@@ -219,7 +224,7 @@ func (s *SnapshotFS) ReadLink(name string) (string, error) {
 
 // ReadDir returns the entries of the named directory, sorted by name.
 func (s *SnapshotFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	if !fs.ValidPath(name) {
+	if !validPath(name) {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
 	}
 	if err := s.rd.enter(); err != nil {
@@ -238,7 +243,7 @@ func (s *SnapshotFS) ReadDir(name string) ([]fs.DirEntry, error) {
 
 // resolve returns the entry at name for the call op.
 func (s *SnapshotFS) resolve(op, name string) (*fsEntry, error) {
-	if !fs.ValidPath(name) {
+	if !validPath(name) {
 		return nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
 	if err := s.rd.enter(); err != nil {
@@ -252,7 +257,13 @@ func (s *SnapshotFS) resolve(op, name string) (*fsEntry, error) {
 	return e, nil
 }
 
-// find returns the entry at name, a valid io/fs path. The caller has entered.
+// validPath is [fs.ValidPath] without its UTF-8 check: a run of bytes that
+// are not UTF-8 counts as one ordinary character.
+func validPath(name string) bool {
+	return fs.ValidPath(strings.ToValidUTF8(name, "x"))
+}
+
+// find returns the entry at name, a valid path. The caller has entered.
 func (s *SnapshotFS) find(name string) (*fsEntry, error) {
 	if name == "." {
 		return &fsEntry{path: ".", te: s.root}, nil

@@ -1,6 +1,7 @@
 package ark
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -119,7 +120,9 @@ func (e treeEntry) fileInfo(path string) FileInfo {
 // bytes buildTree stores and the input of the node's name. Sorting here rather
 // than at every call site keeps the canonical form an invariant of the write
 // path. Two children of one name are an error: a node holds a name once, and
-// leaving one of them out would drop an entry the source yielded.
+// leaving one of them out would drop an entry the source yielded. A node too
+// long to be stored as one blob is refused here, naming dir, rather than by
+// the pack writer, which knows no directory.
 func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string) ([]byte, error) {
 	node := treeNode{Entries: make([]treeEntry, 0, len(children))}
 	for _, child := range children {
@@ -135,9 +138,14 @@ func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string)
 			return nil, fmt.Errorf("tree: the source yielded %q more than once", path.Join(dir, name))
 		}
 	}
+	shown := cmp.Or(dir, ".") // the root, as a source names it
 	data, err := encodeTreeNode(&node)
 	if err != nil {
-		return nil, fmt.Errorf("tree: directory %q: %w", dir, err)
+		return nil, fmt.Errorf("tree: directory %q: %w", shown, err)
+	}
+	if !sealedBlobFits(int64(len(data)) + sealOverhead) {
+		return nil, fmt.Errorf("tree: directory %q: its node is %d bytes, over the limit of %d bytes for a stored blob",
+			shown, len(data), maxSealedBlob-sealOverhead)
 	}
 	return data, nil
 }
@@ -181,6 +189,14 @@ func checkEntryPath(p string) error {
 func (s sourcePaths) add(fi FileInfo) (FileInfo, error) {
 	if err := checkEntryPath(fi.Path); err != nil {
 		return fi, err
+	}
+	if storedType(fi.Type) {
+		if _, ok := id32(fi.UID); !ok {
+			return fi, fmt.Errorf("the source yielded %q with uid %d, which does not fit 32 bits", fi.Path, fi.UID)
+		}
+		if _, ok := id32(fi.GID); !ok {
+			return fi, fmt.Errorf("the source yielded %q with gid %d, which does not fit 32 bits", fi.Path, fi.GID)
+		}
 	}
 	norm := normEntryPath(fi.Path)
 	if norm == "" {

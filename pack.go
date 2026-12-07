@@ -297,9 +297,13 @@ func newPackWriter(
 	}
 }
 
+// maxSealedBlob is the longest sealed blob a pack holds: the table records a
+// length in 4 bytes. A variable so a test needs no 4 GiB node.
+var maxSealedBlob int64 = math.MaxUint32
+
 // sealedBlobFits reports whether n bytes can be a sealed blob of a pack: at
 // least a seal, and a length the table records in 4 bytes.
-func sealedBlobFits(n int64) bool { return n >= sealOverhead && n <= math.MaxUint32 }
+func sealedBlobFits(n int64) bool { return n >= sealOverhead && n <= maxSealedBlob }
 
 // take puts a token into sem and fails without one once ctx ends, also when
 // ctx had ended before the call.

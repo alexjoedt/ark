@@ -51,6 +51,9 @@ object format byte, a file type, a JSON key, or an object that doesn't decode.
   repository.
   Your password isn't the problem. Read the repository with that build, or create a new
   repository and back up again.
+- If the message names a key file that doesn't decode and may be damaged, the file was cut,
+  emptied, or grew: storage damage, not a later release. Put the key file back from a copy of
+  the repository. Without it, nothing opens the repository unless it holds a second key file.
 - For anything else, use the newer release. An older release refuses what it doesn't know
   instead of skipping it.
 - If the message names a lock, a newer release holds it or left it behind. `ark unlock --force`
@@ -60,6 +63,13 @@ object format byte, a file type, a JSON key, or an object that doesn't decode.
   with the newer release.
 - If the message names a snapshot that doesn't decode and the newer release doesn't read it
   either, `ark forget <id>` removes the snapshot.
+
+### `repository config does not match its master key`
+
+The password opened a key file, but the `config` object isn't the one the repository was created
+with. The message says what ark saw: the config was changed or is damaged, it doesn't decode and
+may be cut short, or the key file belongs to another repository. Put `config` back from a copy of
+the repository. ark never rewrites it, so any copy made since `ark init` is right.
 
 ## Passwords
 
@@ -74,6 +84,10 @@ env | grep '^ARK_'           # without one
 
 A flag beats a profile, and a profile beats the environment, so an old `ARK_PASSWORD` in your
 shell doesn't override a `password-file` in a profile, but it does apply when nothing else is set.
+
+The message ends with `or a key file is damaged`: a key file with a changed byte fails exactly
+like a wrong password, and ark can't tell the two apart. If the password is right for certain, put
+the files under `keys/` back from a copy of the repository.
 
 A release up to `v0.4.1` can print this message for a repository that another release up to
 `v0.4.1` created, whatever the password. See [Versioning and compatibility](versioning.md).

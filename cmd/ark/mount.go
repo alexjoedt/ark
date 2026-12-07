@@ -96,8 +96,10 @@ func mountCommand() *cli.Command {
 			timeout := mountCacheTimeout
 			opts := []string{"ro"}
 			if runtime.GOOS == "linux" {
-				// A device node of a snapshot must never open the host's device.
-				opts = append(opts, "nodev")
+				// A device node of a snapshot must never open the host's device,
+				// and a setuid bit or a file capability of one must never give a
+				// program of the snapshot a privilege on the host.
+				opts = append(opts, "nodev", "nosuid")
 			}
 			srv, err := gofs.Mount(dir, root, &gofs.Options{
 				FsName:          "ark",
@@ -549,11 +551,13 @@ type snapNode struct {
 }
 
 var (
-	_ gofs.NodeLookuper   = (*snapNode)(nil)
-	_ gofs.NodeReaddirer  = (*snapNode)(nil)
-	_ gofs.NodeGetattrer  = (*snapNode)(nil)
-	_ gofs.NodeOpener     = (*snapNode)(nil)
-	_ gofs.NodeReadlinker = (*snapNode)(nil)
+	_ gofs.NodeLookuper    = (*snapNode)(nil)
+	_ gofs.NodeReaddirer   = (*snapNode)(nil)
+	_ gofs.NodeGetattrer   = (*snapNode)(nil)
+	_ gofs.NodeOpener      = (*snapNode)(nil)
+	_ gofs.NodeReadlinker  = (*snapNode)(nil)
+	_ gofs.NodeGetxattrer  = (*snapNode)(nil)
+	_ gofs.NodeListxattrer = (*snapNode)(nil)
 )
 
 func (n *snapNode) child(name string) string {
@@ -668,6 +672,62 @@ func (n *snapNode) Readlink(context.Context) ([]byte, syscall.Errno) {
 		return nil, errno(n.name, err)
 	}
 	return []byte(target), 0
+}
+
+// xattrs returns the extended attributes the entry stores, a hardlink's
+// target's in its place. The directory of a snapshot that does not open has
+// none, as Getattr serves it without a stored root.
+func (n *snapNode) xattrs() (map[string][]byte, syscall.Errno) {
+	info, _, err := n.stat(n.name)
+	if err != nil && n.name == "." {
+		return nil, 0
+	}
+	if err != nil {
+		return nil, errno(n.name, err)
+	}
+	fi, _ := info.Sys().(ark.FileInfo)
+	return fi.Xattrs, 0
+}
+
+func (n *snapNode) Getxattr(_ context.Context, attr string, dest []byte) (uint32, syscall.Errno) {
+	x, e := n.xattrs()
+	if e != 0 {
+		return 0, e
+	}
+	v, ok := x[attr]
+	if !ok {
+		return 0, syscall.Errno(fuse.ENOATTR)
+	}
+	return xattrReply(dest, v)
+}
+
+func (n *snapNode) Listxattr(_ context.Context, dest []byte) (uint32, syscall.Errno) {
+	x, e := n.xattrs()
+	if e != 0 {
+		return 0, e
+	}
+	var list []byte
+	for _, name := range slices.Sorted(maps.Keys(x)) {
+		list = append(append(list, name...), 0)
+	}
+	return xattrReply(dest, list)
+}
+
+// xattrSizeMax is the longest value and the longest name list Linux hands to
+// a caller (XATTR_SIZE_MAX, XATTR_LIST_MAX).
+const xattrSizeMax = 64 << 10
+
+// xattrReply answers a getxattr or a listxattr with v: its length when dest
+// is too short for it. Linux never offers more than xattrSizeMax, so a longer
+// v fails for good there instead of asking for a buffer no caller can bring.
+func xattrReply(dest, v []byte) (uint32, syscall.Errno) {
+	if runtime.GOOS == "linux" && len(v) > xattrSizeMax {
+		return 0, syscall.E2BIG
+	}
+	if len(dest) < len(v) {
+		return uint32(len(v)), syscall.ERANGE
+	}
+	return uint32(copy(dest, v)), 0
 }
 
 // snapFile is an open regular file of a snapshot.

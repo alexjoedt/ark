@@ -288,6 +288,84 @@ func TestKeyFileDoesNotOpenElsewhere(t *testing.T) {
 	})
 }
 
+// TestOpenNamesDamage pins that a damaged key file or config is named as
+// possible damage, in the error class it had before.
+func TestOpenNamesDamage(t *testing.T) {
+	pw := ark.NewPassword("secret")
+	flip := func(body []byte) []byte {
+		var kf map[string]any
+		_ = json.Unmarshal(body, &kf) // a body that does not decode panics below
+		key, _ := hex.DecodeString(kf["key"].(string))
+		key[len(key)/2] ^= 0x01
+		kf["key"] = hex.EncodeToString(key)
+		body, _ = json.Marshal(kf)
+		return body
+	}
+	cut := func(b []byte) []byte { return b[:len(b)/2] }
+	grow := func(b []byte) []byte { return append(b, b...) }
+	empty := func([]byte) []byte { return nil }
+	version := func(b []byte) []byte {
+		return []byte(strings.Replace(string(b), `"version":1`, `"version":0`, 1))
+	}
+	cases := map[string]struct {
+		typ    ark.HandleType
+		damage func([]byte) []byte
+		want   error
+		says   string
+	}{
+		"key file cut":       {ark.KeyFile, cut, ark.ErrUnsupportedFormat, "may be damaged"},
+		"key file grown":     {ark.KeyFile, grow, ark.ErrUnsupportedFormat, "may be damaged"},
+		"key file emptied":   {ark.KeyFile, empty, ark.ErrUnsupportedFormat, "may be damaged"},
+		"key file byte flip": {ark.KeyFile, flip, ark.ErrWrongPassword, "or a key file is damaged"},
+		"config cut":         {ark.ConfigFile, cut, ark.ErrCorruptConfig, "config does not decode, it may be damaged"},
+		"config byte flip":   {ark.ConfigFile, version, ark.ErrCorruptConfig, "or it is damaged"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := initRepo(t, pw)
+			object := "config"
+			if tc.typ == ark.KeyFile {
+				object, _ = onlyKeyFile(t, b)
+			}
+			putObject(t, b, tc.typ, object, tc.damage(readObject(t, b, tc.typ, object)))
+			_, err := ark.Open(context.Background(), b, pw)
+			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("Open = %v, want %v saying %q", err, tc.want, tc.says)
+			}
+			if errors.Is(tc.want, ark.ErrUnsupportedFormat) && !strings.Contains(err.Error(), object) {
+				t.Errorf("Open = %v, want the key file %s named", err, object)
+			}
+		})
+	}
+}
+
+// TestOpenNamesACutConfigBesideAnotherKeyFile: the password opened one key
+// file, so a config that does not decode is the cause, whatever the second
+// key file does with that password.
+func TestOpenNamesACutConfigBesideAnotherKeyFile(t *testing.T) {
+	ctx := context.Background()
+	b := &keyFaults{Backend: initRepo(t, ark.NewPassword("old"))}
+	repo, err := ark.Open(ctx, b, ark.NewPassword("old"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	b.failDelete = true
+	if err := repo.ChangePassword(ctx, ark.NewPassword("new")); err == nil {
+		t.Fatal("ChangePassword with a failing delete returned no error")
+	}
+	if n := len(keyFiles(t, b)); n != 2 {
+		t.Fatalf("repository has %d key files, want 2", n)
+	}
+	config := readObject(t, b, ark.ConfigFile, "config")
+	putObject(t, b, ark.ConfigFile, "config", config[:len(config)/2])
+	for _, pw := range []string{"old", "new"} {
+		_, err := ark.Open(ctx, b, ark.NewPassword(pw))
+		if !errors.Is(err, ark.ErrCorruptConfig) || !strings.Contains(err.Error(), "config does not decode") {
+			t.Errorf("Open with %q = %v, want %v naming a config that does not decode", pw, err, ark.ErrCorruptConfig)
+		}
+	}
+}
+
 // argonKey is a version 2 key file with a valid 16-byte salt and the given
 // JSON numbers, so that only the numbers can refuse it.
 func argonKey(time, memory, threads string) string {

@@ -170,9 +170,7 @@ func runForget(
 		if err != nil {
 			return fmt.Errorf("forget: %w", err)
 		}
-		for _, s := range res.Future {
-			warnFuture(p, s)
-		}
+		warnSetAside(p, res)
 		return printForget(cmd, res)
 	}
 
@@ -182,9 +180,7 @@ func runForget(
 	var pr *out.Progress
 	var declined error
 	res, err := repo.Forget(ctx, policy, filter, ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
-		for _, s := range res.Future {
-			warnFuture(p, s)
-		}
+		warnSetAside(p, res)
 		if len(res.Remove) == 0 {
 			return nil
 		}
@@ -310,6 +306,19 @@ func forgetPolicy(cmd *cli.Command, lp *loadedProfile) (ark.ForgetPolicy, error)
 		}
 	}
 	return policy, nil
+}
+
+// warnSetAside names the snapshots a policy run kept without a rule seeing
+// them: those dated in the future and those whose tree is not stored.
+func warnSetAside(p *out.Printer, res *ark.ForgetResult) {
+	for _, s := range res.Future {
+		warnFuture(p, s)
+	}
+	for _, s := range res.MissingTree {
+		p.Warnf("snapshot %s (%s): tree missing, run check; "+
+			"forget keeps it and counts it in no rule, name its id to remove it",
+			out.ShortID(s.ID), timeAndHost(s))
+	}
 }
 
 func printForget(cmd *cli.Command, res *ark.ForgetResult) error {

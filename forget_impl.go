@@ -1,20 +1,23 @@
 package ark
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
 
 // applyForgetPolicy applies policy once per series (source type, source name
 // and host) and merges the groups, so one busy series cannot push another's
-// snapshots out of the window. Snapshots are expected to be sorted newest
-// first. The period rules count in loc; a snapshot after now is in the future
-// and is kept without a rule seeing it.
+// snapshots out of the window. The snapshots may come in any order: the walk
+// goes by sortNewestFirst, so two runs over one set pick the same ones. The
+// period rules count in loc; a snapshot after now is in the future and is
+// kept without a rule seeing it.
 func applyForgetPolicy(snapshots []*Snapshot, policy ForgetPolicy, loc *time.Location, now time.Time) *ForgetResult {
 	result := &ForgetResult{KeepReasons: make(map[SnapshotID][]string)}
+	snapshots = slices.Clone(snapshots)
+	sortNewestFirst(snapshots)
 	groups := make(map[seriesKey][]*Snapshot)
 	var order []seriesKey
 	for _, s := range snapshots {
@@ -33,8 +36,14 @@ func applyForgetPolicy(snapshots []*Snapshot, policy ForgetPolicy, loc *time.Loc
 	return result
 }
 
+// sortNewestFirst orders snaps by their time, newest first, and those of one
+// time by ID, the larger first. Nothing is left to the order they were listed
+// in, which a backend does not promise: of two snapshots taken at one instant
+// every run counts the same one as the newer.
 func sortNewestFirst(snaps []*Snapshot) {
-	sort.SliceStable(snaps, func(i, j int) bool { return snaps[i].CreatedAt.After(snaps[j].CreatedAt) })
+	slices.SortFunc(snaps, func(a, b *Snapshot) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(string(b.ID), string(a.ID)))
+	})
 }
 
 // periodKey names the period of one rule a snapshot falls in: the numbers a
@@ -75,6 +84,10 @@ type keepBucket struct {
 
 // reasonFuture is the one keep reason of a snapshot dated after the run.
 const reasonFuture = "in the future"
+
+// reasonMissingTree is the one keep reason of a snapshot whose root tree is
+// not stored.
+const reasonMissingTree = "tree missing, run check"
 
 // applyForgetPolicyToGroup adds the keep and remove picks and the keep
 // reasons for one series, which is not empty and sorted newest first, to

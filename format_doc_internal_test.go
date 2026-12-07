@@ -458,8 +458,6 @@ const (
 	rowConfigID = "an `id` that isn't 64 lowercase hex characters"
 	rowChunker  = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
 		"an `avg` above `max`, or an `avg` that isn't a power of two"
-	rowMasterKey = "a master key whose `data_key`, `id_key`, " +
-		"or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty"
 	rowVersion  = "a `version` from 0 to 4294967295 other than 1"
 	rowKeyFile  = "a `version` from 0 to 4294967295 other than 2"
 	rowPlainCap = "a config, key file, or `features` object above 65536 bytes as stored"
@@ -719,31 +717,6 @@ var formatRefusals = []struct {
 		},
 	},
 	{
-		"master key without data_key",
-		rowMasterKey,
-		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			return storeMasterKey(t, r, func(f map[string]json.RawMessage) { delete(f, "data_key") })
-		},
-	},
-	{
-		"master key with a chunker_seed of zeros",
-		rowMasterKey,
-		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			return storeMasterKey(t, r, func(f map[string]json.RawMessage) {
-				f["chunker_seed"] = json.RawMessage(`"` + strings.Repeat("0", 64) + `"`)
-			})
-		},
-	},
-	{
-		"master key with an empty repository_id",
-		rowMasterKey,
-		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			return storeMasterKey(t, r, func(f map[string]json.RawMessage) {
-				f["repository_id"] = json.RawMessage(`""`)
-			})
-		},
-	},
-	{
 		"required feature",
 		"a name in `required`",
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
@@ -858,16 +831,6 @@ func storeKeyFile(t *testing.T, r *Repository, change func(*keyFile)) error {
 		t.Fatal(err)
 	}
 	putObject(t, r.backend, Handle{Type: KeyFile, Name: r.keyName}, data)
-	return openRefused(r)
-}
-
-func storeMasterKey(t *testing.T, r *Repository, change func(map[string]json.RawMessage)) error {
-	t.Helper()
-	blob, err := json.Marshal(r.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resealMasterKey(t, r.backend, r, editJSON(t, blob, change))
 	return openRefused(r)
 }
 

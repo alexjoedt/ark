@@ -697,6 +697,29 @@ The time of the run is taken from the repository's clock, the one its locks use,
 
 restic handles this differently. It counts such a snapshot in its rules, so the two tools keep different snapshots of a series that holds one.
 
+## Snapshots whose tree is missing
+
+A snapshot can lose the tree it starts at, when the pack that holds it was deleted or damaged on the storage. Such a snapshot restores nothing.
+
+ark keeps it all the same, and leaves it out of every rule, as it does with a snapshot dated in the future:
+
+- No rule counts it, no period takes it, and no window starts at it. To the rules, the newest snapshot that still restores is the newest one, so `--keep-last 1` keeps that one and not the damaged one in its place.
+- Its reason in `--json` is `tree missing, run check`.
+- It doesn't count as a kept snapshot of its series. A policy that keeps nothing else of the series is still refused.
+- A policy run warns about each one on stderr, with `--dry-run` too.
+
+`ark check` says what is missing, and [Check reports problems](troubleshooting.md#check-reports-problems) says how to get it back. To remove the snapshot, name its ID: `ark forget <id>`.
+
+ark looks only at the tree a snapshot starts at. A snapshot that lost a directory further down, or file data, still counts in the rules like any other, so run `ark check` before a forget when the storage may have lost something.
+
+Finding these snapshots means reading the tree index. When the index can't be read, a policy run stops with the error and removes nothing, with `--dry-run` too. `ark forget <id>` doesn't read it.
+
+ark looks only at the tree a snapshot starts at. A snapshot that lost a directory further down, or a chunk, is counted like any other. `ark check` finds those.
+
+## Snapshots taken at the same time
+
+Two snapshots of a series can carry the same time, down to the nanosecond. `--time` and an imported archive make that easy. Every rule then counts the one with the larger ID as the newer. IDs are random, so the choice means nothing, but it's the same in every run and on every storage: two runs never keep different snapshots of such a pair.
+
 ## Concurrent runs
 
 `ark forget` takes the repository's exclusive lock, also when it removes snapshots by ID. Two forgets never decide from the same listing, so two runs with different policies can't remove between them what each one keeps. The later run decides from what the earlier one left, and a policy that keeps nothing of a series is refused there as in any run. A forget that can't get the lock exits 3 and removes nothing.

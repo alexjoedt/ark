@@ -72,6 +72,8 @@ var (
 	// repository config is not the one its master key was created with: the
 	// config was changed or replaced, or the key file belongs to another
 	// repository. The message says which of the two the config's id points to.
+	// A config that was damaged or cut short fails the same way, and the
+	// message names that too.
 	ErrCorruptConfig = errors.New("ark: repository config does not match its master key")
 
 	// ErrCorruptTree is returned by Restore, Export and Verify when a tree
@@ -130,7 +132,10 @@ var (
 	// ErrWrongPassword is returned by Open when no key file of the
 	// repository opens with the given password. The error says so when key
 	// files this build does not read were passed over, or when more key
-	// files asked for the KDF than Open runs it for.
+	// files asked for the KDF than Open runs it for. A key file whose sealed
+	// key was damaged fails like a wrong password, so the message names both.
+	// So does one whose key opens on something this build does not use as a
+	// master key: a planted key file learns nothing from the error.
 	ErrWrongPassword = errors.New("ark: wrong password or no key file matches")
 
 	// ErrPasswordRequired is returned by Open when NoPassword is given

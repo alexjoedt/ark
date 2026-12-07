@@ -107,6 +107,13 @@ func mtimeNano(t time.Time) int64 {
 	return unixNano(t)
 }
 
+// mtimeClamped reports whether t is stored as a bound of the range, as every
+// time beyond that bound is: the stored value does not tell them apart.
+func mtimeClamped(t time.Time) bool {
+	n := mtimeNano(t)
+	return n == math.MaxInt64 || n == math.MinInt64+1
+}
+
 // id32 is a uid or gid as stored: the 32 bits of v. Where int has 32 bits an
 // id above its positive range is a negative int of the same bits, and a
 // source without owners reports -1, so a negative int32 is the id of its bits

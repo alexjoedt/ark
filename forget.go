@@ -418,8 +418,9 @@ type ForgetResult struct {
 	// "has tags [a, b]", "within 30d", "last snapshot", "daily snapshot" or
 	// "daily within 30d". A tag is named in its stored form ([StoredString]),
 	// so a reason is valid UTF-8. A snapshot in Future has the one reason "in
-	// the future". A snapshot that is not kept has no entry; when nothing is
-	// kept the map may be nil or empty.
+	// the future", one in MissingTree the one reason "tree missing, run
+	// check". A snapshot that is not kept has no entry; when nothing is kept
+	// the map may be nil or empty.
 	KeepReasons map[SnapshotID][]string
 
 	// Future lists the snapshots dated after the time of the run, newest
@@ -427,6 +428,17 @@ type ForgetResult struct {
 	// Keep too. It is nil when there is none, and when Forget removes named
 	// IDs without a policy, which removes such a snapshot like any other.
 	Future []*Snapshot
+
+	// MissingTree lists the snapshots whose root tree no index lists in a
+	// stored pack, newest first. They restore nothing, so no rule of the
+	// policy saw them, and all are kept, so each is in Keep too: Check says
+	// what is missing, and naming the ID to Forget removes one. It is nil
+	// when there is none, and when Forget removes named IDs without a policy.
+	//
+	// Only the root tree is looked up. A snapshot whose root tree is stored
+	// and that lost a tree below it, or a chunk, is not listed and counts in
+	// the rules like any other; only Check finds it.
+	MissingTree []*Snapshot
 }
 
 // forgetConfig holds configuration for a Forget call.

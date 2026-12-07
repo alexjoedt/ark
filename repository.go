@@ -403,13 +403,21 @@ func (r *Repository) resolveID(ctx context.Context, snapshotID SnapshotID) (Snap
 
 // Snapshots returns all snapshots matching filter, newest first.
 func (r *Repository) Snapshots(ctx context.Context, filter SnapshotFilter) ([]*Snapshot, error) {
+	out, _, err := r.matchSnapshots(ctx, filter)
+	return out, err
+}
+
+// matchSnapshots is Snapshots, with the tree object each snapshot starts at.
+func (r *Repository) matchSnapshots(
+	ctx context.Context, filter SnapshotFilter,
+) ([]*Snapshot, map[SnapshotID]string, error) {
 	if len(filter.IDs) > 0 {
 		// Resolve into a copy: the caller's slice stays untouched.
 		resolved := make([]SnapshotID, len(filter.IDs))
 		for i, id := range filter.IDs {
 			full, err := r.resolveID(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			resolved[i] = full
 		}
@@ -418,18 +426,20 @@ func (r *Repository) Snapshots(ctx context.Context, filter SnapshotFilter) ([]*S
 
 	manifests, err := r.readManifests(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var out []*Snapshot
+	roots := make(map[SnapshotID]string)
 	for _, m := range manifests {
 		s := manifestToSnapshot(m)
 		if !filter.Match(s) {
 			continue
 		}
 		out = append(out, s)
+		roots[s.ID] = cmp.Or(m.Root, m.RootTree)
 	}
-	return out, nil
+	return out, roots, nil
 }
 
 // Snapshot returns one snapshot. snapshotID is a full snapshot ID or a
@@ -481,6 +491,14 @@ func (r *Repository) deleteSnapshot(ctx context.Context, id SnapshotID) error {
 // says, and no rule sees it; ForgetResult.Future lists these. See
 // [ForgetPolicy].
 //
+// A snapshot whose root tree is not stored is kept as well, and no rule sees
+// it either: it restores nothing, so it takes the place of no snapshot that
+// does. ForgetResult.MissingTree lists these; Check says what is missing.
+// Only the root tree is looked up, in the tree index: a snapshot that lost a
+// tree below its root, or a chunk, is counted like any other, and a policy
+// run whose tree index does not load fails and removes nothing, a dry run
+// too.
+//
 // A policy that keeps no snapshot of one of the series, as KeepTags alone
 // can, removes nothing of any series, in a dry run too: Forget returns
 // ErrNoSnapshotKept. A snapshot kept for its future date does not count
@@ -529,12 +547,7 @@ func (r *Repository) Forget(
 	if policy.Empty() {
 		result, err = r.forgetNamed(ctx, filter)
 	} else {
-		var snapshots []*Snapshot
-		snapshots, err = r.Snapshots(ctx, filter)
-		if err == nil {
-			result = applyForgetPolicy(snapshots, policy, cfg.loc, r.now())
-			err = checkSeriesKept(snapshots, result)
-		}
+		result, err = r.forgetByPolicy(ctx, policy, filter, cfg.loc)
 	}
 	if err != nil {
 		return nil, err
@@ -581,6 +594,58 @@ func (r *Repository) Forget(
 		return nil, fmt.Errorf("forget: %w", errors.Join(errs...))
 	}
 	progress(done)
+	return result, nil
+}
+
+// forgetByPolicy picks what policy keeps and removes among the snapshots that
+// filter matches. A snapshot whose root tree no index lists in a stored pack
+// restores nothing. A rule that counted it would give it the place of a
+// snapshot that restores and remove that one, so no rule sees it. It is kept
+// all the same and listed in MissingTree: the tree may come back with its
+// pack or with a rebuilt index, and removing what is damaged is the user's
+// call, by ID.
+//
+// Only the root tree is looked up: a snapshot that lost a tree below its root,
+// or a chunk, counts like any other, and Check alone finds it. The lookup
+// needs the tree index, so a policy run fails, a dry run too, when the index
+// does not load, and removes nothing.
+func (r *Repository) forgetByPolicy(
+	ctx context.Context, policy ForgetPolicy, filter SnapshotFilter, loc *time.Location,
+) (*ForgetResult, error) {
+	all, roots, err := r.matchSnapshots(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	_, trees := r.stores()
+	if len(all) > 0 {
+		// One load serves every lookup below. Without the index no rule can
+		// tell which snapshot restores, so a load that fails stops the run.
+		if _, err := trees.index.load(ctx); err != nil {
+			return nil, fmt.Errorf("forget: failed to load the tree index: %w", err)
+		}
+	}
+	var snapshots, missing []*Snapshot
+	for _, s := range all {
+		_, _, err := trees.locate(ctx, roots[s.ID])
+		switch {
+		case errors.Is(err, ErrMissingTree):
+			missing = append(missing, s)
+		case err != nil:
+			return nil, fmt.Errorf("forget: snapshot %s: %w", s.ID, err)
+		default:
+			snapshots = append(snapshots, s)
+		}
+	}
+	result := applyForgetPolicy(snapshots, policy, loc, r.now())
+	if err := checkSeriesKept(snapshots, result); err != nil {
+		return nil, err
+	}
+	for _, s := range missing {
+		result.KeepReasons[s.ID] = []string{reasonMissingTree}
+	}
+	result.Keep = append(result.Keep, missing...)
+	sortNewestFirst(result.Keep)
+	result.MissingTree = missing
 	return result, nil
 }
 
