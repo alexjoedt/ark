@@ -502,6 +502,10 @@ The wrap key is argon2id (RFC 9106) of version `0x13`, with:
 - a tag of 32 bytes
 
 With `none` the wrap key is 32 zero bytes. ark writes `time` 3, `memory` 65536, and `threads` 4.
+These are the bounds of a reader, for good: `time` 16, `memory` 1 GiB and `threads` 255 at most,
+`memory` at least 8 KiB per thread. A key file at them makes `Open` allocate 1 GiB and run for
+tens of seconds. `ark key passwd` writes the `time`, `memory`, and `threads` of the key file that
+opened the repository when none of them is below these defaults, and the defaults otherwise.
 
 ### Master key
 

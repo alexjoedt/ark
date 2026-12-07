@@ -248,7 +248,7 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 				runs, maxKDFRuns)
 		}
 	}
-	name, err := putKeyFile(ctx, r.backend, r.codec, r.key, pw)
+	name, err := putKeyFileWith(ctx, r.backend, r.codec, r.key, pw, r.newKDF(ctx))
 	if err != nil {
 		return err
 	}

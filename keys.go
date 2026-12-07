@@ -64,6 +64,23 @@ type kdfParams struct {
 // it; Open always uses the parameters stored in the key file.
 var defaultKDF = kdfParams{Time: 3, Memory: 64 * 1024, Threads: 4}
 
+// newKDF returns the parameters a password change writes: those of the key
+// file that opened the repository when none of them is below the defaults,
+// else the defaults. A user who raised them keeps them, and one who lowered
+// them, or had none, gets today's defaults. A key file that can no longer be
+// read counts as none: the change goes on with the defaults.
+func (r *Repository) newKDF(ctx context.Context) kdfParams {
+	kf, err := readKeyFile(ctx, r.backend, r.keyName)
+	if err != nil || kf.KDF != kdfArgon2id {
+		return defaultKDF
+	}
+	own := kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}
+	if own.Time < defaultKDF.Time || own.Memory < defaultKDF.Memory || own.Threads < defaultKDF.Threads {
+		return defaultKDF
+	}
+	return own
+}
+
 // maxKDFMemory and maxKDFTime cap the work a key file may ask for, so a
 // forged one cannot make Open allocate or spin without bound. Memory in KiB.
 const (
@@ -147,8 +164,16 @@ func newMasterKey(repoID string) *masterKey {
 }
 
 // putKeyFile seals mk under pw into a new key file with a random name and
-// returns that name.
+// returns that name, with the parameters Init writes.
 func putKeyFile(ctx context.Context, b Backend, codec *objectCodec, mk *masterKey, pw Password) (string, error) {
+	return putKeyFileWith(ctx, b, codec, mk, pw, defaultKDF)
+}
+
+// putKeyFileWith is putKeyFile with the argon2id parameters p, which a key
+// file under no password ignores.
+func putKeyFileWith(
+	ctx context.Context, b Backend, codec *objectCodec, mk *masterKey, pw Password, p kdfParams,
+) (string, error) {
 	h := Handle{Type: KeyFile, Name: randomHex(keyFileNameBytes)}
 
 	kf := keyFile{Version: keyFileVersion, KDF: kdfNone}
@@ -156,7 +181,6 @@ func putKeyFile(ctx context.Context, b Backend, codec *objectCodec, mk *masterKe
 	if !pw.none {
 		salt := make([]byte, saltBytes)
 		rand.Read(salt)
-		p := defaultKDF
 		kf.KDF, kf.Time, kf.Memory, kf.Threads = kdfArgon2id, p.Time, p.Memory, p.Threads
 		kf.Salt = hex.EncodeToString(salt)
 		wrap = p.derive(pw.password, salt)

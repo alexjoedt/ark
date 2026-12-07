@@ -76,13 +76,18 @@ writer, every accepted risk included.
   16-byte random salt: time 3, memory 64 MiB, 4 threads. Its plaintext is version, kdf, the three
   parameters, salt and the sealed key, with no hostname or username, unlike restic's key files:
   `TestInitWritesOneKeyFile`, `TestEveryFlippedKeyFileByteFailsOpen`.
-- Open refuses a key file asking for more than time 16 or 1 GiB of memory, reads at most 64 KiB of a
+- Open refuses a key file asking for more than time 16, 255 threads or 1 GiB of memory, or for less
+  than 8 KiB of memory per thread, reads at most 64 KiB of a
   key file, the config or the features object, reads at most 1000 key files and runs argon2id for at
   most 20 of them, so a forged key file cannot make it allocate or spin without bound. A key file it
   does not read costs no run, so such files cannot use up the 20:
   `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
   `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
+  These bounds are permanent. A key file at them costs one run of 1 GiB and tens of seconds, and
+  20 such files a delay of minutes, never a lockout (ADR 0047).
+- `key passwd` writes the parameters of the key file that opened the repository when none of them is
+  below the defaults, and the defaults otherwise: `TestChangePasswordKeepsRaisedKDFParameters`.
 - No planted object makes a reader allocate without bound: it reads at most 64 KiB of a lock, 1 MiB
   of a manifest and 64 MiB of an index object, refuses one stored larger before it checks the tag
   and one that decompresses larger once the decoder passes the maximum, and never reads the
