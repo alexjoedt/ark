@@ -76,10 +76,11 @@ What the fields mean:
   before it. Neither is stored. A reader builds both once when it decodes the node.
 - The extra field (added 2026-12-07, before the tag) is the place of an entry that an earlier
   build passes over: pairs of a key and a value in the encoding of the xattrs, sorted by key,
-  behind flag bit 2. A build of version 1 writes none. It reads the pairs, checks their form,
-  gives them no meaning, warns about nothing and keeps them, so a node it decodes and encodes
-  again is the same bytes. The field has no place in a `FileInfo` and reaches no sink, export,
-  listing or mount; `ark debug node` prints it.
+  behind flag bit 2. A build of version 1 adds none of its own: it sets the bit only for a regular
+  file whose chunk list a backup takes from the parent snapshot, and writes back the pairs it
+  read there. It reads the pairs, checks their form, gives them no meaning, warns about nothing
+  and keeps them, so a node it decodes and encodes again is the same bytes. The field has no
+  place in a `FileInfo` and reaches no sink, export, listing or mount; `ark debug node` prints it.
 - A fifo, a character device and a block device are entries of their own, the devices with their
   major and minor numbers. A socket is still skipped by a backup and counted. Owner and group
   names, a birth time, a map of sparse regions and file flags are not stored and will not be.

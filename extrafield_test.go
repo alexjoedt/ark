@@ -211,7 +211,8 @@ func TestOnlyALaterBuildStoresAnExtraField(t *testing.T) {
 		t.Errorf("Check = %+v, %v; want a clean repository", res, err)
 	}
 
-	// This build writes the entries anew without the field.
+	// This build's next backup carries the field of the file it takes
+	// unread and stores the directory without it.
 	plain, err := repo.Backup(ctx, src)
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
@@ -233,15 +234,37 @@ func TestOnlyALaterBuildStoresAnExtraField(t *testing.T) {
 		t.Errorf("Check = %+v, %v; want a clean repository", res, err)
 	}
 
-	// A file that is read again loses the field.
-	src.entries[1].Size = 4
-	src.entries[1].ModTime = mtime.Add(time.Hour)
-	reread, err := repo.Backup(ctx, src)
+	// A run as a later build stores the fields it names and no other: the
+	// file it takes unread keeps none the run leaves out.
+	dirOnly, err := repo.Backup(laterbuild.WithEntryExtra(ctx, map[string]map[string][]byte{
+		".": {"k": []byte(mark)},
+	}), src)
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	if reread.Stats.FilesUnchanged != 0 || extraShown(t, snapshotFS(t, repo, reread.ID), mark) {
-		t.Errorf("the backup of a changed file took %d files unread or kept the extra field", reread.Stats.FilesUnchanged)
+	if dirOnly.Stats.FilesUnchanged != 1 {
+		t.Errorf("the later build took %d files unread, want 1", dirOnly.Stats.FilesUnchanged)
+	}
+	node, err = snapshotFS(t, repo, dirOnly.ID).DebugNode(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(node), `"key": ""`) {
+		t.Errorf("the later build carried a field of the file it did not name:\n%s", node)
+	}
+
+	// A file that is read again loses the field.
+	src.entries[1].Size = 4
+	src.entries[1].ModTime = mtime.Add(time.Hour)
+	reread, err := repo.Backup(ctx, src, ark.WithParent(plain.ID))
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	if reread.Stats.FilesUnchanged != 0 {
+		t.Errorf("the backup of a changed file took %d files unread, want 0", reread.Stats.FilesUnchanged)
+	}
+	if extraShown(t, snapshotFS(t, repo, reread.ID), mark) {
+		t.Error("the backup of a changed file kept the extra field")
 	}
 	other := openRepo(t, arkmem.New())
 	imported, err := other.Import(ctx, bytes.NewReader(archive))

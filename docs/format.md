@@ -1161,7 +1161,7 @@ repository beside every other.
   extra field of a tree entry.
 - The extra field is the one place for what a later build stores for a single entry. It holds
   only what a restore may leave out: an earlier build restores, exports, lists, and mounts the
-  entry without it, writes none itself, and loses it without a warning where it writes the entry
+  entry without it, adds none of its own, and loses it without a warning where it writes the entry
   anew: in an export and import, and in its next backup of the same file when it reads the file
   again, or the entry is no file. A regular file it takes unread from the parent snapshot keeps
   the field, like its chunk list. What a restore must

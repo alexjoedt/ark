@@ -309,7 +309,7 @@ The extra field is the one place in a node for what an earlier build passes over
 stores there, under keys of its own, what it keeps for a single entry, and a reader of version 1
 decodes the node as before.
 
-- A version 1 build writes none. No source, option or command of version 1 fills the field.
+- A version 1 build adds none of its own. No source, option or command of version 1 fills the field.
 - A version 1 build reads the field and checks its form like every other part of the node: the
   count, the lengths, the order of the keys. It gives no key and no value a meaning, and it
   warns about nothing.
@@ -323,7 +323,9 @@ decodes the node as before.
   no record of it, so an export and import loses it. A later backup by a version 1 build keeps
   the field of a regular file it takes unread from its parent snapshot, as it keeps the chunk
   list, and stores every other entry without it: a file it reads again, a directory, a link and a
-  device. The node of a directory with a lost field is then another node under another name. The
+  device. The test is the one of the chunk list and looks at the content only, so the field
+  stays when no more than the mode, the owner or an xattr of the file changed, and a pair can't
+  count on matching them. The node of a directory with a lost field is then another node under another name. The
   build reports neither loss: it prints no warning and counts none in the snapshot.
 
 So the field holds only what a restore may leave out and a later build can do without or build
@@ -366,7 +368,7 @@ A directory of seven entries, one of each type. All times are 2026-11-21T18:35:0
 the ctime of `file` is 2026-11-21T18:35:08Z. The ids and the tree hash are placeholders of one
 repeated byte; in a repository they are keyed hashes. `file` has a size of 1 048 876 bytes, and
 its second chunk starts at offset 1 048 576. `dir` has one xattr, `file` has a ctime. No entry
-has an [extra field](#extra-field): a version 1 build writes none.
+has an [extra field](#extra-field): a version 1 build adds none of its own.
 
 Each line holds the bytes of one field in hex, then what they mean:
 
