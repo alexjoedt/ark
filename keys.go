@@ -64,15 +64,16 @@ type kdfParams struct {
 // it; Open always uses the parameters stored in the key file.
 var defaultKDF = kdfParams{Time: 3, Memory: 64 * 1024, Threads: 4}
 
-// newKDF returns the parameters a password change writes: those of the key
-// file that opened the repository, as Open read them, when none of them is
-// below the defaults, else the defaults. A user who raised them keeps them,
-// and one who lowered them, or had none, gets today's defaults.
+// newKDF returns the parameters a password change writes: each of time,
+// memory and threads is the larger of the key file that opened the repository,
+// as Open read them, and the default. A raised cost survives, a lowered one or
+// none is raised to today's defaults, and nothing goes below either.
 func (r *Repository) newKDF() kdfParams {
-	if r.kdf.Time < defaultKDF.Time || r.kdf.Memory < defaultKDF.Memory || r.kdf.Threads < defaultKDF.Threads {
-		return defaultKDF
+	return kdfParams{
+		Time:    max(r.kdf.Time, defaultKDF.Time),
+		Memory:  max(r.kdf.Memory, defaultKDF.Memory),
+		Threads: max(r.kdf.Threads, defaultKDF.Threads),
 	}
-	return r.kdf
 }
 
 // maxKDFMemory and maxKDFTime cap the work a key file may ask for, so a

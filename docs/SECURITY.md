@@ -86,8 +86,8 @@ writer, every accepted risk included.
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
   These bounds are permanent. A key file at them costs one run of 1 GiB and tens of seconds, and
   20 such files a delay of minutes, never a lockout (ADR 0047).
-- `key passwd` writes the parameters of the key file that opened the repository when none of them is
-  below the defaults, and the defaults otherwise: `TestChangePasswordKeepsRaisedKDFParameters`.
+- `key passwd` writes, per parameter, the larger of the key file that opened the repository and the
+  defaults: `TestChangePasswordKeepsRaisedKDFParameters`.
 - No planted object makes a reader allocate without bound: it reads at most 64 KiB of a lock, 1 MiB
   of a manifest and 64 MiB of an index object, refuses one stored larger before it checks the tag
   and one that decompresses larger once the decoder passes the maximum, and never reads the

@@ -33,10 +33,10 @@ func storedKDF(t *testing.T, b Backend) kdfParams {
 	return kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}
 }
 
-// A password change writes the parameters of the key file that opened when
-// none of them is below the defaults, so a raised cost survives it, and the
-// defaults when one is below, so a lowered cost does not. A second change on
-// the same Repository starts from the key file the first one wrote.
+// A password change writes, per parameter, the larger of the key file that
+// opened and the default, so a raised cost survives it and a lowered one does
+// not. A second change on the same Repository starts from the key file the
+// first one wrote.
 func TestChangePasswordKeepsRaisedKDFParameters(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct{ stored, defaults, want kdfParams }{
@@ -45,7 +45,11 @@ func TestChangePasswordKeepsRaisedKDFParameters(t *testing.T) {
 			kdfParams{Time: 5, Memory: 128 << 10, Threads: 4},
 		},
 		"one below the defaults": {
-			kdfParams{Time: 5, Memory: 64, Threads: 1}, kdfParams{Time: 2, Memory: 128, Threads: 2},
+			kdfParams{Time: 5, Memory: 256, Threads: 1}, kdfParams{Time: 2, Memory: 128, Threads: 2},
+			kdfParams{Time: 5, Memory: 256, Threads: 2},
+		},
+		"all below the defaults": {
+			kdfParams{Time: 1, Memory: 64, Threads: 1}, kdfParams{Time: 2, Memory: 128, Threads: 2},
 			kdfParams{Time: 2, Memory: 128, Threads: 2},
 		},
 		"the defaults": {defaultKDF, defaultKDF, defaultKDF},

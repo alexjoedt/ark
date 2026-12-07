@@ -74,8 +74,8 @@ gives the right password to a repository whose storage someone else writes can w
 more and never holds more than 1 GiB. That is a delay, not a lockout, and the memory is bounded by
 the ceiling; a 32-bit build from source can still run out of memory (`SECURITY.md`).
 
-`key passwd` writes the parameters of the key file that opened the repository when none of them
-(time, memory, threads) is below the defaults of the build, and the defaults otherwise, also for
-a repository without a password. A cost the user raised therefore survives a password change, and
-one that is lower than today's defaults is raised to them. `TestChangePasswordKeepsRaisedKDFParameters`
-pins the three cases.
+`key passwd` writes, for each of time, memory and threads, the larger of the key file that opened
+the repository and the defaults of the build, also for a repository without a password. A cost the
+user raised therefore survives a password change, one that is lower than today's defaults is
+raised to them, and a key file tuned for one core (high time and memory, one thread) keeps its time
+and memory. `TestChangePasswordKeepsRaisedKDFParameters` pins the cases.
