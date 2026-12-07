@@ -346,6 +346,23 @@ func TestFormatPagePinsTheLockTimings(t *testing.T) {
 		"longest backoff":    lockBackoffMax,
 		"release timeout":    lockDropTimeout,
 	}
+	// A timing is a promise to the hosts that share a repository: code and
+	// page change together only on purpose, so the values stand here too.
+	literal := map[string]time.Duration{
+		"settle delay":       200 * time.Millisecond,
+		"refresh interval":   5 * time.Minute,
+		"self-timeout":       22*time.Minute + 30*time.Second,
+		"self-timeout check": time.Second,
+		"stale age":          30 * time.Minute,
+		"first backoff":      500 * time.Millisecond,
+		"longest backoff":    8 * time.Second,
+		"release timeout":    time.Minute,
+	}
+	for name, d := range want {
+		if literal[name] != d {
+			t.Errorf("Lock protocol: %s is %s in lock.go, the format fixes %s", name, d, literal[name])
+		}
+	}
 	section := formatSection(t, "## Lock protocol")
 	got := map[string]string{}
 	for line := range strings.SplitSeq(section, "\n") {
@@ -789,10 +806,11 @@ var formatRefusals = []struct {
 	},
 }
 
-// padPastPlainCap pads a JSON object with whitespace past maxPlainObject, so
-// that only the size cap refuses it.
+// padPastPlainCap pads a JSON object with whitespace past the 64 KiB the
+// format page gives, as a literal so that a changed maxPlainObject is caught,
+// so that only the size cap refuses it.
 func padPastPlainCap(data []byte) []byte {
-	return append(data, bytes.Repeat([]byte(" "), maxPlainObject+1)...)
+	return append(data, bytes.Repeat([]byte(" "), 64<<10+1)...)
 }
 
 // sealLarge stores under h, sealed as zstd, data padded with whitespace to one

@@ -57,8 +57,8 @@ func TestIndexWriterStaysUnderTheMaximum(t *testing.T) {
 	// A pack is uploaded once its blobs reach the target, so it holds at most
 	// one blob past target-1 bytes.
 	full := (packTargetSize-1)/sealOverhead + 1
-	packs := make([]indexedPack, 0, indexMaxRecords)
-	for range indexMaxRecords - 1 {
+	packs := make([]indexedPack, 0, recordCap)
+	for range recordCap - 1 {
 		packs = append(packs, syntheticPack(rng, 1))
 	}
 	packs = append(packs, syntheticPack(rng, full))
@@ -70,6 +70,16 @@ func TestIndexWriterStaysUnderTheMaximum(t *testing.T) {
 	if len(obj) > maxIndexObject/2 {
 		t.Errorf("the largest index object a build writes is %d bytes, want at most half the maximum %d",
 			len(obj), maxIndexObject)
+	}
+
+	// The cap is on the pack boundary: one pack more than 50 000 records
+	// closes the object, 49 999 and a full pack do not.
+	singles := make([]indexedPack, 0, recordCap+1)
+	for range recordCap + 1 {
+		singles = append(singles, syntheticPack(rng, 1))
+	}
+	if names := writeTestIndex(t, newPackIndex(newStubBackend(), s, quietLogger), singles); len(names) != 2 {
+		t.Errorf("%d index objects for %d one-blob packs, want 2", len(names), len(singles))
 	}
 
 	over := syntheticPack(rng, (maxIndexObject-sealOverhead-indexHeaderSize-32)/indexRecordSize+1)

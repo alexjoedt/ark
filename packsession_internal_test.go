@@ -40,8 +40,12 @@ func (b *orderBackend) events() []string {
 	return slices.Clone(b.log)
 }
 
+// recordCap is the 50 000 records the format page gives an index object, as a
+// literal so that a changed recordCap is caught.
+const recordCap = 50_000
+
 // TestSessionCheckpointsAtTheRecordCap fills packs until the stored ones hold
-// indexMaxRecords blobs no index lists: the pack that crosses the cap is
+// recordCap blobs no index lists: the pack that crosses the cap is
 // followed by a Sync and one index object, while the run goes on.
 func TestSessionCheckpointsAtTheRecordCap(t *testing.T) {
 	ctx := context.Background()
@@ -71,12 +75,12 @@ func TestSessionCheckpointsAtTheRecordCap(t *testing.T) {
 		return n
 	}
 
-	put(0, indexMaxRecords-1)
+	put(0, recordCap-1)
 	if n := indexPuts(); n != 0 {
 		t.Fatalf("%d index objects below the cap, want none", n)
 	}
-	const total = indexMaxRecords + 500
-	put(indexMaxRecords-1, total)
+	const total = recordCap + 500
+	put(recordCap-1, total)
 	events := b.events()
 	at := slices.Index(events, "put "+DataIndexFile.String())
 	if indexPuts() != 1 || at < 2 || events[at-1] != "sync" || events[at-2] != "put "+DataPackFile.String() {
@@ -91,8 +95,8 @@ func TestSessionCheckpointsAtTheRecordCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if n := table.count(); n < indexMaxRecords || n >= total {
-		t.Errorf("the checkpoint lists %d blobs, want at least %d and not the %d of the run", n, indexMaxRecords, total)
+	if n := table.count(); n < recordCap || n >= total {
+		t.Errorf("the checkpoint lists %d blobs, want at least %d and not the %d of the run", n, recordCap, total)
 	}
 
 	if err := session.finish(ctx); err != nil {
