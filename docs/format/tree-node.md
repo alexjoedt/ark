@@ -274,8 +274,9 @@ reader takes it for a root node.
   stored as `-9223372036854775807`, one above the lowest value, which as mtime means no mtime.
 - A node is one blob, and the writer refuses a sealed blob of 4 GiB or more. The ceiling is per
   directory: a node holds the chunk lists of every file of its directory. A chunk ref takes about
-  36 bytes, so a directory holds about 119 million chunks, which is about 110 TiB of content at
-  the default average chunk of 1 MiB and about 1.8 TiB at 16 KiB. The ceiling falls with the
+  35 bytes, its 32-byte id and a length of about 3, so a directory holds about 122 million chunks,
+  which is about 117 TiB of content at the default average chunk of 1 MiB and about 1.8 TiB at
+  16 KiB. The ceiling falls with the
   `avg` the repository was created with.
 - Chunk lists are stored inline. A file of 1 TiB has about a million chunks, so a backup that
   changes such a file, or another entry in its directory, stores a node of about 37 MB again.
@@ -331,8 +332,8 @@ decodes the node as before.
   device. A file is taken unread when its size and modification time match the parent's, and
   with a source that reports a change time and an inode, those match too. So a directory source
   reads a file again, and the field goes, after a `chmod`, a `chown` or a `setxattr`, which move
-  the change time, and when the file was modified within 2 seconds of the parent snapshot's
-  `created_at`. A later build can count on the field only for a file that is taken unread, and
+  the change time, and when the file was modified less than 2 seconds before the parent
+  snapshot's `created_at`, or later. A later build can count on the field only for a file that is taken unread, and
   not on a file that kept its content. The node of a directory with a lost field is then
   another node under another name. The build reports neither loss: it prints no warning and
   counts none in the snapshot.

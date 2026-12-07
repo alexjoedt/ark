@@ -118,12 +118,13 @@ var (
 	// format byte, a tree entry of an unknown file type, or a config, key
 	// file, features object, manifest or lock with a JSON key the build
 	// does not know or whose JSON does not decode once its tag verified,
-	// and for an object above its maximum size, which is refused before its
-	// tag is checked. Such an object is never skipped and never reported as
-	// corrupt; a later build wrote it. Open returns it for a feature in
-	// required that this build does not know, and an operation that writes
-	// or removes returns it in a repository that requires a feature to
-	// write or to remove that this build does not know.
+	// and for an object above its maximum size: one stored larger is refused
+	// before its tag is checked, one that decompresses larger after. Such an
+	// object is never skipped and never reported as corrupt; a later build
+	// wrote it. Open, and every lock a handle that is open takes, returns it
+	// for a feature in required that this build does not know, and an
+	// operation that writes or removes returns it in a repository that
+	// requires a feature to write or to remove that this build does not know.
 	ErrUnsupportedFormat = errors.New("ark: unsupported repository format")
 
 	// ErrWrongPassword is returned by Open when no key file of the

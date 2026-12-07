@@ -1258,10 +1258,9 @@ repository beside every other.
   anew: in an export and import, and in its next backup of the same file when it reads the file
   again, or the entry is no file. A regular file it takes unread from the parent snapshot keeps
   the field, like its chunk list. A directory source reads a file again after a `chmod`, a
-  `chown` or a `setxattr`, which move its change time, and when it was modified within 2 seconds
-  of the parent's `created_at`, so the field survives a file only while the file is taken
-  unread. What a restore must
-  honour takes a flag bit of the tree node or a feature, which an earlier build refuses. An
+  `chown` or a `setxattr`, which move its change time, and when it was modified less than 2
+  seconds before the parent's `created_at`, or later, so the field survives a file only while the
+  file is taken unread. What a restore must honour takes a flag bit of the tree node or a feature, which an earlier build refuses. An
   extended attribute is no such place: it belongs to the file, and every build sets it on the
   restored file and writes it into an export.
 - A later format byte keeps the envelope of a [sealed object](#sealed-objects): one byte, the
