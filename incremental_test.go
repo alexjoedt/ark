@@ -575,3 +575,37 @@ func TestSnapshotWithoutExcludesHasNone(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupKeepsAFileWithAClampedTimeUnchanged(t *testing.T) {
+	ctx := context.Background()
+	repo := openRepo(t, arkmem.New())
+	files := func() map[string]statFile {
+		late := time.Date(2300, 1, 2, 3, 4, 5, 0, time.UTC)
+		early := time.Date(1600, 1, 2, 3, 4, 5, 0, time.UTC)
+		return map[string]statFile{
+			"late.txt":  {content: "late", mtime: late, ctime: late, inode: 1},
+			"early.txt": {content: "early", mtime: early, ctime: early, inode: 2},
+			"grown.txt": {content: "grown", mtime: late, ctime: late, inode: 3},
+		}
+	}
+	if _, err := repo.Backup(ctx, newStatSource("app", files())); err != nil {
+		t.Fatalf("first backup: %v", err)
+	}
+
+	second := files()
+	grown := second["grown.txt"]
+	grown.content = "grown, longer"
+	second["grown.txt"] = grown
+	src := newStatSource("app", second)
+	snap, err := repo.Backup(ctx, src)
+	if err != nil {
+		t.Fatalf("second backup: %v", err)
+	}
+	if got, want := src.opened(), []string{"grown.txt"}; !slices.Equal(got, want) {
+		t.Errorf("opened %v, want %v", got, want)
+	}
+	if snap.Stats.FilesUnchanged != 2 {
+		t.Errorf("FilesUnchanged = %d, want 2", snap.Stats.FilesUnchanged)
+	}
+	checkRestore(t, repo, snap.ID, second)
+}

@@ -476,7 +476,9 @@ func (r *Repository) parentFiles(
 		return nil, false, err
 	}
 	err = walkTree(load, root.TreeHash, func(e fileEntry) error {
-		if e.Type == FileTypeRegular && e.ModTime.Before(racy) {
+		// An mtime at the top of the stored range was clamped from a time
+		// that no write of this run can have set, so it is not racy.
+		if e.Type == FileTypeRegular && (e.ModTime.Before(racy) || !e.ModTime.Before(maxNodeTime)) {
 			files[e.Path] = e
 		}
 		return nil
@@ -504,15 +506,16 @@ func (r *Repository) parentFiles(
 // unchanged reports whether cur can take prev's chunks without being read.
 // ChangeTime and Inode only count when both sides carry them, and a zero
 // ModTime never matches: a source that reports no time cannot be trusted to
-// report a change.
+// report a change. A time is compared as the tree stores it, so a time past
+// the stored range equals the bound it was clamped to.
 func unchanged(cur, prev FileInfo) bool {
-	if cur.Size != prev.Size || cur.ModTime.IsZero() || !cur.ModTime.Equal(prev.ModTime) {
+	if cur.Size != prev.Size || cur.ModTime.IsZero() || mtimeNano(cur.ModTime) != mtimeNano(prev.ModTime) {
 		return false
 	}
 	if cur.ChangeTime.IsZero() || prev.ChangeTime.IsZero() || cur.Inode == 0 || prev.Inode == 0 {
 		return true
 	}
-	return cur.ChangeTime.Equal(prev.ChangeTime) && cur.Inode == prev.Inode
+	return unixNano(cur.ChangeTime) == unixNano(prev.ChangeTime) && cur.Inode == prev.Inode
 }
 
 // fileRead is what chunkFile made of one regular file.
