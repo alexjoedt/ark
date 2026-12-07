@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -538,6 +539,26 @@ func ids(snaps []*Snapshot) []SnapshotID {
 		out[i] = s.ID
 	}
 	return out
+}
+
+// Two snapshots of one instant: every run counts the one with the larger ID
+// as the newer, whatever order the listing gave them in.
+func TestForgetPicksTheSameOfTwoSnapshotsOfOneInstant(t *testing.T) {
+	at := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	var snaps []*Snapshot
+	for i, id := range []SnapshotID{"a", "b", "c", "d"} {
+		// a and b share an instant, c and d the one an hour before
+		snaps = append(snaps, &Snapshot{ID: id, SourceName: "s", CreatedAt: at.Add(-time.Duration(i/2) * time.Hour)})
+	}
+	policy := ForgetPolicy{KeepLast: 1, KeepHourly: 2}
+	for range 50 {
+		rand.Shuffle(len(snaps), func(i, j int) { snaps[i], snaps[j] = snaps[j], snaps[i] })
+		res := applyForgetPolicy(snaps, policy, time.UTC, afterAll)
+		keep, remove := ids(res.Keep), ids(res.Remove)
+		if !slices.Equal(keep, []SnapshotID{"b", "d"}) || !slices.Equal(remove, []SnapshotID{"a", "c"}) {
+			t.Fatalf("listed as %v: keeps %v and removes %v, want [b d] and [a c]", ids(snaps), keep, remove)
+		}
+	}
 }
 
 // Each field of the series key splits the fixture into two groups on its own.

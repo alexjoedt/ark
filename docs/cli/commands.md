@@ -406,6 +406,9 @@ ark forget --keep-last 5 --keep-tag pinned
 - **Future snapshots.** A snapshot dated after the time of the run is kept, and `forget` warns
   about it on stderr. See
   [Snapshots dated in the future](../retention.md#snapshots-dated-in-the-future).
+- **Missing tree.** A snapshot whose tree isn't stored is kept and counted in no rule, and
+  `forget` warns about it on stderr. See
+  [Snapshots whose tree is missing](../retention.md#snapshots-whose-tree-is-missing).
 - **Time zone.** Hours, days, weeks, months, and years are counted in the local time zone of the
   machine that runs `forget`. Set `TZ` to count in another zone.
 - **Reasons.** `--json` lists, for every kept snapshot, the reasons it was kept, such as
