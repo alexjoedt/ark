@@ -35,3 +35,11 @@ Breaking changes before `v1.1.0` are cheap and need no migration code. Embedders
 read the release notes of the next one. `docs/releasing.md` carries the same rules for the person
 cutting a tag, and `scripts/release.sh` tags the three modules in lockstep. The cost is that nothing is stable until `v1.1.0`, and the retracted versions stay
 visible in `go list -m -versions` for good.
+
+Amended 2026-12-07, before the tag: the third decision, that a bump of `repoFormatVersion` is rare
+and optional fields keep the number, is narrower than it reads. An optional field is no free
+addition in 1.x: a reader refuses every JSON key it has no field for, so an earlier build refuses
+the object that carries one. The format version changes only when none of the moves of "How
+version 1 grows" in `docs/format.md` can carry the change, and every later release reads version 1
+(0051). The key file has a version of its own (0049): `v1.0.0` and `v1.0.1` wrote key file version
+1 like `v0.4.1`, so the repositories of those releases are refused as ones of an earlier build.

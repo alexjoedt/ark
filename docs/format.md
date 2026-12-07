@@ -183,6 +183,9 @@ when it's empty or zero.
 - A writer stores every time in these objects as an RFC 3339 string in UTC, with up to nine
   fractional digits, for example `2026-11-21T18:35:07.123456789Z`.
 - A reader accepts any offset and takes the instant. It keeps no zone.
+- A time lies in the years 0 to 9999, the years RFC 3339 spells with four digits. A reader refuses
+  a time outside them like any value of another form, and a writer has none to store: a backup
+  with such a snapshot time fails.
 
 ### Numbers
 
@@ -496,7 +499,9 @@ The wrap key is argon2id (RFC 9106) of version `0x13`, with:
 
 - the password as its bytes, unchanged: no Unicode normalisation and no trimming in the format.
   The CLI drops one trailing `\n` or `\r\n` of a password file or of the output of
-  `--password-command`, see [Password](cli/index.md#password).
+  `--password-command`, see [Password](cli/index.md#password). The library refuses an empty
+  password in `Init`, `Open`, and a password change: `ark.NoPassword()` is the repository without
+  one.
 - the salt as the bytes its hex decodes to
 - `time` as the passes, `memory` in KiB, `threads` as the parallelism
 - no secret and no associated data
@@ -618,7 +623,9 @@ says when it was taken and `time` when it was last written.
 
 `pid`, `uid`, and `gid` are the 32 bits of what the system reports. A holder on a system without
 user or group IDs writes 4294967295, the value a [tree node](format/tree-node.md) stores for an
-entry without an owner. No reader acts on the three: they tell a person who holds the lock.
+entry without an owner. No reader acts on the three: they tell a person who holds the lock. A
+number beyond its range is refused like any other, see
+[What a reader refuses](#what-a-reader-refuses).
 
 When a lock is stale, and how locks are taken, refreshed, and released, is in
 [Lock protocol](#lock-protocol).
@@ -887,7 +894,7 @@ prune deletes its packs. What a user sees of it, exit code 3 and `--lock-wait`, 
 
 ### Timings
 
-Durations are spelled as in [Config](#config).
+Durations are spelled as in [Statistics](#statistics).
 
 | Name | Value | Meaning |
 |---|---|---|
@@ -1070,7 +1077,7 @@ operation runs.
 ### What a later build may change
 
 Nothing stored tells one build the timings of another, and a later release may work on a
-repository beside a `v1.1.0` build. Such a release keeps four rules:
+repository beside a `v1.1.0` build. Such a release keeps five rules:
 
 - The stale age only goes up. A `v1.1.0` holder goes on until its lock has gone 22m30s without a
   write, so no later build counts a lock as stale before its `time` is 30m0s old.
@@ -1086,6 +1093,10 @@ repository beside a `v1.1.0` build. Such a release keeps four rules:
   `v1.1.0` operation relies on what the classes under
   [Which lock an operation takes](#which-lock-an-operation-takes) keep away from it. A new
   operation takes the lock that those reasons ask of what it writes and deletes.
+- The settle delay only goes up. A `v1.1.0` build lists again 200ms after it wrote its lock, and
+  that wait is what lets a lock another host wrote a moment before show in the listing. A later
+  build that waits less can list before a lock of a `v1.1.0` build shows, and take a conflicting
+  lock beside it.
 
 A lock with a key that a `v1.1.0` build doesn't know loosens none of this for that build. It
 stops the build for as long as the lock is there, see
@@ -1226,7 +1237,7 @@ repository beside every other.
 | a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type. On a blob it goes with `required_to_write`: the index holds no format byte, so a backup of version 1 finds the blob by its name, references it unread, and then can't restore its own snapshot |
 | a type byte, a flag bit from bit 3 to bit 7, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
 | a pair in the extra field of a tree entry | keeps it with the entry byte for byte, gives it no meaning, and shows it to nobody: a restore, an export, a listing, and a mount hand out the entry without it, see [Extra field](format/tree-node.md#extra-field) |
-| a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
+| a namespace beside the ones under [Layout](#layout), or an object under another name in `config/` or `lostpacks/` | never reads it, and forget, prune, repair index, and `key passwd` leave it alone; `ark info` counts the bytes of an object in `config/` or `lostpacks/` |
 | a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
 | a reference to a blob in a namespace of its own, in a label, or in an extra pair | marks no blob alive: a prune of version 1 follows the manifests under `snapshots/` and the tree nodes they reach, and deletes what only the reference holds, with exit 0. A later build that stores one turns on a name in `required_to_remove` first |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
@@ -1239,14 +1250,17 @@ repository beside every other.
   reference stores the name first, and an earlier build that backs up beside it only adds.
 - A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
   added only where earlier builds have to stop. What they may ignore goes into the three places
-  of the table that they never read or give no meaning: a namespace, a label under `ark/`, the
-  extra field of a tree entry.
+  of the table that they never read or give no meaning: a namespace, where an object beside the
+  config or the marker counts as one, a label under `ark/`, the extra field of a tree entry.
 - The extra field is the one place for what a later build stores for a single entry. It holds
   only what a restore may leave out: an earlier build restores, exports, lists, and mounts the
   entry without it, adds none of its own, and loses it without a warning where it writes the entry
   anew: in an export and import, and in its next backup of the same file when it reads the file
   again, or the entry is no file. A regular file it takes unread from the parent snapshot keeps
-  the field, like its chunk list. What a restore must
+  the field, like its chunk list. A directory source reads a file again after a `chmod`, a
+  `chown` or a `setxattr`, which move its change time, and when it was modified within 2 seconds
+  of the parent's `created_at`, so the field survives a file only while the file is taken
+  unread. What a restore must
   honour takes a flag bit of the tree node or a feature, which an earlier build refuses. An
   extended attribute is no such place: it belongs to the file, and every build sets it on the
   restored file and writes it into an export.
@@ -1256,6 +1270,13 @@ repository beside every other.
   is never assigned again.
 - Pack tables and index objects have no version field and no reserved byte. Another layout of
   either goes under a new format byte on the sealed table or object, or behind a feature.
+- A later writer keeps its tree packs small. A build of version 1 fetches a tree pack whole when
+  it reads the first node in it, so every directory a version 1 build lists or restores costs the
+  size of the pack that holds its node.
+- A later writer that stores a lock a build of version 1 decodes, a lock with no key of its own,
+  does so only in a repository whose [`features`](#features) name a feature in
+  `required_to_write`. A build of version 1 takes such a lock for one of its protocol, with its
+  classes and its stale age, whatever it means to the build that wrote it.
 - A feature is for a change to what the whole repository means, where refusing single objects
   isn't enough: `required` when an earlier build would misread what it restores,
   `required_to_write` when it would only write wrongly, `required_to_remove` when it would only
@@ -1274,6 +1295,7 @@ something version 1 describes:
 | another layout under a format byte that version 1 reads | reads it as this page says, or finds that it doesn't open. The blobs of an index object that doesn't open count as missing, and a prune or an index rebuild deletes the object. An index rebuild names a pack whose table doesn't open as damaged. |
 | an object in `datapacks/` or `treepacks/` that no index lists, or one in `dataindex/` or `treeindex/` that isn't sealed under its name as an index object is | takes the first for a pack that no index lists, which the next prune deletes unread, and the second for an index object that doesn't open, which a prune or an index rebuild deletes |
 | a lost-pack marker under another format byte, or with content | counts it as the marker of version 1: only its presence is read, and the next prune that finds every chunk in place removes it |
+| an index object that names a pack in a namespace other than its own | takes the pack for one that is gone: a load of the data index stores the lost-pack marker, a lookup passes over the blobs of that pack, and a backup that reads their content stores them again; a prune or an index rebuild drops what the index says about the pack, see [How the index is loaded](#how-the-index-is-loaded) |
 
 What binds builds that run at the same time is under
 [What a later build may change](#what-a-later-build-may-change) of the lock protocol.

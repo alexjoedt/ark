@@ -207,9 +207,11 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - Object sizes and counts per namespace show: the size of every pack and index object, and with the
   index sizes the number of chunks and trees. A sealed chunk is 41 bytes plus its zstd frame under
   format byte `0x02`, or plus its plain length under `0x03`, and a pack is its sealed chunks plus a
-  sealed table, so the stored bytes show, while the boundaries between the blobs of a pack do not,
-  they sit in the sealed table. A stored lost-pack marker shows that an index load found a data
-  pack missing or a data index object that does not open: `TestListingRevealsCountsAndSizes`.
+  sealed table, so the stored bytes show, while the boundaries between the blobs of a pack do not
+  at rest, they sit in the sealed table. A host that sees the range reads of a restore or a backup
+  sees the offset and length of every blob it is asked for, which are those boundaries. A stored
+  lost-pack marker shows that an index load found a data pack missing or a data index object that
+  does not open: `TestListingRevealsCountsAndSizes`.
 - The format byte is plaintext. For a single object, a key file's `key` field, and the first blob
   and the table of a pack it shows whether the content compressed, and an object stored raw is its
   exact plain length plus 41 bytes. The format bytes of the other blobs of a pack sit at offsets

@@ -121,6 +121,12 @@ loses it where it writes the entry anew: in an export and import, and in its nex
 same file. What a restore must honour still takes a flag bit from bit 3 to bit 7, a type byte,
 node version 2 or a feature, each of which an earlier build refuses.
 
+Amended 2026-12-07, before the tag, a second time: "the only way the layout grows" and "any change
+is node version 2" are too strong. A type byte above `0x07` and a flag bit from bit 3 to bit 7
+grow the node without a new version, and a reader of version 1 refuses each with
+`ErrUnsupportedFormat` (`docs/format/tree-node.md`, "How the format grows"). Node version 2 is a
+change to the layout of what a node already holds.
+
 - Not a reserved prefix of xattr names for this, as 0048 had it for one day, because it puts
   ark's data into the user's xattr namespace: a file that really carries such a name, which
   macOS allows, loses it with a warning on every backup, and the core needs a filter wherever an

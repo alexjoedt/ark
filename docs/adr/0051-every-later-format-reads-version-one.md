@@ -52,3 +52,10 @@ version 1 still says that it reads version 1 and the repository is of the later 
 is unauthenticated; it picks the error and nothing else. A version below 1 or no number is judged
 after the key file bound the config, so a flipped byte stays a changed config. `TestConfigVersionIsJudgedBeforeAnythingElse`
 pins it beside a key file that version 1 reads.
+
+Amended 2026-12-07, before the tag: a later major owes more than the decoder. Version 1 grows in
+place by the moves of "How version 1 grows" in `docs/format.md`, and a 1.x release may turn on
+what an earlier build refuses. A later major therefore carries the version 1 lock protocol as a
+writer, since a build of version 1 may hold or take locks in a repository it also works in, and
+every feature in `required` that a 1.x release ever shipped, so that it opens a repository a 1.x
+build turned one on in.

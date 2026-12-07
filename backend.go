@@ -15,7 +15,8 @@ import (
 type HandleType uint8
 
 const (
-	// ConfigFile is the repository config object. One per repository.
+	// ConfigFile is the namespace of the repository config, one per
+	// repository, and of the optional features object beside it.
 	ConfigFile HandleType = 1 + iota
 	// BlobFile is the namespace a content chunk is sealed under. Chunks are
 	// stored inside data packs, so a repository holds no object of this type.
