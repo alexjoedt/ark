@@ -599,3 +599,152 @@ func TestRdevRefusesANumberFUSECannotCarry(t *testing.T) {
 		t.Errorf("rdev(5000, 1) = %#x, want 0", got)
 	}
 }
+
+// rawName is a name whose bytes are not valid UTF-8.
+const rawName = "caf\xe9.txt"
+
+var byteXattrs = map[string][]byte{"user.ark": []byte("value"), "user.bin": {0x00, 0xff}}
+
+// byteSource holds a file under rawName with xattrs and a hardlink to it.
+type byteSource struct{}
+
+func (byteSource) Meta() ark.SourceMeta {
+	return ark.SourceMeta{Name: "bytes", Type: ark.SourceTypeFile}
+}
+
+func (byteSource) Walk(_ context.Context, fn ark.WalkFunc) error {
+	mtime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	info := ark.FileInfo{
+		Path: rawName, Size: 5, Mode: 0o644, ModTime: mtime, Type: ark.FileTypeRegular, Xattrs: byteXattrs,
+	}
+	err := fn(info,
+		func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("bytes")), nil })
+	if err != nil {
+		return err
+	}
+	hard := ark.FileInfo{Path: "hard", Mode: 0o644, ModTime: mtime, Type: ark.FileTypeHardlink, LinkDest: rawName}
+	return fn(hard, nil)
+}
+
+func backupBytes(t *testing.T, repo string) (*ark.Repository, *ark.Snapshot) {
+	t.Helper()
+	b, err := arklocal.New(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := ark.Open(context.Background(), b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := r.Backup(context.Background(), byteSource{})
+	if err != nil {
+		r.Close()
+		t.Fatal(err)
+	}
+	return r, snap
+}
+
+// wantXattrNames is the NUL-terminated list listxattr returns.
+const wantXattrNames = "user.ark\x00user.bin\x00"
+
+func TestSnapNodeServesByteNamesAndXattrs(t *testing.T) {
+	r, snap := backupBytes(t, initRepo(t))
+	defer r.Close()
+	rd, err := r.OpenReader(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	fsys := &lazyFS{rd: rd, id: snap.ID}
+	ctx := context.Background()
+
+	ds, errno := (&snapNode{snap: fsys, name: ".", root: 7}).Readdir(ctx)
+	if errno != 0 {
+		t.Fatalf("Readdir = %v", errno)
+	}
+	var names []string
+	for ds.HasNext() {
+		e, _ := ds.Next()
+		names = append(names, e.Name)
+	}
+	if !slices.Equal(names, []string{rawName, "hard"}) && !slices.Equal(names, []string{"hard", rawName}) {
+		t.Errorf("Readdir = %q, want %q and hard", names, rawName)
+	}
+
+	for _, name := range []string{rawName, "hard"} {
+		n := &snapNode{snap: fsys, name: name, root: 7}
+		var attr fuse.AttrOut
+		if errno := n.Getattr(ctx, nil, &attr); errno != 0 || attr.Size != 5 {
+			t.Errorf("%q: Getattr = %v, size %d, want 5", name, errno, attr.Size)
+		}
+		fh, _, errno := n.Open(ctx, 0)
+		if errno != 0 {
+			t.Fatalf("%q: Open = %v", name, errno)
+		}
+		res, errno := fh.(*snapFile).Read(ctx, make([]byte, 16), 0)
+		if b, _ := res.Bytes(nil); errno != 0 || string(b) != "bytes" {
+			t.Errorf("%q: Read = %q, %v", name, b, errno)
+		}
+		fh.(*snapFile).Release(ctx)
+
+		for attrName, want := range byteXattrs {
+			if size, errno := n.Getxattr(ctx, attrName, nil); errno != syscall.ERANGE || size != uint32(len(want)) {
+				t.Errorf("%q: Getxattr(%s, nil) = %d, %v, want %d, ERANGE", name, attrName, size, errno, len(want))
+			}
+			buf := make([]byte, 16)
+			size, errno := n.Getxattr(ctx, attrName, buf)
+			if errno != 0 || string(buf[:size]) != string(want) {
+				t.Errorf("%q: Getxattr(%s) = %q, %v, want %q", name, attrName, buf[:size], errno, want)
+			}
+		}
+		if _, errno := n.Getxattr(ctx, "user.none", make([]byte, 16)); errno != syscall.Errno(fuse.ENOATTR) {
+			t.Errorf("%q: Getxattr(user.none) = %v, want ENOATTR", name, errno)
+		}
+		buf := make([]byte, 64)
+		size, errno := n.Listxattr(ctx, buf)
+		if errno != 0 || string(buf[:size]) != wantXattrNames {
+			t.Errorf("%q: Listxattr = %q, %v, want %q", name, buf[:size], errno, wantXattrNames)
+		}
+		if size, errno := n.Listxattr(ctx, nil); errno != syscall.ERANGE || size != uint32(len(wantXattrNames)) {
+			t.Errorf("%q: Listxattr(nil) = %d, %v, want %d, ERANGE", name, size, errno, len(wantXattrNames))
+		}
+	}
+}
+
+func TestMountServesByteNamesAndXattrs(t *testing.T) {
+	mountable(t)
+	repo := initRepo(t)
+	t.Setenv("ARK_REPOSITORY", repo)
+	r, snap := backupBytes(t, repo)
+	r.Close()
+
+	mnt := t.TempDir()
+	done := startMount(t, mnt)
+	defer func() {
+		if code := interrupt(t, done); code != 0 {
+			t.Errorf("exit after SIGINT = %d, want 0", code)
+		}
+	}()
+	snapDir := filepath.Join(mnt, "ids", out.ShortID(snap.ID))
+	entries, err := os.ReadDir(snapDir)
+	if err != nil || len(entries) != 2 || entries[0].Name() != rawName {
+		t.Errorf("ReadDir = %v, %v; want %q and hard", entries, err, rawName)
+	}
+	file := filepath.Join(snapDir, rawName)
+	if got, err := os.ReadFile(file); err != nil || string(got) != "bytes" {
+		t.Errorf("ReadFile = %q, %v", got, err)
+	}
+	buf := make([]byte, 64)
+	for name, want := range byteXattrs {
+		n, err := unix.Getxattr(file, name, buf)
+		if err != nil || string(buf[:n]) != string(want) {
+			t.Errorf("getxattr %s = %q, %v; want %q", name, buf[:max(n, 0)], err, want)
+		}
+	}
+	if n, err := unix.Listxattr(file, buf); err != nil || string(buf[:n]) != wantXattrNames {
+		t.Errorf("listxattr = %q, %v; want %q", buf[:max(n, 0)], err, wantXattrNames)
+	}
+	if err := unix.Setxattr(file, "user.new", []byte("x"), 0); err != unix.EROFS && err != unix.ENOTSUP {
+		t.Errorf("setxattr = %v, want EROFS or ENOTSUP", err)
+	}
+}

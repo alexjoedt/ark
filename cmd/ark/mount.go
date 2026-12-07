@@ -549,11 +549,13 @@ type snapNode struct {
 }
 
 var (
-	_ gofs.NodeLookuper   = (*snapNode)(nil)
-	_ gofs.NodeReaddirer  = (*snapNode)(nil)
-	_ gofs.NodeGetattrer  = (*snapNode)(nil)
-	_ gofs.NodeOpener     = (*snapNode)(nil)
-	_ gofs.NodeReadlinker = (*snapNode)(nil)
+	_ gofs.NodeLookuper    = (*snapNode)(nil)
+	_ gofs.NodeReaddirer   = (*snapNode)(nil)
+	_ gofs.NodeGetattrer   = (*snapNode)(nil)
+	_ gofs.NodeOpener      = (*snapNode)(nil)
+	_ gofs.NodeReadlinker  = (*snapNode)(nil)
+	_ gofs.NodeGetxattrer  = (*snapNode)(nil)
+	_ gofs.NodeListxattrer = (*snapNode)(nil)
 )
 
 func (n *snapNode) child(name string) string {
@@ -668,6 +670,47 @@ func (n *snapNode) Readlink(context.Context) ([]byte, syscall.Errno) {
 		return nil, errno(n.name, err)
 	}
 	return []byte(target), 0
+}
+
+// xattrs returns the extended attributes the entry stores, a hardlink's
+// target's in its place.
+func (n *snapNode) xattrs() (map[string][]byte, syscall.Errno) {
+	info, _, err := n.stat(n.name)
+	if err != nil {
+		return nil, errno(n.name, err)
+	}
+	fi, _ := info.Sys().(ark.FileInfo)
+	return fi.Xattrs, 0
+}
+
+func (n *snapNode) Getxattr(_ context.Context, attr string, dest []byte) (uint32, syscall.Errno) {
+	x, e := n.xattrs()
+	if e != 0 {
+		return 0, e
+	}
+	v, ok := x[attr]
+	if !ok {
+		return 0, syscall.Errno(fuse.ENOATTR)
+	}
+	if len(dest) < len(v) {
+		return uint32(len(v)), syscall.ERANGE
+	}
+	return uint32(copy(dest, v)), 0
+}
+
+func (n *snapNode) Listxattr(_ context.Context, dest []byte) (uint32, syscall.Errno) {
+	x, e := n.xattrs()
+	if e != 0 {
+		return 0, e
+	}
+	var list []byte
+	for _, name := range slices.Sorted(maps.Keys(x)) {
+		list = append(append(list, name...), 0)
+	}
+	if len(dest) < len(list) {
+		return uint32(len(list)), syscall.ERANGE
+	}
+	return uint32(copy(dest, list)), 0
 }
 
 // snapFile is an open regular file of a snapshot.

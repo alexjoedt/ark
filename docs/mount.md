@@ -98,6 +98,13 @@ reaches the device of your machine. Opening a fifo blocks: the kernel opens it a
 nothing writes to. A tool that reads every file, such as `diff -r` or `sha256sum`, hangs on one;
 leave fifos out, for example with `find -type f`.
 
+## Details: names and extended attributes
+
+A file name that isn't valid UTF-8 shows up under the bytes the snapshot stores, so you can list,
+read, and copy it like any other file. The extended attributes a snapshot stores show up as well:
+`getfattr -d` lists them and `cp -a` carries them along. A hardlink shows its target's attributes.
+The mount is read-only, so setting an attribute fails.
+
 ## Details: the directory of a snapshot
 
 The directory of a snapshot, such as `ids/<id>/`, shows the mode, owner and mtime of the directory
