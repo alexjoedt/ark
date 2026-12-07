@@ -145,7 +145,9 @@ type backupOptions struct {
 	scan     bool
 }
 
-// checkTime refuses a WithTime that is the zero time or lies in the future.
+// checkTime refuses a WithTime that is the zero time, lies in the future or
+// has a year before 0: RFC 3339 writes years 0 to 9999, and a later year is
+// in the future already.
 func (o *backupOptions) checkTime() error {
 	switch {
 	case !o.timeSet:
@@ -154,6 +156,8 @@ func (o *backupOptions) checkTime() error {
 		return fmt.Errorf("%w: the zero time", ErrInvalidTime)
 	case o.time.After(time.Now()):
 		return fmt.Errorf("%w: %s is in the future", ErrInvalidTime, o.time.Format(time.RFC3339))
+	case o.time.UTC().Year() < 0:
+		return fmt.Errorf("%w: the year %d is before 0", ErrInvalidTime, o.time.UTC().Year())
 	}
 	return nil
 }
@@ -196,8 +200,8 @@ func WithHost(h string) BackupOption {
 // WithTime sets the time recorded as the snapshot's CreatedAt, stored in UTC,
 // in place of the time the backup starts: for a backup of data as it was at
 // an earlier time, and for tests of a keep policy. Backup refuses the zero
-// time and a time in the future with [ErrInvalidTime] before it writes
-// anything.
+// time, a time in the future and a year outside 0 to 9999 with [ErrInvalidTime]
+// before it writes anything.
 //
 // The time does not change which snapshot is the parent, still the newest of
 // the series by CreatedAt, so a backup dated before its parent is allowed.

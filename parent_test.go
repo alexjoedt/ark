@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -255,9 +256,17 @@ func TestBackupWithTimeSetsCreatedAt(t *testing.T) {
 
 func TestBackupRefusesAZeroOrFutureTime(t *testing.T) {
 	ctx := context.Background()
-	repo := openRepo(t, arkmem.New())
+	b := &putCountingBackend{Backend: arkmem.New(), puts: map[ark.HandleType]int{}}
+	repo := openRepo(t, b)
+	b.take()
 
-	for name, at := range map[string]time.Time{"zero": {}, "future": time.Now().Add(time.Hour)} {
+	times := map[string]time.Time{
+		"zero":       {},
+		"future":     time.Now().Add(time.Hour),
+		"year 10000": time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+		"year -1":    time.Date(-1, 6, 1, 0, 0, 0, 0, time.UTC),
+	}
+	for name, at := range times {
 		if err := ark.ValidateBackupOptions(ark.WithTime(at)); !errors.Is(err, ark.ErrInvalidTime) {
 			t.Errorf("%s time: ValidateBackupOptions = %v, want ErrInvalidTime", name, err)
 		}
@@ -268,6 +277,9 @@ func TestBackupRefusesAZeroOrFutureTime(t *testing.T) {
 	}
 	if snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{}); err != nil || len(snaps) != 0 {
 		t.Errorf("a refused backup left %d snapshots, %v", len(snaps), err)
+	}
+	if puts := b.take(); len(puts) != 0 {
+		t.Errorf("refused backups stored objects: %v", puts)
 	}
 }
 
@@ -307,5 +319,45 @@ func TestBackupRecordsOnlyAParentItUsed(t *testing.T) {
 	}
 	if broken.ParentID != "" {
 		t.Errorf("an unloadable parent was recorded: %q", broken.ParentID)
+	}
+}
+
+type ownerSource struct {
+	uid, gid int
+	opened   *bool
+}
+
+func (s ownerSource) Meta() ark.SourceMeta {
+	return ark.SourceMeta{Name: "app", Type: ark.SourceTypeFile}
+}
+
+func (s ownerSource) Walk(_ context.Context, fn ark.WalkFunc) error {
+	info := ark.FileInfo{Path: "data.txt", Size: 3, Mode: 0o644, Type: ark.FileTypeRegular, UID: s.uid, GID: s.gid}
+	return fn(info, func() (io.ReadCloser, error) {
+		*s.opened = true
+		return io.NopCloser(strings.NewReader("abc")), nil
+	})
+}
+
+func TestBackupRefusesAnOwnerBeyond32BitsBeforeStoringAnything(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("an int of 32 bits cannot hold the id")
+	}
+	big := 1 << 32
+	for name, src := range map[string]ownerSource{"uid": {uid: big}, "gid": {gid: big}} {
+		src.opened = new(bool)
+		b := &putCountingBackend{Backend: arkmem.New(), puts: map[ark.HandleType]int{}}
+		repo := openRepo(t, b)
+		b.take()
+		_, err := repo.Backup(context.Background(), src)
+		if err == nil || !strings.Contains(err.Error(), "data.txt") || !strings.Contains(err.Error(), "32 bits") {
+			t.Errorf("%s: Backup = %v, want an error naming data.txt and 32 bits", name, err)
+		}
+		if *src.opened {
+			t.Errorf("%s: the file was read before the entry was refused", name)
+		}
+		if puts := b.take(); puts[ark.DataPackFile] != 0 {
+			t.Errorf("%s: a pack was stored: %v", name, puts)
+		}
 	}
 }
