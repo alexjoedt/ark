@@ -39,8 +39,9 @@ const sealOverhead = 1 + chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
 
 // The most bytes a lock, a manifest and an index object hold, stored and
 // decompressed alike. A reader refuses a larger one as ErrUnsupportedFormat
-// without holding more than the maximum, before it checks the tag; a writer
-// keeps the content sealOverhead under it, so the object fits stored raw.
+// without holding more than the maximum: one stored larger before it checks
+// the tag, one that decompresses larger after. A writer keeps the content
+// sealOverhead under it, so the object fits stored raw.
 // The lost-pack marker has none: it is never read, only asked for.
 const (
 	maxLockObject     = 64 << 10

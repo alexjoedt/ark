@@ -84,11 +84,15 @@ writer, every accepted risk included.
   `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
 - No planted object makes a reader allocate without bound: it reads at most 64 KiB of a lock, 1 MiB
-  of a manifest and 64 MiB of an index object, stored and decompressed, refuses a larger one before
-  it checks the tag, and never reads the lost-pack marker, only asks whether it exists. A writer
-  stores none larger:
+  of a manifest and 64 MiB of an index object, refuses one stored larger before it checks the tag
+  and one that decompresses larger once the decoder passes the maximum, and never reads the
+  lost-pack marker, only asks whether it exists. A forget by id removes a manifest stored larger.
+  A writer stores none larger, and a backup or an import refuses a manifest too large before it
+  stores a file:
   `TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum`, `TestLostPackMarkerIsNeverRead`,
-  `TestWriterKeepsLocksAndManifestsUnderTheirMaximum`, `TestIndexWriterStaysUnderTheMaximum`.
+  `TestForgetRemovesAnOversizedManifest`, `TestWriterKeepsLocksAndManifestsUnderTheirMaximum`,
+  `TestIndexWriterStaysUnderTheMaximum`, `TestBackupOfAnOversizedManifestFailsBeforeItReadsAFile`,
+  `TestImportOfAnOversizedManifestFailsBeforeItStoresAFile`.
 - The config is plain JSON (version, id, created_at, chunker), authenticated through
   `config_hash`: `TestConfigHoldsOnlyItsPlaintextFields`, `TestTamperedConfigIsRejected`.
 

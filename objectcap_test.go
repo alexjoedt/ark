@@ -1,7 +1,10 @@
 package ark_test
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arkmem"
 )
 
 // counted reads n zero bytes without holding them and adds what it hands out
@@ -188,5 +192,75 @@ func TestBackupOfAnOversizedManifestFailsBeforeItReadsAFile(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%d %s objects stored, want none", n, typ)
 		}
+	}
+}
+
+// An import whose metadata would not fit the manifest fails before it stores
+// the file that follows the metadata.
+func TestImportOfAnOversizedManifestFailsBeforeItStoresAFile(t *testing.T) {
+	ctx := context.Background()
+	b := initRepo(t, ark.NoPassword())
+	r, err := ark.Open(ctx, b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	tags := make([]string, 200_000)
+	for i := range tags {
+		tags[i] = fmt.Sprintf("tag-%06d", i)
+	}
+	meta, err := json.Marshal(map[string]any{"version": 1, "source_name": "app", "tags": tags})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{{"metadata.json", meta}, {"data/f", []byte("content")}} {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Import(ctx, &archive); err == nil || !strings.Contains(err.Error(), "refusing to store") {
+		t.Fatalf("Import = %v, want the manifest refused", err)
+	}
+	for _, typ := range []ark.HandleType{ark.SnapshotFile, ark.DataPackFile, ark.TreePackFile} {
+		var n int
+		_ = b.List(ctx, typ, func(ark.BlobInfo) error { n++; return nil })
+		if n != 0 {
+			t.Errorf("%d %s objects stored, want none", n, typ)
+		}
+	}
+}
+
+// A manifest stored above its maximum is refused before its tag is read, so
+// nothing tells a plant from damage: a forget by id removes it unread, and a
+// check names that way out.
+func TestForgetRemovesAnOversizedManifest(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	repo, id := backupFixture(t, b)
+	h := ark.Handle{Type: ark.SnapshotFile, Name: string(id)}
+	if err := b.Put(ctx, h, bytes.NewReader(make([]byte, 2<<20))); err != nil {
+		t.Fatal(err)
+	}
+	_, err := repo.Check(ctx)
+	if !errors.Is(err, ark.ErrUnsupportedFormat) || !strings.Contains(err.Error(), "a forget of this id removes it") {
+		t.Fatalf("Check = %v, want ErrUnsupportedFormat naming the forget", err)
+	}
+	res, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}})
+	if err != nil || len(res.Remove) != 1 || res.Remove[0].ID != id {
+		t.Fatalf("Forget %s = %+v, %v, want it removed", id, res, err)
+	}
+	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
+		t.Errorf("manifest after Forget: %v, want ErrNotFound", err)
 	}
 }

@@ -595,7 +595,7 @@ func (r *Repository) forgetNamed(ctx context.Context, filter SnapshotFilter) (*F
 			continue
 		}
 		m, err := r.loadManifest(ctx, full)
-		if errors.Is(err, ErrCorruptManifest) || errors.Is(err, errManifestUndecodable) {
+		if errors.Is(err, ErrCorruptManifest) || errors.Is(err, errManifestUndecodable) || errors.Is(err, errTooLarge) {
 			result.Remove = append(result.Remove, &Snapshot{ID: full})
 			continue
 		}

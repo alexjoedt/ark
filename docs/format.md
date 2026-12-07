@@ -154,9 +154,10 @@ decompressed content alike:
 - A writer never stores a larger one. It keeps the content of a lock, manifest, or index object 41
   bytes under the maximum, so the object fits even when it's stored raw. A backup checks the
   manifest it would store, with every field it doesn't know yet at its widest, before it reads a
-  file.
-- A reader reads at most the maximum and one byte of the object, and stops decompressing past the
-  maximum. It refuses a larger object with `ErrUnsupportedFormat`, before it checks the tag.
+  file. An import checks it the same way once it reads the archive metadata.
+- A reader reads at most the maximum and one byte of the object, and refuses a larger one with
+  `ErrUnsupportedFormat` before it checks the tag. It stops decompressing past the maximum, after
+  the tag, and refuses that object with `ErrUnsupportedFormat` too.
 - Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
   The lost-pack marker has none either: a reader asks whether it exists and never reads it.
 - Index objects stay far under their maximum. An object is closed only between packs, so the
@@ -290,15 +291,16 @@ such an object and never reports it as damaged.
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
-  namespace, for example `ErrCorruptManifest`. An object above its maximum is the exception: a
-  reader refuses it by its size, before it checks the tag, see [Maximum size](#maximum-size).
+  namespace, for example `ErrCorruptManifest`. An object stored above its maximum is the
+  exception: a reader refuses it by its size, before it checks the tag, see
+  [Maximum size](#maximum-size).
 - A key file is the one object a reader passes over when it refuses it: another key file may
   open the repository, see [Key file](#key-file).
 - A lock that a reader refuses stops every operation that would take a lock, and it's never
   stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
 - A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
-  deletes one that doesn't decode or whose name isn't 32 lowercase hex characters, unread, as it
-  deletes one whose tag doesn't verify. It deletes no other refused manifest. A manifest whose
+  deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's stored
+  above its maximum, unread, as it deletes one whose tag doesn't verify. It deletes no other refused manifest. A manifest whose
   `version` is absent or anything but `1`, or that has a key the reader has no field for, is
   refused for that, whatever else in it doesn't decode.
 

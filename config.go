@@ -274,15 +274,20 @@ func readPlain(r io.Reader, what string) ([]byte, error) {
 	return readAtMost(r, what, maxPlainObject)
 }
 
+// errTooLarge marks, beside ErrUnsupportedFormat, an object readAtMost
+// refused by its size.
+var errTooLarge = errors.New("larger than its maximum")
+
 // readAtMost reads what and refuses one above limit bytes as
-// ErrUnsupportedFormat, holding no more than limit+1 bytes of it.
+// ErrUnsupportedFormat and errTooLarge, holding no more than limit+1 bytes of
+// it.
 func readAtMost(r io.Reader, what string, limit int) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("ark: failed to read %s: %w", what, err)
 	}
 	if len(data) > limit {
-		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsupportedFormat, what, limit)
+		return nil, fmt.Errorf("%w: %s is %w, %d bytes", ErrUnsupportedFormat, what, errTooLarge, limit)
 	}
 	return data, nil
 }

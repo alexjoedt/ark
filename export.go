@@ -248,14 +248,19 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 
 		switch {
 		case header.Name == exportMetadataName:
-			data, err := io.ReadAll(tr)
+			// Export indents the manifest, which takes a few times the bytes
+			// of the stored form checkFits judges.
+			data, err := readAtMost(tr, "the archive metadata", 4*maxManifestObject)
 			if err != nil {
-				return nil, fmt.Errorf("import: failed to read %s: %w", header.Name, err)
+				return nil, fmt.Errorf("import: %w", err)
 			}
 			if m, err = parseArchiveMetadata(data); err != nil {
 				return nil, err
 			}
 			m.ID = importedSnapshotID(m.ID)
+			if err := m.checkFits(); err != nil {
+				return nil, fmt.Errorf("import: %w", err)
+			}
 			exists, err := r.backend.Exists(ctx, Handle{Type: SnapshotFile, Name: string(m.ID)})
 			if err != nil {
 				return nil, fmt.Errorf("import: failed to check snapshot %s: %w", m.ID, err)

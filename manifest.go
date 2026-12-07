@@ -372,8 +372,9 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 
 // errManifestUndecodable marks, beside ErrUnsupportedFormat, a manifest whose
 // tag verifies and whose JSON does not decode, unless it states a version
-// other than this build's or has a key this build does not know. It is the
-// one unsupported manifest a Forget by id removes unread.
+// other than this build's or has a key this build does not know. With one
+// stored larger than its maximum, it is the unsupported manifest a Forget by
+// id removes unread.
 var errManifestUndecodable = errors.New("manifest does not decode")
 
 // loadManifest reads and opens a manifest. One that was changed or moved
@@ -387,6 +388,11 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	data, err := r.getSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)})
 	if errors.Is(err, errSealBroken) {
 		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
+	}
+	// No build stores a manifest that large, but anyone with storage access
+	// can, key or not: its tag is never read, and a Forget by id removes it.
+	if errors.Is(err, errTooLarge) {
+		return nil, fmt.Errorf("snapshot %s: %w; a forget of this id removes it unread", id, err)
 	}
 	if err != nil {
 		return nil, err // wraps ErrNotFound as appropriate
