@@ -67,3 +67,5 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0050 | [Check reads the packs whole only when asked](0050-check-reads-the-packs-whole-only-when-asked.md) | accepted | 2026-12-06 |
 | 0051 | [Every later format version reads version 1](0051-every-later-format-reads-version-one.md) | accepted | 2026-12-07 |
 | 0052 | [Every single object has a maximum](0052-every-single-object-has-a-maximum.md) | accepted | 2026-12-07 |
+| 0053 | [A backup goes on beside a manifest it refuses](0053-a-backup-goes-on-beside-a-manifest-it-refuses.md) | accepted | 2026-12-07 |
+| 0054 | [A reader refuses junk it can name and states what it never checks](0054-a-reader-refuses-junk-it-can-name-and-states-what-it-never-checks.md) | accepted | 2026-12-07 |
