@@ -252,10 +252,10 @@ func loadMasterKey(
 	// A config that does not decode matches no id, and is named as damage.
 	decodes := json.Unmarshal(data, &stored) == nil
 
-	// Precedence when nothing opens bound: a changed config, a key without a
-	// binding, a file that was tried with a matching kind of passphrase, a
-	// foreign key, then a password or no-password mismatch, then an
-	// unreadable header.
+	// Precedence when nothing opens bound: a config that was changed or does
+	// not decode, a key without a binding, a file that was tried with a
+	// matching kind of passphrase, a foreign key, then a password or
+	// no-password mismatch, then an unreadable header.
 	var failed, untried bool
 	var runs, skipped, left int
 	var changed, unbound, foreign, mismatch, unsupported error
@@ -304,7 +304,7 @@ func loadMasterKey(
 		case mk.RepositoryID == stored.ID:
 			changed = fmt.Errorf("%w: the config was changed after Init, or it is damaged", ErrCorruptConfig)
 		case !decodes:
-			foreign = fmt.Errorf("%w: the config does not decode, it may be damaged or cut short", ErrCorruptConfig)
+			changed = fmt.Errorf("%w: the config does not decode, it may be damaged or cut short", ErrCorruptConfig)
 		default:
 			foreign = fmt.Errorf("%w: key file %s belongs to repository %s, or the config was replaced or is damaged",
 				ErrCorruptConfig, name, mk.RepositoryID)
@@ -330,8 +330,9 @@ func loadMasterKey(
 	default:
 		return nil, "", kdfParams{}, fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
-	// A changed config or a key without a binding is the whole cause: the
-	// password opened that key file, and no other key file changes it.
+	// A config that was changed or does not decode, or a key without a
+	// binding, is the whole cause: the password opened that key file, and no
+	// other key file changes it.
 	if changed != nil || unbound != nil {
 		return nil, "", kdfParams{}, err
 	}

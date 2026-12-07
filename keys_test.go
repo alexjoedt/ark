@@ -339,6 +339,33 @@ func TestOpenNamesDamage(t *testing.T) {
 	}
 }
 
+// TestOpenNamesACutConfigBesideAnotherKeyFile: the password opened one key
+// file, so a config that does not decode is the cause, whatever the second
+// key file does with that password.
+func TestOpenNamesACutConfigBesideAnotherKeyFile(t *testing.T) {
+	ctx := context.Background()
+	b := &keyFaults{Backend: initRepo(t, ark.NewPassword("old"))}
+	repo, err := ark.Open(ctx, b, ark.NewPassword("old"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	b.failDelete = true
+	if err := repo.ChangePassword(ctx, ark.NewPassword("new")); err == nil {
+		t.Fatal("ChangePassword with a failing delete returned no error")
+	}
+	if n := len(keyFiles(t, b)); n != 2 {
+		t.Fatalf("repository has %d key files, want 2", n)
+	}
+	config := readObject(t, b, ark.ConfigFile, "config")
+	putObject(t, b, ark.ConfigFile, "config", config[:len(config)/2])
+	for _, pw := range []string{"old", "new"} {
+		_, err := ark.Open(ctx, b, ark.NewPassword(pw))
+		if !errors.Is(err, ark.ErrCorruptConfig) || !strings.Contains(err.Error(), "config does not decode") {
+			t.Errorf("Open with %q = %v, want %v naming a config that does not decode", pw, err, ark.ErrCorruptConfig)
+		}
+	}
+}
+
 // argonKey is a version 2 key file with a valid 16-byte salt and the given
 // JSON numbers, so that only the numbers can refuse it.
 func argonKey(time, memory, threads string) string {
