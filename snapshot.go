@@ -58,7 +58,8 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // such as sockets. FilesUnchanged counts the regular files a backup took from
 // the parent snapshot without reading them. Warnings counts the entries the
 // backup dropped or stored as read because they changed while it ran
-// (ErrEntryChanged); a dropped one counts nowhere else.
+// (ErrEntryChanged), plus one when it found no parent because a manifest
+// refused or could not be read; a dropped entry counts nowhere else.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
 // bytes of the regular files, so the content of a hardlinked file counts once.

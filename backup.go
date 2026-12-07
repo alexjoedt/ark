@@ -31,7 +31,8 @@ func backupManifest(meta SourceMeta, opts backupOptions) *manifest {
 
 // runBackup executes the CDC backup pipeline by walking src and chunking
 // every regular file into the CAS. Returns the completed manifest and the
-// warnings of the entries that changed while the backup ran.
+// warnings: that no parent was found, when the lookup failed, then the
+// entries that changed while the backup ran.
 func (r *Repository) runBackup(
 	ctx context.Context, src Source, meta SourceMeta, opts backupOptions, session *packSession,
 ) (*manifest, []error, error) {
@@ -270,8 +271,8 @@ func (r *Repository) runBackup(
 	}
 	// After checkReused, which numbers the entries as the walk appended them.
 	scannedEntries, warnings := dropChanged(scannedEntries, changes)
-	stats.Warnings = int64(len(warnings))
 	warnings = append(lookupWarning, warnings...)
+	stats.Warnings = int64(len(warnings))
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]
 		if fe.Type == FileTypeHardlink {

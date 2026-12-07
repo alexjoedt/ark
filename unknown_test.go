@@ -543,6 +543,9 @@ func TestOperationsBesideARefusedManifest(t *testing.T) {
 				t.Fatalf("Backup: parent %q, %d warnings, want no parent and one warning",
 					snap.ParentID, len(snap.Warnings))
 			}
+			if snap.Stats.Warnings != 1 {
+				t.Errorf("Backup: Stats.Warnings = %d, want 1", snap.Stats.Warnings)
+			}
 			wantUnsupported(t, "the warning", snap.Warnings[0], string(refused.ID))
 			if got := strings.Count(snap.Warnings[0].Error(), string(refused.ID)); got != 1 {
 				t.Errorf("the warning names the manifest %d times: %v", got, snap.Warnings[0])
