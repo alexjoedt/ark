@@ -834,16 +834,6 @@ func storeKeyFile(t *testing.T, r *Repository, change func(*keyFile)) error {
 	return openRefused(r)
 }
 
-func storeMasterKey(t *testing.T, r *Repository, change func(map[string]json.RawMessage)) error {
-	t.Helper()
-	blob, err := json.Marshal(r.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resealMasterKey(t, r.backend, r, editJSON(t, blob, change))
-	return openRefused(r)
-}
-
 // TestFormatPageStatesEveryRefusal ties the table "What a reader refuses" of
 // docs/format.md to formatRefusals, both ways: every row has an input that a
 // reader refuses with ErrUnsupportedFormat, and every input names a row of
