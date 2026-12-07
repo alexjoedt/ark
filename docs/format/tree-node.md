@@ -161,7 +161,8 @@ A writer sets flag bit 0 when it stores a ctime, flag bit 1 when the entry has a
 xattr and flag bit 2 when its extra field has at least one pair, and sets no other bit. It
 writes every uvarint in its shortest form and the entries, the xattrs and the extra pairs in
 order. A version 1 writer has nothing to store in the extra field, so it sets bit 2 only for an
-entry it read with the field and writes back.
+entry it read with the field and writes back: a regular file whose chunk list a backup takes from
+the parent snapshot.
 
 A reader takes the node apart front to back and returns the error of the first rule the input
 breaks. It checks the order of an entry against the one before it once the entry is read, and
@@ -319,10 +320,11 @@ decodes the node as before.
   mount hand out the entry without it, and the library has no field for it in what a source
   yields or a sink receives. Only `ark debug node` prints it, since it prints the node as stored.
 - The field doesn't outlive a version 1 build that writes the entry anew. An export to tar holds
-  no record of it, so an export and import loses it, and the snapshot of a later backup by a
-  version 1 build stores the entry without it, also for a file it takes unread from its parent.
-  The node of a directory with such an entry is then another node under another name. The build
-  reports neither loss: it prints no warning and counts none in the snapshot.
+  no record of it, so an export and import loses it. A later backup by a version 1 build keeps
+  the field of a regular file it takes unread from its parent snapshot, as it keeps the chunk
+  list, and stores every other entry without it: a file it reads again, a directory, a link and a
+  device. The node of a directory with a lost field is then another node under another name. The
+  build reports neither loss: it prints no warning and counts none in the snapshot.
 
 So the field holds only what a restore may leave out and a later build can do without or build
 again. What a restore must honour doesn't belong there: it takes a flag bit from bit 3 to bit 7

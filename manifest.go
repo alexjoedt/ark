@@ -144,8 +144,10 @@ type fileEntry struct {
 	FileInfo
 	Chunks []chunkRef
 	// Extra is the extra field of the entry to store. No build of version 1
-	// fills it in but as internal/laterbuild asks, and no entry read from a
-	// tree carries it.
+	// fills it in but as internal/laterbuild asks and as a backup takes it
+	// with the chunks of an unchanged regular file from the parent, whose
+	// entry walkTree returns with it; no other entry read from a tree
+	// carries it.
 	Extra map[string][]byte
 }
 

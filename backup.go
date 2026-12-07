@@ -177,6 +177,10 @@ func (r *Repository) runBackup(
 				// The chunks are in the repository already, so they are
 				// reused, exactly as a re-read would have found them.
 				fe.Chunks = prev.Chunks
+				// The extra field of a later build stays with the chunks.
+				if fe.Extra == nil {
+					fe.Extra = prev.Extra
+				}
 				if unchecked {
 					reused = append(reused, len(scannedEntries))
 				}

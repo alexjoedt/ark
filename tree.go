@@ -603,7 +603,7 @@ func visitTreeEntry(
 		if !filter.keep(fullPath) {
 			return nil
 		}
-		return fn(fileEntry{FileInfo: info, Chunks: e.Chunks})
+		return fn(fileEntry{FileInfo: info, Chunks: e.Chunks, Extra: e.Extra})
 
 	case FileTypeUnsupported:
 		// Never stored: no type byte stands for it.

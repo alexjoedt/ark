@@ -93,7 +93,9 @@ build that turned the feature on can.
 write any string. It is a hint for support, not a fact a reader may act on.
 
 The extra field of a tree entry does not survive a build of version 1 that writes the entry
-anew: an export and import, or a later backup of the same source, stores the entry without it.
+anew: an export and import, or a later backup of the same source that reads the file again or
+meets an entry that is no file, stores the entry without it. A regular file that a backup takes
+unread from its parent keeps the field, like its chunk list (decided 2026-12-07).
 It is a place for what a later build can lose and rebuild, not for what a restore needs.
 `TestFixtureV1KeepsTheExtraFieldToItself` reads three such entries out of the stored fixture and
 finds their pairs in no reader, `TestAnXattrUnderArkIsAnXattrLikeAnyOther` pins that no xattr

@@ -1162,7 +1162,9 @@ repository beside every other.
 - The extra field is the one place for what a later build stores for a single entry. It holds
   only what a restore may leave out: an earlier build restores, exports, lists, and mounts the
   entry without it, writes none itself, and loses it without a warning where it writes the entry
-  anew, in an export and import and in its next backup of the same file. What a restore must
+  anew: in an export and import, and in its next backup of the same file when it reads the file
+  again, or the entry is no file. A regular file it takes unread from the parent snapshot keeps
+  the field, like its chunk list. What a restore must
   honour takes a flag bit of the tree node or a feature, which an earlier build refuses. An
   extended attribute is no such place: it belongs to the file, and every build sets it on the
   restored file and writes it into an export.
