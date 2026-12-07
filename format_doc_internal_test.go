@@ -436,6 +436,8 @@ const (
 	rowVersion  = "a `version` from 0 to 4294967295 other than 1"
 	rowKeyFile  = "a `version` from 0 to 4294967295 other than 2"
 	rowPlainCap = "a config, key file, or `features` object above 65536 bytes as stored"
+	rowMaximum  = "a lock above 65536 bytes, a manifest above 1048576 bytes, " +
+		"or an index object above 67108864 bytes, stored or decompressed"
 	rowLaterKey = "a key the reader has no field for"
 	rowRoots    = "both `root` and `root_tree`, or neither"
 )
@@ -597,6 +599,42 @@ var formatRefusals = []struct {
 		},
 	},
 	{
+		"manifest of 1048577 bytes as stored",
+		rowMaximum,
+		func(t *testing.T, r *Repository, id SnapshotID, _ []byte) error {
+			putObject(t, r.backend, Handle{Type: SnapshotFile, Name: string(id)}, make([]byte, maxManifestObject+1))
+			return loadRefused(r, id)
+		},
+	},
+	{
+		"manifest of 1048577 bytes decompressed",
+		rowMaximum,
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			sealLarge(t, r, Handle{Type: SnapshotFile, Name: string(id)}, m, maxManifestObject)
+			return loadRefused(r, id)
+		},
+	},
+	{
+		"lock of 65537 bytes decompressed",
+		rowMaximum,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			name := strings.Repeat("0", 26)
+			sealLarge(t, r, Handle{Type: LockFile, Name: name}, []byte(`{}`), maxLockObject)
+			_, err := r.loadLock(context.Background(), name)
+			return err
+		},
+	},
+	{
+		"index object of 67108865 bytes decompressed",
+		rowMaximum,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			chunks, _ := r.stores()
+			h := Handle{Type: DataIndexFile, Name: strings.Repeat("ab", 32)}
+			sealLarge(t, r, h, nil, maxIndexObject)
+			return chunks.index.read(context.Background(), h.Name, &indexTable{})
+		},
+	},
+	{
 		"1001 objects in keys",
 		"more than 1000 objects in `keys/`",
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
@@ -694,6 +732,18 @@ var formatRefusals = []struct {
 // that only the size cap refuses it.
 func padPastPlainCap(data []byte) []byte {
 	return append(data, bytes.Repeat([]byte(" "), maxPlainObject+1)...)
+}
+
+// sealLarge stores under h, sealed as zstd, data padded with whitespace to one
+// byte above limit: the stored object is far smaller.
+func sealLarge(t *testing.T, r *Repository, h Handle, data []byte, limit int) {
+	t.Helper()
+	data = append(data, bytes.Repeat([]byte(" "), limit+1-len(data))...)
+	obj := r.codec.seal((*[32]byte)(&r.key.DataKey), objectAAD(h), data)
+	if obj[0] != formatZstd || len(obj) > limit {
+		t.Fatalf("sealed %d bytes under 0x%02x, want a zstd object under %d", len(obj), obj[0], limit)
+	}
+	putObject(t, r.backend, h, obj)
 }
 
 func openRefused(r *Repository) error {

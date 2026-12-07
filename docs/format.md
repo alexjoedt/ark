@@ -139,6 +139,30 @@ under their own name. The `key` field of a key file is sealed under the wrap key
 associated data `keys/<name>`. The config isn't sealed. Blobs and pack tables have their own
 associated data, see [Packs](#packs).
 
+### Maximum size
+
+Every single object that a reader reads has a maximum. It bounds the stored object and its
+decompressed content alike:
+
+| Object | Maximum, bytes |
+|---|---|
+| config, key file, `features` | 65536, as stored |
+| lock | 65536 |
+| manifest | 1048576 |
+| index object | 67108864 |
+
+- A writer never stores a larger one. It keeps the content of a lock, manifest, or index object 41
+  bytes under the maximum, so the object fits even when it's stored raw. A backup checks the
+  manifest it would store, with every field it doesn't know yet at its widest, before it reads a
+  file.
+- A reader reads at most the maximum and one byte of the object, and stops decompressing past the
+  maximum. It refuses a larger object with `ErrUnsupportedFormat`, before it checks the tag.
+- Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
+  The lost-pack marker has none either: a reader asks whether it exists and never reads it.
+- Index objects stay far under their maximum. An object is closed only between packs, so the
+  largest one a build writes lists 49 999 blobs of earlier packs and a full pack of 41-byte blobs,
+  about 21 MiB.
+
 ## JSON objects
 
 `config`, `features`, key files, the master key, manifests, and locks are JSON objects. The
@@ -251,6 +275,7 @@ such an object and never reports it as damaged.
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
+| a lock above 65536 bytes, a manifest above 1048576 bytes, or an index object above 67108864 bytes, stored or decompressed | lock, manifest, index object |
 | more than 1000 objects in `keys/` | repository |
 | no object in `keys/` | repository |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
@@ -265,8 +290,8 @@ such an object and never reports it as damaged.
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
-  namespace, for example `ErrCorruptManifest`. The one exception is a `features` object above
-  65536 bytes: a reader refuses it by its size, before it checks the tag.
+  namespace, for example `ErrCorruptManifest`. An object above its maximum is the exception: a
+  reader refuses it by its size, before it checks the tag, see [Maximum size](#maximum-size).
 - A key file is the one object a reader passes over when it refuses it: another key file may
   open the repository, see [Key file](#key-file).
 - A lock that a reader refuses stops every operation that would take a lock, and it's never
@@ -752,8 +777,8 @@ object that doesn't open.
 
 - The object is `lostpacks/<name>`. The name is the hex HMAC-SHA256 under the `id_key` of the 9
   ASCII bytes `lostpacks`, so it differs between repositories.
-- It's sealed like any single object, over empty content. Only its presence counts. A marker that
-  doesn't open counts as present.
+- It's sealed like any single object, over empty content. Only its presence counts: a reader never
+  reads it, so a marker of any size or one that doesn't open counts as present.
 - A marker that is already stored is neither put again nor synchronized. The writer that put it
   synchronized it.
 - Backup and import fail when they can't store it. Restore, export, verify, check, prune, and an

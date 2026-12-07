@@ -294,6 +294,9 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 	if err := checkBackupLabels(meta.Labels, o.labels); err != nil {
 		return nil, err
 	}
+	if err := backupManifest(meta, *o).checkFits(); err != nil {
+		return nil, fmt.Errorf("backup: %w", err)
+	}
 
 	ctx, lock, err := r.acquire(ctx, false, true)
 	if err != nil {

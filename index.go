@@ -555,6 +555,9 @@ func (x *packIndex) write(ctx context.Context, packs []indexedPack) ([]string, e
 		}
 		data := t.encode()
 		h := Handle{Type: x.space.index, Name: keyedName(x.space.idKey, data)}
+		if err := checkFits(h, len(data)); err != nil {
+			return names, err
+		}
 		obj := x.space.codec.seal(x.space.dataKey, objectAAD(h), data)
 		if err := checkLock(ctx); err != nil {
 			return names, err

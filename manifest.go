@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -314,6 +315,25 @@ type chunkRef struct {
 	ID     string
 	Length int64
 	Offset int64 // derived at load, never stored
+}
+
+// checkFits refuses m, a manifest whose parent, time, root and stats are not
+// known yet, when it would not fit its maximum with each of them at its
+// widest. A backup asks before it reads a file; saveManifest checks the
+// manifest it stores.
+func (m *manifest) checkFits() error {
+	w := *m
+	w.ParentID = SnapshotID(strings.Repeat("0", 32))
+	w.CreatedAt = time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
+	w.Root, w.RootTree = strings.Repeat("0", 64), ""
+	w.Writer = writer
+	n := int64(math.MaxInt64)
+	w.Stats = manifestStats{n, n, n, n, n, n, n, n, n, n, n, time.Duration(math.MinInt64).String()}
+	data, err := json.Marshal(w.stored())
+	if err != nil {
+		return fmt.Errorf("manifest: failed to marshal: %w", err)
+	}
+	return checkFits(Handle{Type: SnapshotFile, Name: string(m.ID)}, len(data))
 }
 
 // saveManifest seals m and writes it under SnapshotFile between two

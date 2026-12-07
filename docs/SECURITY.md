@@ -83,6 +83,12 @@ writer, every accepted risk included.
   `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
   `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
+- No planted object makes a reader allocate without bound: it reads at most 64 KiB of a lock, 1 MiB
+  of a manifest and 64 MiB of an index object, stored and decompressed, refuses a larger one before
+  it checks the tag, and never reads the lost-pack marker, only asks whether it exists. A writer
+  stores none larger:
+  `TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum`, `TestLostPackMarkerIsNeverRead`,
+  `TestWriterKeepsLocksAndManifestsUnderTheirMaximum`, `TestIndexWriterStaysUnderTheMaximum`.
 - The config is plain JSON (version, id, created_at, chunker), authenticated through
   `config_hash`: `TestConfigHoldsOnlyItsPlaintextFields`, `TestTamperedConfigIsRejected`.
 

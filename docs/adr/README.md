@@ -66,3 +66,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0049 | [The key file version tells the repository of an earlier build apart](0049-the-key-file-version-tells-an-earlier-build-apart.md) | accepted | 2026-12-06 |
 | 0050 | [Check reads the packs whole only when asked](0050-check-reads-the-packs-whole-only-when-asked.md) | accepted | 2026-12-06 |
 | 0051 | [Every later format version reads version 1](0051-every-later-format-reads-version-one.md) | accepted | 2026-12-07 |
+| 0052 | [Every single object has a maximum](0052-every-single-object-has-a-maximum.md) | accepted | 2026-12-07 |

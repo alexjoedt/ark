@@ -271,12 +271,18 @@ const maxPlainObject = 64 << 10
 // readPlain reads what, an unauthenticated object, and refuses one above
 // maxPlainObject as ErrUnsupportedFormat without holding more than the cap.
 func readPlain(r io.Reader, what string) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxPlainObject+1))
+	return readAtMost(r, what, maxPlainObject)
+}
+
+// readAtMost reads what and refuses one above limit bytes as
+// ErrUnsupportedFormat, holding no more than limit+1 bytes of it.
+func readAtMost(r io.Reader, what string, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("ark: failed to read %s: %w", what, err)
 	}
-	if len(data) > maxPlainObject {
-		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsupportedFormat, what, maxPlainObject)
+	if len(data) > limit {
+		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsupportedFormat, what, limit)
 	}
 	return data, nil
 }

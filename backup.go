@@ -13,6 +13,22 @@ import (
 	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
+// backupManifest returns the manifest of a backup of meta with opts as it
+// starts: without the parent, the time, the root and the stats.
+func backupManifest(meta SourceMeta, opts backupOptions) *manifest {
+	return &manifest{
+		Version:    manifestVersion,
+		ID:         newSnapshotID(),
+		SourceName: meta.Name,
+		SourceType: meta.Type,
+		Labels:     mergeLabels(meta.Labels, opts.labels),
+		Excludes:   slices.Clone(meta.Excludes),
+		Tags:       opts.tags,
+		Host:       opts.host,
+		Comment:    opts.comment,
+	}
+}
+
 // runBackup executes the CDC backup pipeline by walking src and chunking
 // every regular file into the CAS. Returns the completed manifest and the
 // warnings of the entries that changed while the backup ran.
@@ -42,19 +58,8 @@ func (r *Repository) runBackup(
 	if opts.timeSet {
 		createdAt = opts.time
 	}
-	m := &manifest{
-		Version:    manifestVersion,
-		ID:         newSnapshotID(),
-		ParentID:   parentID,
-		CreatedAt:  createdAt,
-		SourceName: meta.Name,
-		SourceType: meta.Type,
-		Labels:     mergeLabels(meta.Labels, opts.labels),
-		Excludes:   slices.Clone(meta.Excludes),
-		Tags:       opts.tags,
-		Host:       opts.host,
-		Comment:    opts.comment,
-	}
+	m := backupManifest(meta, opts)
+	m.ParentID, m.CreatedAt = parentID, createdAt
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
