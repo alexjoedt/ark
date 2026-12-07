@@ -204,11 +204,13 @@ func withData(members ...archiveMember) func(*testing.T, *Repository) []byte {
 }
 
 const (
+	rowArchiveVersion = "a `version` not written `1`, `1.0` among them, or none, judged before any data after " +
+		"the JSON value"
 	rowArchiveDecode = "metadata that doesn't decode: not one JSON object, a value of another type, a number " +
 		"outside the range its row gives, or data after the JSON value"
 	rowArchivePath     = "a member path that isn't clean: absolute, or with `.`, `..`, or an empty name in it"
-	rowArchiveHardlink = "a hardlink whose target is absolute or not clean, comes later in the archive, is " +
-		"missing, or is a directory"
+	rowArchiveHardlink = "a hardlink whose target is outside `data/`, absolute or not clean, comes later in " +
+		"the archive, is missing, or is a directory"
 )
 
 // archiveRefusals holds a case per row of the refusal table of the archive
@@ -221,9 +223,11 @@ var archiveRefusals = []struct {
 		"large metadata", "a `metadata.json` above 4194304 bytes",
 		withMeta(archiveMeta + strings.Repeat(" ", 4*maxManifestObject)),
 	},
-	{"version 2", "a `version` other than 1, or none", withMeta(`{"version":2,"stats":{"total_files":"all"}}`)},
-	{"no version", "a `version` other than 1, or none", withMeta(`{"source_name":"app"}`)},
-	{"version as a string", "a `version` other than 1, or none", withMeta(`{"version":"1"}`)},
+	{"version 2", rowArchiveVersion, withMeta(`{"version":2,"stats":{"total_files":"all"}}`)},
+	{"no version", rowArchiveVersion, withMeta(`{"source_name":"app"}`)},
+	{"version as a string", rowArchiveVersion, withMeta(`{"version":"1"}`)},
+	{"version 1.0", rowArchiveVersion, withMeta(`{"version":1.0}`)},
+	{"version 2 before data after the value", rowArchiveVersion, withMeta(`{"version":2}{}`)},
 	{"unknown key", "a key the manifest has no field for", withMeta(`{"version":1,"later":1}`)},
 	{
 		"unknown key beside a bad value", "a key the manifest has no field for",
@@ -274,6 +278,13 @@ var archiveRefusals = []struct {
 	{"root as a file", "a `data/` member that isn't a directory", withData(typedMember("data/.", tar.TypeReg, ""))},
 	{"symlink", "a symlink or hardlink without a target", withData(typedMember("data/l", tar.TypeSymlink, ""))},
 	{"hardlink", "a symlink or hardlink without a target", withData(typedMember("data/l", tar.TypeLink, "data/"))},
+	{
+		"target outside data/", rowArchiveHardlink,
+		withData(
+			typedMember("data/a/", tar.TypeDir, ""), fileMember("data/a/f"),
+			typedMember("data/l", tar.TypeLink, "a/f"),
+		),
+	},
 	{
 		"absolute target", rowArchiveHardlink,
 		withData(fileMember("data/f"), typedMember("data/l", tar.TypeLink, "data//f")),

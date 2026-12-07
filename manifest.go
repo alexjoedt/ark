@@ -84,7 +84,7 @@ func StoredString(s string) string {
 // loadedString returns the string that s is the stored form of. It refuses a
 // "hex:" string that [StoredString] does not write: odd or upper case hex, or
 // the hex of bytes that are stored as they are. The caller names the object
-// and the class, ErrUnsupportedFormat.
+// and the class: loadManifest ErrUnsupportedFormat, the archive import damage.
 func loadedString(s string) (string, error) {
 	digits, ok := strings.CutPrefix(s, storedPrefix)
 	if !ok {

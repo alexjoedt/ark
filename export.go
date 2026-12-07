@@ -293,7 +293,12 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 			case tar.TypeSymlink:
 				fe.Type, fe.LinkDest = FileTypeSymlink, header.Linkname
 			case tar.TypeLink:
-				fe.Type, fe.LinkDest = FileTypeHardlink, strings.TrimPrefix(header.Linkname, exportDataPrefix)
+				dest, ok := strings.CutPrefix(header.Linkname, exportDataPrefix)
+				if !ok {
+					return nil, fmt.Errorf("import: the hardlink %s names %q, which is not a member under %s",
+						header.Name, header.Linkname, exportDataPrefix)
+				}
+				fe.Type, fe.LinkDest = FileTypeHardlink, dest
 			case tar.TypeFifo, tar.TypeChar, tar.TypeBlock:
 				fe.Type = specialFileType[header.Typeflag]
 				if fe.Type != FileTypeFifo {

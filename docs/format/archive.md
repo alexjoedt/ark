@@ -38,7 +38,7 @@ what it writes anew, per key:
 
 | Key | On import |
 |---|---|
-| `version` | must be 1, see [What an import refuses](#what-an-import-refuses) |
+| `version` | must be written `1`, see [What an import refuses](#what-an-import-refuses) |
 | `id` | kept when it's 32 lowercase hex characters. Any other value becomes the first 32 hex characters of the SHA-256 of its bytes, and an empty or missing one a new random ID |
 | `parent_id` | kept as it is, also when the repository holds no such snapshot |
 | `created_at` | kept, stored in UTC |
@@ -179,7 +179,7 @@ error of none of the classes, in the table `error`. An import that fails stores 
 | Input | Class |
 |---|---|
 | a `metadata.json` above 4194304 bytes | unsupported |
-| a `version` other than 1, or none | unsupported |
+| a `version` not written `1`, `1.0` among them, or none, judged before any data after the JSON value | unsupported |
 | a key the manifest has no field for | unsupported |
 | metadata that doesn't decode: not one JSON object, a value of another type, a number outside the range its row gives, or data after the JSON value | error |
 | a string that begins with `hex:` in a way its stored form doesn't allow | error |
@@ -191,7 +191,7 @@ error of none of the classes, in the table `error`. An import that fails stores 
 | two members of one path, or two root members | error |
 | a `data/` member that isn't a directory | error |
 | a symlink or hardlink without a target | error |
-| a hardlink whose target is absolute or not clean, comes later in the archive, is missing, or is a directory | error |
+| a hardlink whose target is outside `data/`, absolute or not clean, comes later in the archive, is missing, or is a directory | error |
 | a device number above 4294967295 | error |
 
 The size is judged first, then the `version`, then the keys, whatever else in the metadata

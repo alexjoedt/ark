@@ -81,8 +81,11 @@ func run(ctx context.Context, args []string) error {
 		return writeArchive(ctx, *root)
 	}
 	repos := v1fixture.Repos()
+	outs := []string{filepath.Join(*root, v1fixture.Archive)}
 	for _, fx := range repos {
-		out := filepath.Join(*root, fx.Dir)
+		outs = append(outs, filepath.Join(*root, fx.Dir))
+	}
+	for _, out := range outs {
 		switch _, err := os.Lstat(out); {
 		case err == nil:
 			return fmt.Errorf("%s exists: the fixture is written once, remove it only before v1.1.0 is tagged", out)
@@ -182,7 +185,7 @@ func copyToMemory(ctx context.Context, dir string) (ark.Backend, error) {
 	}
 	defer src.Close()
 	dst := arkmem.New()
-	for typ := ark.ConfigFile; typ <= ark.LostPackFile; typ++ {
+	for typ := ark.ConfigFile; typ.String() != ark.UnknownNamespace; typ++ {
 		var names []string
 		if err := src.List(ctx, typ, func(bi ark.BlobInfo) error {
 			names = append(names, bi.Name)
