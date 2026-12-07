@@ -159,6 +159,9 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		return nil, err
 	}
 
+	if err := checkConfigVersion(data); err != nil {
+		return nil, err
+	}
 	codec := newObjectCodec()
 	key, keyName, err := loadMasterKey(ctx, b, codec, data, pw)
 	if err != nil {

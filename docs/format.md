@@ -16,6 +16,11 @@ The `config` object carries `version`.
 - A build opens its own version and every earlier one from version 1 on. It refuses a later
   version with `ErrUnsupportedFormat`; the message names the version found and the version the
   build reads.
+- A build reads `version` of the config before it opens a key file, and judges a number above
+  its own before anything else in the config: whatever a later format version adds, removes, or
+  writes in another form, a build of version 1 reaches that message. The config isn't
+  authenticated at that point; the number only picks the error. Any other `version` is judged
+  once a key file has bound the config, as [What a reader refuses](#what-a-reader-refuses) says.
 - Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
   1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
   unless the user turns it on.

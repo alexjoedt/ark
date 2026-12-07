@@ -44,3 +44,11 @@ The decoder of version 1 stays for good, also beside a decoder of version 2 (ADR
 expected that). `TestFixtureV1RestoresWhatItsSourceYielded`, `TestFixtureV1StoredObjects` and
 the rest of `fixture_v1_test.go` stay green in every later release: they read a repository of
 version 1 stored in the repository. The format and the code of version 1 don't change.
+
+`Open` reads the config's `version` first, before it opens a key file, and judges it before any
+other key of the config, as a manifest's version is judged first. A later format version may
+therefore change its key files, its master key and the rest of its config, and a build of
+version 1 still says that it reads version 1 and the repository is of the later one. The number
+is unauthenticated; it picks the error and nothing else. A version below 1 or no number is judged
+after the key file bound the config, so a flipped byte stays a changed config. `TestConfigVersionIsJudgedBeforeAnythingElse`
+pins it beside a key file that version 1 reads.

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/alexjoedt/ark/chunker"
@@ -353,9 +354,31 @@ func errFormatVersion(v uint32) error {
 		ErrUnsupportedFormat, v, repoFormatVersion)
 }
 
+// checkConfigVersion refuses a config that states a format version above this
+// build's, whatever else it holds: an unknown key, a number out of range or
+// data after the value. A config that states no version, a version below it,
+// or one that is no number or lies outside 32 bits passes: parseRepositoryConfig
+// judges it, and Open does so only once the key file bound it, so a flipped
+// byte stays a changed config. The config is not authenticated when Open calls
+// this, before any key file: the number only picks the error.
+func checkConfigVersion(data []byte) error {
+	var stated struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) == nil {
+		if v, err := strconv.ParseUint(string(stated.Version), 10, 32); err == nil && v > repoFormatVersion {
+			return errFormatVersion(uint32(v))
+		}
+	}
+	return nil
+}
+
 // parseRepositoryConfig decodes and validates config bytes. A config this
 // build cannot use is ErrUnsupportedFormat.
 func parseRepositoryConfig(data []byte) (repositoryConfig, error) {
+	if err := checkConfigVersion(data); err != nil {
+		return repositoryConfig{}, err
+	}
 	var cfg repositoryConfig
 	if jsonErr := decodeStrict("config", data, &cfg); jsonErr != nil {
 		if errors.Is(jsonErr, ErrUnsupportedFormat) {

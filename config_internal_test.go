@@ -1031,3 +1031,67 @@ func TestMasterKeyRefusesWhatItHasNoFieldFor(t *testing.T) {
 		})
 	}
 }
+
+// A config of another format version is refused for its version, whatever
+// else in it a later build changed: the message names version 2 and version
+// 1, not a key, a number or JSON that this build cannot read. The key file of
+// the repository is one a build of version 1 reads, so Open reaches it only
+// because the version is judged before the key files.
+func TestConfigVersionIsJudgedBeforeAnythingElse(t *testing.T) {
+	ctx := context.Background()
+	for name, edit := range map[string]func(t *testing.T, data []byte) []byte{
+		"the version alone": func(t *testing.T, data []byte) []byte {
+			return editJSON(t, data, func(f map[string]json.RawMessage) { f["version"] = json.RawMessage(`2`) })
+		},
+		"an added key": func(t *testing.T, data []byte) []byte {
+			return editJSON(t, data, func(f map[string]json.RawMessage) {
+				f["version"], f["new"] = json.RawMessage(`2`), json.RawMessage(`true`)
+			})
+		},
+		"a removed key": func(t *testing.T, data []byte) []byte {
+			return editJSON(t, data, func(f map[string]json.RawMessage) {
+				f["version"] = json.RawMessage(`2`)
+				delete(f, "chunker")
+			})
+		},
+		"a bad number": func(t *testing.T, data []byte) []byte {
+			return bytes.Replace(data, []byte(`"version":1`), []byte(`"version":2,"x":1e999999999999`), 1)
+		},
+		"data after the value": func(t *testing.T, data []byte) []byte {
+			return append(bytes.Replace(data, []byte(`"version":1`), []byte(`"version":2`), 1), "{}"...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newStubBackend()
+			if err := Init(ctx, b, NoPassword()); err != nil {
+				t.Fatalf("Init: %v", err)
+			}
+			rebindConfigBytes(t, b, func(data []byte) []byte { return edit(t, data) })
+
+			_, err := Open(ctx, b, NoPassword())
+			if !errors.Is(err, ErrUnsupportedFormat) || errors.Is(err, ErrCorruptConfig) {
+				t.Fatalf("Open = %v, want ErrUnsupportedFormat alone", err)
+			}
+			for _, want := range []string{"format version 2", "reads version 1"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Open = %q, want it to name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigWithNoVersionNumberKeepsItsError(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"id":"x"}`:                      "format version 0",
+		`{"version":"2","id":"x"}`:        "not valid JSON",
+		`{"version":2.5,"id":"x"}`:        "not valid JSON",
+		`{"version":4294967296,"id":"x"}`: "not valid JSON",
+		`{"version":-1,"id":"x"}`:         "not valid JSON",
+	} {
+		_, err := parseRepositoryConfig([]byte(in))
+		if !errors.Is(err, ErrUnsupportedFormat) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: parseRepositoryConfig = %v, want ErrUnsupportedFormat with %q", in, err, want)
+		}
+	}
+}
