@@ -328,6 +328,11 @@ decodes the node as before.
   count on matching them. The node of a directory with a lost field is then another node under another name. The
   build reports neither loss: it prints no warning and counts none in the snapshot.
 
+- A blob that only a pair names is unreferenced to a prune of version 1: it marks the blobs of
+  the chunk list and the tree nodes it reaches, and no pair. A later build that names a blob in
+  a pair turns on a name in `required_to_remove` first, so that a build of version 1 runs no
+  prune, see [How version 1 grows](../format.md#how-version-1-grows).
+
 So the field holds only what a restore may leave out and a later build can do without or build
 again. What a restore must honour doesn't belong there: it takes a flag bit from bit 3 to bit 7
 or a [feature](../format.md#features), which an earlier build refuses, see

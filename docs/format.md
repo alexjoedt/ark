@@ -661,6 +661,12 @@ leaves it to an earlier build to read and to add to.
   [What a reader refuses](#what-a-reader-refuses). What an earlier build need not understand goes
   into a label under `ark/`, the extra field of a tree entry, or a namespace of its own.
   [How version 1 grows](#how-version-1-grows) says what an earlier build does with each.
+- Removing the object lifts every requirement. A build of version 1 can't tell a repository
+  that never had it from one that lost it, and an object in `config/` isn't protected from
+  whoever can delete it. A build that turns on a name in `required` also stores its key files
+  as a later kind that a build of version 1 passes over, so that removing `features` leaves the
+  repository closed to an earlier build. A name in the other two lists has no such guard: it is
+  a safety against a mistake, not against someone with write access to the storage.
 - `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
   only, since it can't know what the handle is used for.
 - Every operation that takes a lock reads it again with one `Get`, once it holds the lock (see
@@ -1216,15 +1222,20 @@ repository beside every other.
 |---|---|
 | a key added to a JSON object, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
 | a later kind of key file: a key, another `version`, another `kdf` | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
-| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type |
+| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type. On a blob it goes with `required_to_write`: the index holds no format byte, so a backup of version 1 finds the blob by its name, references it unread, and then can't restore its own snapshot |
 | a type byte, a flag bit from bit 3 to bit 7, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
 | a pair in the extra field of a tree entry | keeps it with the entry byte for byte, gives it no meaning, and shows it to nobody: a restore, an export, a listing, and a mount hand out the entry without it, see [Extra field](format/tree-node.md#extra-field) |
 | a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
 | a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
+| a reference to a blob in a namespace of its own, in a label, or in an extra pair | marks no blob alive: a prune of version 1 follows the manifests under `snapshots/` and the tree nodes they reach, and deletes what only the reference holds, with exit 0. A later build that stores one turns on a name in `required_to_remove` first |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
 | a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
 | a name in `required_to_remove` of `features` | reads the repository, backs up and imports into it, and removes no snapshot, pack, index object, or lock of others |
 
+- A blob that only a new namespace, a label or an extra pair references is unreferenced to a
+  prune of version 1. `required_to_remove` is the class for it: a build that doesn't know the
+  name runs no prune, forget, or repair index, and so deletes none. The build that stores such a
+  reference stores the name first, and an earlier build that backs up beside it only adds.
 - A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
   added only where earlier builds have to stop. What they may ignore goes into the three places
   of the table that they never read or give no meaning: a namespace, a label under `ark/`, the

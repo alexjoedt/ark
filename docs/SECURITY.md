@@ -225,6 +225,9 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - A planted key file without a password opens only if the user switches to `--insecure-no-password`
   after `ErrNotPasswordProtected`, whose message says to do so only if the user created the
   repository that way or removed its password: `TestNotPasswordProtectedErrorWarnsAboutPlantedKeyFiles`.
+- Removing `config/features` lifts every requirement, since a build of version 1 can't tell a
+  repository that never had it from one that lost it. Whoever can delete objects can already delete
+  the data: `TestOpenAndBackupBesideARemovedFeaturesObject`.
 - Lock names carry the millisecond they were created: `TestLockNamesCarryTheirTime`.
 - `ARK_PASSWORD` and `ARK_NEW_PASSWORD` are visible to every process of the same user;
   `--password-file` and `--new-password-file` are the safer inputs: `TestNoPasswordFlag`.
