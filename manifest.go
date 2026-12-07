@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -83,7 +84,7 @@ func StoredString(s string) string {
 // loadedString returns the string that s is the stored form of. It refuses a
 // "hex:" string that [StoredString] does not write: odd or upper case hex, or
 // the hex of bytes that are stored as they are. The caller names the object
-// and the class, ErrUnsupportedFormat.
+// and the class: loadManifest ErrUnsupportedFormat, the archive import damage.
 func loadedString(s string) (string, error) {
 	digits, ok := strings.CutPrefix(s, storedPrefix)
 	if !ok {
@@ -316,6 +317,25 @@ type chunkRef struct {
 	Offset int64 // derived at load, never stored
 }
 
+// checkFits refuses m, a manifest whose parent, time, root and stats are not
+// known yet, when it would not fit its maximum with each of them at its
+// widest. A backup asks before it reads a file; saveManifest checks the
+// manifest it stores.
+func (m *manifest) checkFits() error {
+	w := *m
+	w.ParentID = SnapshotID(strings.Repeat("0", 32))
+	w.CreatedAt = time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
+	w.Root, w.RootTree = strings.Repeat("0", 64), ""
+	w.Writer = writer
+	n := int64(math.MaxInt64)
+	w.Stats = manifestStats{n, n, n, n, n, n, n, n, n, n, n, time.Duration(math.MinInt64).String()}
+	data, err := json.Marshal(w.stored())
+	if err != nil {
+		return fmt.Errorf("manifest: failed to marshal: %w", err)
+	}
+	return checkFits(Handle{Type: SnapshotFile, Name: string(m.ID)}, len(data))
+}
+
 // saveManifest seals m and writes it under SnapshotFile between two
 // durability barriers: the first makes every chunk and tree the manifest
 // references durable before anything can point at them, the second makes the
@@ -350,10 +370,25 @@ func (r *Repository) saveManifest(ctx context.Context, m *manifest) error {
 	return nil
 }
 
+// otherManifestVersion returns the version the JSON object data states, "0"
+// for none, when it is not this build's. other is false for this build's
+// version and for data whose version does not read.
+func otherManifestVersion(data []byte) (v string, other bool) {
+	var stated struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) != nil ||
+		string(stated.Version) == strconv.Itoa(manifestVersion) {
+		return "", false
+	}
+	return cmp.Or(string(stated.Version), "0"), true
+}
+
 // errManifestUndecodable marks, beside ErrUnsupportedFormat, a manifest whose
 // tag verifies and whose JSON does not decode, unless it states a version
-// other than this build's or has a key this build does not know. It is the
-// one unsupported manifest a Forget by id removes unread.
+// other than this build's or has a key this build does not know. With one
+// stored larger than its maximum, it is the unsupported manifest a Forget by
+// id removes unread.
 var errManifestUndecodable = errors.New("manifest does not decode")
 
 // loadManifest reads and opens a manifest. One that was changed or moved
@@ -368,6 +403,11 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	if errors.Is(err, errSealBroken) {
 		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
 	}
+	// No build stores a manifest that large, but anyone with storage access
+	// can, key or not: its tag is never read, and a Forget by id removes it.
+	if errors.Is(err, errTooLarge) {
+		return nil, fmt.Errorf("snapshot %s: %w; a forget of this id removes it unread", id, err)
+	}
 	if err != nil {
 		return nil, err // wraps ErrNotFound as appropriate
 	}
@@ -381,13 +421,9 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	// So only a manifest that states this build's version can be one that
 	// does not decode, which a Forget by id deletes unread. One that states
 	// none has version 0.
-	var stated struct {
-		Version json.RawMessage `json:"version"`
-	}
-	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) == nil &&
-		string(stated.Version) != strconv.Itoa(manifestVersion) {
+	if v, other := otherManifestVersion(data); other {
 		return nil, fmt.Errorf("snapshot %s: %w: manifest has version %s, this build reads version %d",
-			id, ErrUnsupportedFormat, cmp.Or(string(stated.Version), "0"), manifestVersion)
+			id, ErrUnsupportedFormat, v, manifestVersion)
 	}
 	var m manifest
 	if err := decodeStrict("manifest", data, &m); err != nil {

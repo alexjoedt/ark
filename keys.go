@@ -64,6 +64,18 @@ type kdfParams struct {
 // it; Open always uses the parameters stored in the key file.
 var defaultKDF = kdfParams{Time: 3, Memory: 64 * 1024, Threads: 4}
 
+// newKDF returns the parameters a password change writes: each of time,
+// memory and threads is the larger of the key file that opened the repository,
+// as Open read them, and the default. A raised cost survives, a lowered one or
+// none is raised to today's defaults, and nothing goes below either.
+func (r *Repository) newKDF() kdfParams {
+	return kdfParams{
+		Time:    max(r.kdf.Time, defaultKDF.Time),
+		Memory:  max(r.kdf.Memory, defaultKDF.Memory),
+		Threads: max(r.kdf.Threads, defaultKDF.Threads),
+	}
+}
+
 // maxKDFMemory and maxKDFTime cap the work a key file may ask for, so a
 // forged one cannot make Open allocate or spin without bound. Memory in KiB.
 const (
@@ -85,6 +97,10 @@ const (
 	kdfNone          = "none"
 	keyFileNameBytes = 16
 	saltBytes        = 16
+	// maxKeyHex is the longest key a writer of version 1 stores: the sealed
+	// master key with a nine-digit fraction of a second in created and no
+	// label, in hex. A shorter one is a compressed or shorter-fraction key.
+	maxKeyHex = 970
 	// maxKeyObjects is how many objects the keys namespace may hold. Open
 	// reads the header of each and refuses a repository with more.
 	maxKeyObjects = 1000
@@ -143,8 +159,16 @@ func newMasterKey(repoID string) *masterKey {
 }
 
 // putKeyFile seals mk under pw into a new key file with a random name and
-// returns that name.
+// returns that name, with the parameters Init writes.
 func putKeyFile(ctx context.Context, b Backend, codec *objectCodec, mk *masterKey, pw Password) (string, error) {
+	return putKeyFileWith(ctx, b, codec, mk, pw, defaultKDF)
+}
+
+// putKeyFileWith is putKeyFile with the argon2id parameters p, which a key
+// file under no password ignores.
+func putKeyFileWith(
+	ctx context.Context, b Backend, codec *objectCodec, mk *masterKey, pw Password, p kdfParams,
+) (string, error) {
 	h := Handle{Type: KeyFile, Name: randomHex(keyFileNameBytes)}
 
 	kf := keyFile{Version: keyFileVersion, KDF: kdfNone}
@@ -152,7 +176,6 @@ func putKeyFile(ctx context.Context, b Backend, codec *objectCodec, mk *masterKe
 	if !pw.none {
 		salt := make([]byte, saltBytes)
 		rand.Read(salt)
-		p := defaultKDF
 		kf.KDF, kf.Time, kf.Memory, kf.Threads = kdfArgon2id, p.Time, p.Memory, p.Threads
 		kf.Salt = hex.EncodeToString(salt)
 		wrap = p.derive(pw.password, salt)
@@ -184,7 +207,8 @@ var errStopList = errors.New("stop listing")
 
 // loadMasterKey tries the key files in listing order and returns the master
 // key of the first that opens under pw and is bound to the config bytes data,
-// with the name of that key file. Nothing but the key files is read.
+// with the name and the argon2id parameters of that key file, zero for one
+// without a password. Nothing but the key files is read.
 //
 // It reads the header of up to maxKeyObjects key files and refuses a
 // repository that holds more. A key file this build does not read is passed
@@ -205,7 +229,7 @@ func loadMasterKey(
 	codec *objectCodec,
 	data []byte,
 	pw Password,
-) (*masterKey, string, error) {
+) (*masterKey, string, kdfParams, error) {
 	var names []string
 	err := b.List(ctx, KeyFile, func(info BlobInfo) error {
 		names = append(names, info.Name)
@@ -215,10 +239,10 @@ func loadMasterKey(
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStopList) {
-		return nil, "", fmt.Errorf("ark: failed to list key files: %w", err)
+		return nil, "", kdfParams{}, fmt.Errorf("ark: failed to list key files: %w", err)
 	}
 	if len(names) > maxKeyObjects {
-		return nil, "", fmt.Errorf("%w: the repository holds more than %d key files",
+		return nil, "", kdfParams{}, fmt.Errorf("%w: the repository holds more than %d key files",
 			ErrUnsupportedFormat, maxKeyObjects)
 	}
 
@@ -251,7 +275,7 @@ func loadMasterKey(
 			continue
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, "", kdfParams{}, err
 		}
 		switch {
 		case kf.KDF == kdfNone && !pw.none:
@@ -277,7 +301,7 @@ func loadMasterKey(
 		case err != nil:
 			failed = true
 		case mk.ConfigHash == hash:
-			return mk, name, nil
+			return mk, name, kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}, nil
 		case mk.ConfigHash == "":
 			unbound = fmt.Errorf("%w: key file %s has no config binding", ErrCorruptConfig, name)
 		case mk.RepositoryID == stored.ID:
@@ -302,14 +326,14 @@ func loadMasterKey(
 	case mismatch != nil:
 		err = mismatch
 	case unsupported != nil:
-		return nil, "", unsupported
+		return nil, "", kdfParams{}, unsupported
 	default:
-		return nil, "", fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
+		return nil, "", kdfParams{}, fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
 	// A changed config or a key without a binding is the whole cause: the
 	// password opened that key file, and no other key file changes it.
 	if changed != nil || unbound != nil {
-		return nil, "", err
+		return nil, "", kdfParams{}, err
 	}
 	if untried {
 		err = fmt.Errorf("%w; only the first %d key files were tried, key files left out: %d",
@@ -318,7 +342,7 @@ func loadMasterKey(
 	if skipped > 0 {
 		err = fmt.Errorf("%w; key files that this build does not read were passed over: %d", err, skipped)
 	}
-	return nil, "", err
+	return nil, "", kdfParams{}, err
 }
 
 // kdfKeyFiles returns how many of the key files names Open runs argon2id
@@ -373,8 +397,16 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 		return nil, fmt.Errorf("%w: key file %s has version %d, this build reads version %d",
 			ErrUnsupportedFormat, name, kf.Version, keyFileVersion)
 	}
+	if len(kf.Key) > maxKeyHex {
+		return nil, fmt.Errorf("%w: key file %s has a key of %d characters, a writer stores at most %d",
+			ErrUnsupportedFormat, name, len(kf.Key), maxKeyHex)
+	}
 	switch kf.KDF {
 	case kdfNone:
+		if kf.Time != 0 || kf.Memory != 0 || kf.Threads != 0 || kf.Salt != "" {
+			return nil, fmt.Errorf("%w: key file %s has kdf none with the key time, memory, threads or salt",
+				ErrUnsupportedFormat, name)
+		}
 	case kdfArgon2id:
 		if kf.Time < 1 || kf.Time > maxKDFTime || kf.Threads < 1 ||
 			kf.Memory < 8*uint32(kf.Threads) || kf.Memory > maxKDFMemory {

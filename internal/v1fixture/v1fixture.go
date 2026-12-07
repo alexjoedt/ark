@@ -32,6 +32,13 @@ const (
 	DirNoPassword = "testdata/repo-v1-nopassword" //nolint:gosec // a path, no credential
 )
 
+// Archive is the stored export archive, relative to the module root: the
+// second snapshot of the file series as the repository under DirNoPassword
+// exports it, with data/data/big.hard2 linked to data/data/big.hard instead of
+// the file, so one hardlink names another, as a tar writer other than ark may
+// store it.
+const Archive = "testdata/archive-v1.tar"
+
 // Password unlocks the fixture repository under Dir. It guards nothing.
 const Password = "ark fixture, format version 1" //nolint:gosec // the fixture's password guards nothing
 

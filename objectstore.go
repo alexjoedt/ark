@@ -37,6 +37,36 @@ func knownFormat(b byte) bool { return b == formatZstd || b == formatRaw }
 // sealOverhead is what seal adds to the payload: format byte, nonce, tag.
 const sealOverhead = 1 + chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
 
+// The most bytes a lock, a manifest and an index object hold, stored and
+// decompressed alike. A reader refuses a larger one as ErrUnsupportedFormat
+// without holding more than the maximum: one stored larger before it checks
+// the tag, one that decompresses larger after. A writer keeps the content
+// sealOverhead under it, so the object fits stored raw.
+// The lost-pack marker has none: it is never read, only asked for.
+const (
+	maxLockObject     = 64 << 10
+	maxManifestObject = 1 << 20
+	maxIndexObject    = 64 << 20
+)
+
+// objectMaxima holds the maximum of every kind of single object that is read.
+var objectMaxima = map[HandleType]int{ //nolint:exhaustive // the other kinds are never read whole or are blobs
+	LockFile:      maxLockObject,
+	SnapshotFile:  maxManifestObject,
+	DataIndexFile: maxIndexObject,
+	TreeIndexFile: maxIndexObject,
+}
+
+// checkFits refuses content of n bytes that the object under h, sealed, could
+// not hold: more than its maximum less sealOverhead.
+func checkFits(h Handle, n int) error {
+	if limit, ok := objectMaxima[h.Type]; ok && n > limit-sealOverhead {
+		return fmt.Errorf("ark: refusing to store %s object %s of %d bytes, a reader takes at most %d",
+			h.Type, h.Name, n, limit-sealOverhead)
+	}
+	return nil
+}
+
 var (
 	// errSealBroken is returned by open when the tag does not verify.
 	errSealBroken = errors.New("ark: sealed object does not authenticate")
@@ -58,19 +88,32 @@ var (
 type objectCodec struct {
 	enc *zstd.Encoder
 	dec *zstd.Decoder
+	// capped decodes the objects of objectMaxima, by their maximum: it stops
+	// once a frame decodes to more.
+	capped map[int]*zstd.Decoder
 }
 
 func newObjectCodec() *objectCodec {
-	// These allocations never fail with the default options.
+	// These allocations never fail with the default options and a maximum
+	// above 0.
 	enc, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	dec, _ := zstd.NewReader(nil)
-	return &objectCodec{enc: enc, dec: dec}
+	c := &objectCodec{enc: enc, dec: dec, capped: map[int]*zstd.Decoder{}}
+	for _, limit := range objectMaxima {
+		if c.capped[limit] == nil {
+			c.capped[limit], _ = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(uint64(limit)))
+		}
+	}
+	return c
 }
 
-// Close releases the pooled zstd encoder and decoder.
+// Close releases the pooled zstd encoder and decoders.
 func (c *objectCodec) Close() {
 	_ = c.enc.Close()
 	c.dec.Close()
+	for _, d := range c.capped {
+		d.Close()
+	}
 }
 
 // seal returns the sealed form of data: the format byte, a random nonce, then
@@ -107,6 +150,18 @@ func sealPayload(key *[32]byte, aad string, out []byte) []byte {
 // so is a zstd frame that authenticates and does not decode: only a holder of
 // the key wrote it, with a dictionary, a window or a frame this build lacks.
 func (c *objectCodec) open(key *[32]byte, aad string, obj []byte) ([]byte, error) {
+	return c.openWith(c.dec, key, aad, obj)
+}
+
+// openCapped is open for an object of objectMaxima, whose maximum is limit: a
+// zstd frame that decodes to more is ErrUnsupportedFormat, refused once the
+// decoder passes limit. A raw payload is shorter than obj, which the caller
+// holds to limit.
+func (c *objectCodec) openCapped(key *[32]byte, aad string, obj []byte, limit int) ([]byte, error) {
+	return c.openWith(c.capped[limit], key, aad, obj)
+}
+
+func (c *objectCodec) openWith(dec *zstd.Decoder, key *[32]byte, aad string, obj []byte) ([]byte, error) {
 	payload, err := unseal(key, aad, obj)
 	if err != nil {
 		return nil, err
@@ -114,7 +169,7 @@ func (c *objectCodec) open(key *[32]byte, aad string, obj []byte) ([]byte, error
 	if obj[0] == formatRaw {
 		return payload, nil
 	}
-	data, err := c.dec.DecodeAll(payload, nil)
+	data, err := dec.DecodeAll(payload, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: zstd frame does not decode: %w", ErrUnsupportedFormat, err)
 	}
@@ -168,6 +223,9 @@ func (r *Repository) putSealed(ctx context.Context, h Handle, data []byte) error
 	if h.Type == DataPackFile || h.Type == TreePackFile {
 		return fmt.Errorf("ark: refusing to seal a %s object: its associated data is that of the blob tables", h.Type)
 	}
+	if err := checkFits(h, len(data)); err != nil {
+		return err
+	}
 	obj := r.codec.seal((*[32]byte)(&r.key.DataKey), objectAAD(h), data)
 	if err := r.backend.Put(ctx, h, bytes.NewReader(obj)); err != nil {
 		return fmt.Errorf("ark: failed to store %s object %s: %w", h.Type, h.Name, err)
@@ -180,15 +238,25 @@ func (r *Repository) getSealed(ctx context.Context, h Handle) ([]byte, error) {
 	return readSealed(ctx, r.backend, r.codec, (*[32]byte)(&r.key.DataKey), h)
 }
 
-// readSealed reads and opens the object under h. Errors wrap ErrNotFound from
-// the backend, errSealBroken for an object that was changed or moved, and
-// ErrUnsupportedFormat for one under a format byte this build does not know.
+// readSealed reads and opens the object under h, a kind of objectMaxima.
+// Errors wrap ErrNotFound from the backend, errSealBroken for an object that
+// was changed or moved, and ErrUnsupportedFormat for one under a format byte
+// this build does not know or above its maximum, stored or decompressed.
 func readSealed(ctx context.Context, b Backend, c *objectCodec, key *[32]byte, h Handle) ([]byte, error) {
-	obj, err := readWhole(ctx, b, h)
+	limit, ok := objectMaxima[h.Type]
+	if !ok {
+		return nil, fmt.Errorf("ark: %s objects have no maximum to read them with", h.Type)
+	}
+	rc, err := b.Get(ctx, h)
+	if err != nil {
+		return nil, fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
+	}
+	defer rc.Close()
+	obj, err := readAtMost(rc, fmt.Sprintf("%s object %s", h.Type, h.Name), limit)
 	if err != nil {
 		return nil, err
 	}
-	data, err := c.open(key, objectAAD(h), obj)
+	data, err := c.openCapped(key, objectAAD(h), obj, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
 	}

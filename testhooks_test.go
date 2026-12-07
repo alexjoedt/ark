@@ -63,6 +63,16 @@ func RootTree(ctx context.Context, r *Repository, id SnapshotID) (string, error)
 	return topTree(ctx, r, m)
 }
 
+// RootNode returns the name of the root node of snapshot id, "" for a
+// snapshot that stores no root directory.
+func RootNode(ctx context.Context, r *Repository, id SnapshotID) (string, error) {
+	m, err := r.loadManifest(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return m.Root, nil
+}
+
 func topTree(ctx context.Context, r *Repository, m *manifest) (string, error) {
 	_, trees := r.stores()
 	root, _, err := snapshotRoot(func(hash string) (*treeNode, error) { return loadTreeNode(ctx, trees, hash) }, m)

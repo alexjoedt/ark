@@ -16,6 +16,11 @@ The `config` object carries `version`.
 - A build opens its own version and every earlier one from version 1 on. It refuses a later
   version with `ErrUnsupportedFormat`; the message names the version found and the version the
   build reads.
+- A build reads `version` of the config before it opens a key file, and judges a number above
+  its own before anything else in the config: whatever a later format version adds, removes, or
+  writes in another form, a build of version 1 reaches that message. The config isn't
+  authenticated at that point; the number only picks the error. Any other `version` is judged
+  once a key file has bound the config, as [What a reader refuses](#what-a-reader-refuses) says.
 - Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
   1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
   unless the user turns it on.
@@ -23,7 +28,8 @@ The `config` object carries `version`.
   carries without giving it a meaning, see [How version 1 grows](#how-version-1-grows). Anything
   else is another format version.
 - A later format version reads version 1 for good, but writes only itself (ADR 0051). Moving a
-  repository to it is an export and an import into a new repository.
+  repository to it is an export and an import into a new repository, through the
+  [Export archive](format/archive.md).
 
 ## Errors
 
@@ -128,6 +134,8 @@ The zstd frame follows RFC 8878:
   8878 asks every decoder to support. ark reads windows up to 512 MiB.
 - A frame whose tag verifies and that doesn't decompress, with a dictionary, a larger window, or
   bytes that aren't a frame, is `ErrUnsupportedFormat`, like an unknown format byte.
+- A `0x02` object whose payload is empty or holds only a skippable frame reads as empty content.
+  ark doesn't check for it, and it stays valid.
 - ark also reads several frames in a row and skippable frames. No writer of version 1 writes
   them, and another reader may refuse them.
 - The codec is the writer's choice. ark writes zstd at its default level and falls back to raw,
@@ -138,6 +146,31 @@ Index objects, manifests, locks, the lost-pack marker, and `features` are sealed
 under their own name. The `key` field of a key file is sealed under the wrap key, with the
 associated data `keys/<name>`. The config isn't sealed. Blobs and pack tables have their own
 associated data, see [Packs](#packs).
+
+### Maximum size
+
+Every single object that a reader reads has a maximum. It bounds the stored object and its
+decompressed content alike:
+
+| Object | Maximum, bytes |
+|---|---|
+| config, key file, `features` | 65536, as stored |
+| lock | 65536 |
+| manifest | 1048576 |
+| index object | 67108864 |
+
+- A writer never stores a larger one. It keeps the content of a lock, manifest, or index object 41
+  bytes under the maximum, so the object fits even when it's stored raw. A backup checks the
+  manifest it would store, with every field it doesn't know yet at its widest, before it reads a
+  file. An import checks it the same way once it reads the archive metadata.
+- A reader reads at most the maximum and one byte of the object, and refuses a larger one with
+  `ErrUnsupportedFormat` before it checks the tag. It stops decompressing past the maximum, after
+  the tag, and refuses that object with `ErrUnsupportedFormat` too.
+- Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
+  The lost-pack marker has none either: a reader asks whether it exists and never reads it.
+- Index objects stay far under their maximum. An object is closed only between packs, so the
+  largest one a build writes lists 49 999 blobs of earlier packs and a full pack of 41-byte blobs,
+  about 21 MiB.
 
 ## JSON objects
 
@@ -150,6 +183,9 @@ when it's empty or zero.
 - A writer stores every time in these objects as an RFC 3339 string in UTC, with up to nine
   fractional digits, for example `2026-11-21T18:35:07.123456789Z`.
 - A reader accepts any offset and takes the instant. It keeps no zone.
+- A time lies in the years 0 to 9999, the years RFC 3339 spells with four digits. A reader refuses
+  a time outside them like any value of another form, and a writer has none to store: a backup
+  with such a snapshot time fails.
 
 ### Numbers
 
@@ -249,13 +285,18 @@ such an object and never reports it as damaged.
 | a `version` from 0 to 4294967295 other than 2 | key file |
 | a `kdf` other than `argon2id` or `none` | key file |
 | with `argon2id`, a `time`, `memory`, or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex | key file |
+| with `none`, a `time`, `memory`, `threads`, or `salt` | key file |
+| a `key` of more than 970 characters | key file |
+| an `id` that isn't 64 lowercase hex characters | config |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
+| a lock above 65536 bytes, a manifest above 1048576 bytes, or an index object above 67108864 bytes, stored or decompressed | lock, manifest, index object |
 | more than 1000 objects in `keys/` | repository |
 | no object in `keys/` | repository |
 | a master key whose `data_key`, `id_key`, or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty | master key, once its tag verifies |
 | a name in `required` | features |
 | a name in `required_to_write`, in an operation that writes | features |
+| a name in `required_to_remove`, in an operation that removes | features |
 | a name that isn't 32 lowercase hex characters | manifest, once its tag verifies |
 | both `root` and `root_tree`, or neither | manifest, once its tag verifies |
 
@@ -265,17 +306,25 @@ such an object and never reports it as damaged.
   value. Every JSON object like that is `ErrUnsupportedFormat` too, the sealed ones once their
   tag verifies: only a holder of the key stored it, so it's no torn write.
 - An object whose tag doesn't verify is damaged, not unsupported. It gets the error of its
-  namespace, for example `ErrCorruptManifest`. The one exception is a `features` object above
-  65536 bytes: a reader refuses it by its size, before it checks the tag.
+  namespace, for example `ErrCorruptManifest`. An object stored above its maximum is the
+  exception: a reader refuses it by its size, before it checks the tag, see
+  [Maximum size](#maximum-size).
 - A key file is the one object a reader passes over when it refuses it: another key file may
   open the repository, see [Key file](#key-file).
 - A lock that a reader refuses stops every operation that would take a lock, and it's never
   stale: its `time` isn't read. A lock whose tag doesn't verify is passed over.
-- A manifest that a reader refuses stops every operation that reads it. `ark forget <id>` still
-  deletes one that doesn't decode or whose name isn't 32 lowercase hex characters, unread, as it
-  deletes one whose tag doesn't verify. It deletes no other refused manifest. A manifest whose
-  `version` is absent or anything but `1`, or that has a key the reader has no field for, is
-  refused for that, whatever else in it doesn't decode.
+- A manifest that a reader refuses stops every operation that lists the manifests or reads that
+  one: `ark snapshots`, `find`, `info`, `check`, `prune`, forget by policy, a restore, `ls`,
+  export or verify of that snapshot. Beside it
+  these run, because they read no other manifest: restore, `ls`, export and verify of another
+  snapshot by its full id, `forget <id>` of another snapshot, import, `repair index` and
+  `key passwd`. `ark backup` runs too, since it can do without a parent: it finds none, reads
+  every file again, stores the snapshot without a `parent_id` and warns once, naming the refused
+  manifest, so that it exits 7. `ark forget <id>` still
+  deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's stored
+  above its maximum, unread, as it deletes one whose tag doesn't verify. It deletes no other
+  refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
+  the reader has no field for, is refused for that, whatever else in it doesn't decode.
 
 ### Config
 
@@ -305,7 +354,9 @@ in bytes.
 
 `ark init` writes `min` 262144 (256 KiB), `avg` 1048576 (1 MiB), and `max` 4194304 (4 MiB),
 unless `--chunk-min`, `--chunk-avg`, or `--chunk-max` is given, see [init](cli/commands.md#init).
-The bound on `max` lets every reader hold a buffer of `max` bytes, as ark's chunker does.
+The bound on `max` lets every reader hold a buffer of `max` bytes, as ark's chunker does. `max`
+binds the writer of this repository only: no reader compares the size of a chunk it reads with
+it, so a later writer may cut differently.
 
 ### Chunker algorithm
 
@@ -442,19 +493,25 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 | `memory` | number, 8 to 1048576 | yes, absent with `none` | argon2id memory in KiB, at least 8 per thread, at most 1 GiB |
 | `threads` | number, 1 to 255 | yes, absent with `none` | argon2id lanes |
 | `salt` | string, lowercase hex | yes, absent with `none` | 16 random bytes; a reader refuses any other length |
-| `key` | string, lowercase hex | no | the sealed [master key](#master-key) |
+| `key` | string, lowercase hex | no | the sealed [master key](#master-key), at most 970 characters: what ark writes with nine fractional digits in `created`, less when the master key compresses or the fraction is shorter |
 
 The wrap key is argon2id (RFC 9106) of version `0x13`, with:
 
 - the password as its bytes, unchanged: no Unicode normalisation and no trimming in the format.
   The CLI drops one trailing `\n` or `\r\n` of a password file or of the output of
-  `--password-command`, see [Password](cli/index.md#password).
+  `--password-command`, see [Password](cli/index.md#password). The library refuses an empty
+  password in `Init`, `Open`, and a password change: `ark.NoPassword()` is the repository without
+  one.
 - the salt as the bytes its hex decodes to
 - `time` as the passes, `memory` in KiB, `threads` as the parallelism
 - no secret and no associated data
 - a tag of 32 bytes
 
 With `none` the wrap key is 32 zero bytes. ark writes `time` 3, `memory` 65536, and `threads` 4.
+These are the bounds of a reader, for good: `time` 16, `memory` 1 GiB and `threads` 255 at most,
+`memory` at least 8 KiB per thread. A key file at them makes `Open` allocate 1 GiB and run for
+tens of seconds. `ark key passwd` writes, for each of `time`, `memory` and `threads`, the larger of the
+key file that opened the repository and these defaults.
 
 ### Master key
 
@@ -468,7 +525,10 @@ The JSON inside a key file's `key`. Every key file of a repository seals the sam
 | `repository_id` | string, 64 lowercase hex | no | the config's `id` |
 | `config_hash` | string, 64 lowercase hex | no | the SHA-256 of the config bytes |
 | `created` | string, time | no | when the master key was made |
-| `label` | string | yes | free text; no build of version 1 writes it |
+| `label` | string | yes | free text, counted in the 970 characters of the key file's `key`: a master key that fills them has room for none; no build of version 1 writes it |
+
+ark checks nothing more of `repository_id`: any non-empty string opens, also one that differs from
+the config's `id`, and `config_hash` is what binds the key to the config.
 
 A master key whose tag doesn't verify is `ErrWrongPassword`. One that opens with a `config_hash`
 that is empty or isn't the hash of the config bytes fails `Open` with `ErrCorruptConfig`.
@@ -523,7 +583,7 @@ follow from the counters and aren't stored.
 | `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
 | `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
 | `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
-| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them; absent means 0 |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, plus 1 when the backup found no parent because a manifest was refused or unreadable; absent means 0 |
 | `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
 | `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
 | `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |
@@ -563,7 +623,9 @@ says when it was taken and `time` when it was last written.
 
 `pid`, `uid`, and `gid` are the 32 bits of what the system reports. A holder on a system without
 user or group IDs writes 4294967295, the value a [tree node](format/tree-node.md) stores for an
-entry without an owner. No reader acts on the three: they tell a person who holds the lock.
+entry without an owner. No reader acts on the three: they tell a person who holds the lock. A
+number beyond its range is refused like any other, see
+[What a reader refuses](#what-a-reader-refuses).
 
 When a lock is stale, and how locks are taken, refreshed, and released, is in
 [Lock protocol](#lock-protocol).
@@ -573,12 +635,14 @@ When a lock is stale, and how locks are taken, refreshed, and released, is in
 `config/features` is a sealed JSON object. It's optional, and a repository without it requires
 nothing. No build of version 1 writes it. A later release writes it when it changes what a whole
 repository means: a name in `required` makes every earlier build refuse that repository, a name
-in `required_to_write` leaves it to an earlier build to read.
+in `required_to_write` leaves it to an earlier build to read, and a name in `required_to_remove`
+leaves it to an earlier build to read and to add to.
 
 | Key | Type | Optional | Content |
 |---|---|---|---|
 | `required` | array of strings | no | the features a build must know to open the repository |
 | `required_to_write` | array of strings | yes | the features a build must know to write to the repository |
+| `required_to_remove` | array of strings | yes | the features a build must know to remove from the repository |
 
 - A name in `required` that the build doesn't know refuses the repository with
   `ErrUnsupportedFormat`. Version 1 knows no name, so any name refuses.
@@ -589,13 +653,28 @@ in `required_to_write` leaves it to an earlier build to read.
   and a dry run of forget or prune, and it leaves the [lost-pack marker](#lost-pack-marker)
   unstored when one of them finds data lost. The column "Writes" under
   [Which lock an operation takes](#which-lock-an-operation-takes) lists every operation.
-- A name counts the same in both lists: a build knows a feature or it doesn't. A name in
-  `required` needs no entry in `required_to_write`.
+- A build that doesn't know a name in `required_to_remove` removes no snapshot, pack, index
+  object, or lock of others. It refuses forget, by ID and by policy, prune, repair index, and
+  unlock, `--force` included, with `ErrUnsupportedFormat`. It still runs every operation that
+  only adds or replaces: backup, import, and key passwd, and every operation that
+  `required_to_write` leaves running. It stores the lost-pack marker as usual, which only prune
+  removes. The column "Writes" names these operations "removes". A lock it doesn't read, which a
+  later build left behind, stops its backups too, until a build that knows the feature removes
+  it with `ark unlock --force`.
+- A name counts the same in every list: a build knows a feature or it doesn't. A name in
+  `required` needs no entry in the other two, a name in `required_to_write` none in
+  `required_to_remove`.
 - The object has no other key, and no object of the format has a place for keys that a reader
   passes over: a reader refuses every key it has no field for, see
   [What a reader refuses](#what-a-reader-refuses). What an earlier build need not understand goes
   into a label under `ark/`, the extra field of a tree entry, or a namespace of its own.
   [How version 1 grows](#how-version-1-grows) says what an earlier build does with each.
+- Removing the object lifts every requirement. A build of version 1 can't tell a repository
+  that never had it from one that lost it, and an object in `config/` isn't protected from
+  whoever can delete it. A build that turns on a name in `required` also stores its key files
+  as a later kind that a build of version 1 passes over, so that removing `features` leaves the
+  repository closed to an earlier build. A name in the other two lists has no such guard: it is
+  a safety against a mistake, not against someone with write access to the storage.
 - `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
   only, since it can't know what the handle is used for.
 - Every operation that takes a lock reads it again with one `Get`, once it holds the lock (see
@@ -752,8 +831,8 @@ object that doesn't open.
 
 - The object is `lostpacks/<name>`. The name is the hex HMAC-SHA256 under the `id_key` of the 9
   ASCII bytes `lostpacks`, so it differs between repositories.
-- It's sealed like any single object, over empty content. Only its presence counts. A marker that
-  doesn't open counts as present.
+- It's sealed like any single object, over empty content. Only its presence counts: a reader never
+  reads it, so a marker of any size or one that doesn't open counts as present.
 - A marker that is already stored is neither put again nor synchronized. The writer that put it
   synchronized it.
 - Backup and import fail when they can't store it. Restore, export, verify, check, prune, and an
@@ -815,7 +894,7 @@ prune deletes its packs. What a user sees of it, exit code 3 and `--lock-wait`, 
 
 ### Timings
 
-Durations are spelled as in [Config](#config).
+Durations are spelled as in [Statistics](#statistics).
 
 | Name | Value | Meaning |
 |---|---|---|
@@ -839,10 +918,10 @@ Durations are spelled as in [Config](#config).
 | forget with `--dry-run` | shared | no |
 | mount | shared, until it's unmounted | no |
 | debug node | shared | no |
-| forget | exclusive | yes |
-| prune | exclusive | yes |
+| forget | exclusive | removes |
+| prune | exclusive | removes |
 | prune with `--dry-run` | exclusive | no |
-| repair index | exclusive | yes |
+| repair index | exclusive | removes |
 | key passwd | exclusive | yes |
 | info with `--exact` | exclusive | no |
 
@@ -851,10 +930,11 @@ Durations are spelled as in [Config](#config).
 the exclusive lock for the forget, releases it, and takes it again for the prune.
 
 "Writes" says whether the operation stores, replaces, or removes an object other than its own
-lock, which decides whether a feature in `required_to_write` stops it, see
-[Features](#features). The lost-pack marker doesn't count: an operation with "no" stores it when
-it finds data lost, and leaves it out where it may not write. Of the operations without a lock,
-`init` and `unlock` write.
+lock, which decides whether a feature in `required_to_write` stops it, and "removes" whether it
+removes a snapshot, a pack, an index object, or a lock of others, which decides whether a feature
+in `required_to_remove` stops it too, see [Features](#features). The lost-pack marker doesn't
+count: an operation with "no" stores it when it finds data lost, and leaves it out where it may
+not write. Of the operations without a lock, `init` writes and `unlock` removes.
 
 Prune needs the exclusive lock because it deletes every pack that no index lists and every blob
 that no snapshot references. A backup that runs has both: packs it has stored before the index
@@ -997,7 +1077,7 @@ operation runs.
 ### What a later build may change
 
 Nothing stored tells one build the timings of another, and a later release may work on a
-repository beside a `v1.1.0` build. Such a release keeps four rules:
+repository beside a `v1.1.0` build. Such a release keeps five rules:
 
 - The stale age only goes up. A `v1.1.0` holder goes on until its lock has gone 22m30s without a
   write, so no later build counts a lock as stale before its `time` is 30m0s old.
@@ -1013,6 +1093,10 @@ repository beside a `v1.1.0` build. Such a release keeps four rules:
   `v1.1.0` operation relies on what the classes under
   [Which lock an operation takes](#which-lock-an-operation-takes) keep away from it. A new
   operation takes the lock that those reasons ask of what it writes and deletes.
+- The settle delay only goes up. A `v1.1.0` build lists again 200ms after it wrote its lock, and
+  that wait is what lets a lock another host wrote a moment before show in the listing. A later
+  build that waits less can list before a lock of a `v1.1.0` build shows, and take a conflicting
+  lock beside it.
 
 A lock with a key that a `v1.1.0` build doesn't know loosens none of this for that build. It
 stops the build for as long as the lock is there, see
@@ -1150,25 +1234,33 @@ repository beside every other.
 |---|---|
 | a key added to a JSON object, or another `version` of a manifest | refuses that object, see [What a reader refuses](#what-a-reader-refuses): a manifest stops every operation that reads it, a lock every operation that takes a lock |
 | a later kind of key file: a key, another `version`, another `kdf` | passes that key file over and opens the repository through one it reads; with none it reads, it refuses the repository |
-| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type |
+| a format byte other than `0x02` and `0x03` on a sealed object | refuses that object once its tag verifies, and whatever reads it stops: a blob the snapshots that reference it, an index object every lookup of its type. On a blob it goes with `required_to_write`: the index holds no format byte, so a backup of version 1 finds the blob by its name, references it unread, and then can't restore its own snapshot |
 | a type byte, a flag bit from bit 3 to bit 7, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
 | a pair in the extra field of a tree entry | keeps it with the entry byte for byte, gives it no meaning, and shows it to nobody: a restore, an export, a listing, and a mount hand out the entry without it, see [Extra field](format/tree-node.md#extra-field) |
-| a namespace beside the ones under [Layout](#layout) | never lists or reads it, and prune leaves it alone |
+| a namespace beside the ones under [Layout](#layout), or an object under another name in `config/` or `lostpacks/` | never reads it, and forget, prune, repair index, and `key passwd` leave it alone; `ark info` counts the bytes of an object in `config/` or `lostpacks/` |
 | a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
+| a reference to a blob in a namespace of its own, in a label, or in an extra pair | marks no blob alive: a prune of version 1 follows the manifests under `snapshots/` and the tree nodes they reach, and deletes what only the reference holds, with exit 0. A later build that stores one turns on a name in `required_to_remove` first |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
 | a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |
+| a name in `required_to_remove` of `features` | reads the repository, backs up and imports into it, and removes no snapshot, pack, index object, or lock of others |
 
+- A blob that only a new namespace, a label or an extra pair references is unreferenced to a
+  prune of version 1. `required_to_remove` is the class for it: a build that doesn't know the
+  name runs no prune, forget, or repair index, and so deletes none. The build that stores such a
+  reference stores the name first, and an earlier build that backs up beside it only adds.
 - A JSON key is never free. No object has a place for keys that a reader passes over, so a key is
   added only where earlier builds have to stop. What they may ignore goes into the three places
-  of the table that they never read or give no meaning: a namespace, a label under `ark/`, the
-  extra field of a tree entry.
+  of the table that they never read or give no meaning: a namespace, where an object beside the
+  config or the marker counts as one, a label under `ark/`, the extra field of a tree entry.
 - The extra field is the one place for what a later build stores for a single entry. It holds
   only what a restore may leave out: an earlier build restores, exports, lists, and mounts the
   entry without it, adds none of its own, and loses it without a warning where it writes the entry
   anew: in an export and import, and in its next backup of the same file when it reads the file
   again, or the entry is no file. A regular file it takes unread from the parent snapshot keeps
-  the field, like its chunk list. What a restore must
-  honour takes a flag bit of the tree node or a feature, which an earlier build refuses. An
+  the field, like its chunk list. A directory source reads a file again after a `chmod`, a
+  `chown` or a `setxattr`, which move its change time, and when it was modified less than 2
+  seconds before the parent's `created_at`, or later, so the field survives a file only while the
+  file is taken unread. What a restore must honour takes a flag bit of the tree node or a feature, which an earlier build refuses. An
   extended attribute is no such place: it belongs to the file, and every build sets it on the
   restored file and writes it into an export.
 - A later format byte keeps the envelope of a [sealed object](#sealed-objects): one byte, the
@@ -1177,11 +1269,20 @@ repository beside every other.
   is never assigned again.
 - Pack tables and index objects have no version field and no reserved byte. Another layout of
   either goes under a new format byte on the sealed table or object, or behind a feature.
+- A later writer keeps its tree packs small. A build of version 1 fetches a tree pack whole when
+  it reads the first node in it, so every directory a version 1 build lists or restores costs the
+  size of the pack that holds its node.
+- A later writer that stores a lock a build of version 1 decodes, a lock with no key of its own,
+  does so only in a repository whose [`features`](#features) name a feature in
+  `required_to_write`. A build of version 1 takes such a lock for one of its protocol, with its
+  classes and its stale age, whatever it means to the build that wrote it.
 - A feature is for a change to what the whole repository means, where refusing single objects
   isn't enough: `required` when an earlier build would misread what it restores,
-  `required_to_write` when it would only write wrongly. A change to the envelope of a sealed
-  object is one for `required`. The build that turns a feature on stores `features` under the
-  exclusive lock, before the first object that depends on it.
+  `required_to_write` when it would only write wrongly, `required_to_remove` when it would only
+  remove wrongly, such as a snapshot a later build keeps from forget or a blob referenced where
+  prune can't see it. A change to the envelope of a sealed object is one for `required`. The
+  build that turns a feature on stores `features` under the exclusive lock, before the first
+  object that depends on it.
 - The config never changes: its bytes are written once and the master key seals their hash. A
   key added to it exists only in a repository created with it, which every earlier build refuses.
 
@@ -1193,6 +1294,7 @@ something version 1 describes:
 | another layout under a format byte that version 1 reads | reads it as this page says, or finds that it doesn't open. The blobs of an index object that doesn't open count as missing, and a prune or an index rebuild deletes the object. An index rebuild names a pack whose table doesn't open as damaged. |
 | an object in `datapacks/` or `treepacks/` that no index lists, or one in `dataindex/` or `treeindex/` that isn't sealed under its name as an index object is | takes the first for a pack that no index lists, which the next prune deletes unread, and the second for an index object that doesn't open, which a prune or an index rebuild deletes |
 | a lost-pack marker under another format byte, or with content | counts it as the marker of version 1: only its presence is read, and the next prune that finds every chunk in place removes it |
+| an index object that names a pack in a namespace other than its own | takes the pack for one that is gone: a load of the data index stores the lost-pack marker, a lookup passes over the blobs of that pack, and a backup that reads their content stores them again; a prune or an index rebuild drops what the index says about the pack, see [How the index is loaded](#how-the-index-is-loaded) |
 
 What binds builds that run at the same time is under
 [What a later build may change](#what-a-later-build-may-change) of the lock protocol.

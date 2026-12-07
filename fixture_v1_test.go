@@ -1,6 +1,7 @@
 package ark_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -9,12 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
@@ -498,4 +501,83 @@ func TestFixtureV1BackupStoresTheSameNames(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestFixtureV1ImportsTheStoredArchive imports the stored export archive into
+// each fixture repository, which holds the keys and chunker the root node
+// name depends on, and compares the name with the one version 1 stores. A
+// build that fails it reads an archive of version 1 into another tree.
+func TestFixtureV1ImportsTheStoredArchive(t *testing.T) {
+	data, err := os.ReadFile(v1fixture.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkArchiveCoverage(t, data)
+	roots := map[string]string{
+		v1fixture.Dir:           "5592d25484c1124ae1de176fc487937f0c37f792b6d64b8bdf584b32117211bc",
+		v1fixture.DirNoPassword: "641f4373eb11856d2f375ddb1be56427d04c69c1c18705317647d8947cb9b31c",
+	}
+	want := v1fixture.Snapshots()[1]
+	eachFixture(t, func(t *testing.T, fx v1fixture.Repo) {
+		ctx := context.Background()
+		repo := openFixture(t, fx, copyFixture(t, fx, arkmem.New(), ark.ConfigFile, ark.KeyFile))
+		snap, err := repo.Import(ctx, bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("Import: %v", err)
+		}
+		if !snap.CreatedAt.Equal(want.Time) || snap.Host != v1fixture.Host || snap.SourceName != want.Meta.Name ||
+			snap.SourceType != want.Meta.Type || !slices.Equal(snap.Tags, want.Tags) ||
+			!maps.Equal(snap.Labels, want.Labels) || !slices.Equal(snap.Excludes, want.Meta.Excludes) ||
+			snap.Comment != want.Comment || snap.ParentID == "" || snap.Stats.Warnings != 0 {
+			t.Errorf("imported snapshot %+v", snap)
+		}
+		root, err := ark.RootNode(ctx, repo, snap.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if root != roots[fx.Dir] {
+			t.Errorf("root node %s, version 1 stores %s", root, roots[fx.Dir])
+		}
+	})
+}
+
+// checkArchiveCoverage fails unless the archive holds the root, every entry
+// type, a hardlink that names another hardlink, an xattr and a name that is
+// not UTF-8.
+func checkArchiveCoverage(t *testing.T, data []byte) {
+	t.Helper()
+	types := map[byte]bool{}
+	links := map[string]bool{}
+	var root, chain, xattr, raw bool
+	tr := tar.NewReader(bytes.NewReader(data))
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		types[h.Typeflag] = true
+		root = root || h.Name == "data/"
+		chain = chain || h.Typeflag == tar.TypeLink && links[h.Linkname]
+		if h.Typeflag == tar.TypeLink {
+			links[h.Name] = true
+		}
+		raw = raw || !utf8.ValidString(h.Name)
+		for k := range h.PAXRecords {
+			xattr = xattr || strings.HasPrefix(k, "SCHILY.xattr.")
+		}
+	}
+	for _, typ := range []byte{
+		tar.TypeReg, tar.TypeLink, tar.TypeSymlink, tar.TypeChar, tar.TypeBlock, tar.TypeDir, tar.TypeFifo,
+	} {
+		if !types[typ] {
+			t.Errorf("the archive holds no member of tar type %q", typ)
+		}
+	}
+	if !root || !chain || !xattr || !raw {
+		t.Errorf("the archive holds root %v, a hardlink chain %v, an xattr %v, a name not UTF-8 %v; want all",
+			root, chain, xattr, raw)
+	}
 }

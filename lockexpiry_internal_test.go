@@ -317,7 +317,7 @@ func TestChangePasswordPastItsLockTimeoutKeepsTheOldKey(t *testing.T) {
 func TestMarkLostPacksPastItsLockTimeoutWritesNoMarker(t *testing.T) {
 	ctx := context.Background()
 	repo, b := agingRepo(t, func(string, HandleType) bool { return false })
-	lockCtx, lock, err := repo.acquire(ctx, false, true)
+	lockCtx, lock, err := repo.acquire(ctx, false, accessWrite)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}

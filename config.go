@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/alexjoedt/ark/chunker"
@@ -34,10 +35,55 @@ var knownFeatures = map[string]struct{}{}
 
 // repositoryFeatures is the features object. Required names what a build must
 // know to open the repository, RequiredToWrite what it must know to store,
-// replace or remove anything but its own lock. The second key is optional.
+// replace or remove anything but its own lock, RequiredToRemove what it must
+// know to remove a snapshot, a pack or an index object, or the locks of
+// others. The second and third keys are optional.
 type repositoryFeatures struct {
-	Required        []string `json:"required"`
-	RequiredToWrite []string `json:"required_to_write,omitempty"`
+	Required         []string `json:"required"`
+	RequiredToWrite  []string `json:"required_to_write,omitempty"`
+	RequiredToRemove []string `json:"required_to_remove,omitempty"`
+}
+
+// access is what an operation does to a repository beside its own lock.
+type access int
+
+const (
+	// accessRead stores nothing but, where it finds data lost, the lost-pack
+	// marker.
+	accessRead access = iota
+	// accessWrite stores or replaces objects and removes none a snapshot
+	// needs: backup, import, a password change.
+	accessWrite
+	// accessRemove removes snapshots, packs, index objects or the locks of
+	// others: forget, prune, an index rebuild, unlock.
+	accessRemove
+)
+
+// removeUnless is the access of a forget or a prune: accessRemove, or
+// accessRead for a dry run.
+func removeUnless(dryRun bool) access {
+	if dryRun {
+		return accessRead
+	}
+	return accessRemove
+}
+
+// featureGate holds what a repository that opens refuses. write is the error
+// of every operation that stores, replaces or removes anything but its own
+// lock, remove that of every operation that removes.
+type featureGate struct{ write, remove error }
+
+// refuse returns the error of an operation with access a, nil if it may run.
+func (g featureGate) refuse(a access) error {
+	switch a {
+	case accessRemove:
+		return cmp.Or(g.write, g.remove)
+	case accessWrite:
+		return g.write
+	case accessRead:
+		return nil
+	}
+	panic(fmt.Sprintf("ark: access %d has no feature gate", a))
 }
 
 // checkFeatures reads the features object, when there is one, and refuses a
@@ -46,50 +92,60 @@ type repositoryFeatures struct {
 // not decode was written by a holder of the data key, so a later build, and
 // is ErrUnsupportedFormat like the config.
 //
-// noWrite is set when the repository opens but names a feature this build
-// would have to know to write: the error of every operation that stores,
-// replaces or removes anything but its own lock.
-func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) (noWrite, err error) {
+// The gate holds what a repository that opens refuses: the operations that
+// write when it names a feature this build would have to know to write, the
+// operations that remove when it names one this build would have to know to
+// remove.
+func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) (featureGate, error) {
 	h := Handle{Type: ConfigFile, Name: featuresName}
 	rc, err := b.Get(ctx, h)
 	if errors.Is(err, ErrNotFound) {
-		return nil, nil
+		return featureGate{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
+		return featureGate{}, fmt.Errorf("ark: failed to read %s object %s: %w", h.Type, h.Name, err)
 	}
 	defer rc.Close()
 	obj, err := readPlain(rc, "the features object")
 	if err != nil {
-		return nil, err
+		return featureGate{}, err
 	}
 	data, err := codec.open((*[32]byte)(&key.DataKey), objectAAD(h), obj)
 	if errors.Is(err, errSealBroken) {
-		return nil, fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
+		return featureGate{}, fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
+		return featureGate{}, fmt.Errorf("ark: failed to open %s object %s: %w", h.Type, h.Name, err)
 	}
 	var f repositoryFeatures
 	if err := decodeStrict("features", data, &f); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
-			return nil, err
+			return featureGate{}, err
 		}
-		return nil, fmt.Errorf("%w: features: %w", ErrUnsupportedFormat, err)
+		return featureGate{}, fmt.Errorf("%w: features: %w", ErrUnsupportedFormat, err)
 	}
 	for _, name := range f.Required {
 		if _, ok := knownFeatures[name]; !ok {
-			return nil, fmt.Errorf("%w: the repository requires the feature %q, a newer ark is needed",
+			return featureGate{}, fmt.Errorf("%w: the repository requires the feature %q, a newer ark is needed",
 				ErrUnsupportedFormat, name)
 		}
 	}
+	var gate featureGate
 	for _, name := range f.RequiredToWrite {
 		if _, ok := knownFeatures[name]; !ok {
-			return fmt.Errorf("%w: writing to the repository requires the feature %q, a newer ark is needed",
-				ErrUnsupportedFormat, name), nil
+			gate.write = fmt.Errorf("%w: writing to the repository requires the feature %q, a newer ark is needed",
+				ErrUnsupportedFormat, name)
+			break
 		}
 	}
-	return nil, nil
+	for _, name := range f.RequiredToRemove {
+		if _, ok := knownFeatures[name]; !ok {
+			gate.remove = fmt.Errorf("%w: removing from the repository requires the feature %q, a newer ark is needed",
+				ErrUnsupportedFormat, name)
+			break
+		}
+	}
+	return gate, nil
 }
 
 // repoIDBytes is the length of the random repository id before hex encoding.
@@ -271,12 +327,23 @@ const maxPlainObject = 64 << 10
 // readPlain reads what, an unauthenticated object, and refuses one above
 // maxPlainObject as ErrUnsupportedFormat without holding more than the cap.
 func readPlain(r io.Reader, what string) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxPlainObject+1))
+	return readAtMost(r, what, maxPlainObject)
+}
+
+// errTooLarge marks, beside ErrUnsupportedFormat, an object readAtMost
+// refused by its size.
+var errTooLarge = errors.New("larger than its maximum")
+
+// readAtMost reads what and refuses one above limit bytes as
+// ErrUnsupportedFormat and errTooLarge, holding no more than limit+1 bytes of
+// it.
+func readAtMost(r io.Reader, what string, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("ark: failed to read %s: %w", what, err)
 	}
-	if len(data) > maxPlainObject {
-		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsupportedFormat, what, maxPlainObject)
+	if len(data) > limit {
+		return nil, fmt.Errorf("%w: %s is %w, %d bytes", ErrUnsupportedFormat, what, errTooLarge, limit)
 	}
 	return data, nil
 }
@@ -287,9 +354,31 @@ func errFormatVersion(v uint32) error {
 		ErrUnsupportedFormat, v, repoFormatVersion)
 }
 
+// checkConfigVersion refuses a config that states a format version above this
+// build's, whatever else it holds: an unknown key, a number out of range or
+// data after the value. A config that states no version, a version below it,
+// or one that is no number or lies outside 32 bits passes: parseRepositoryConfig
+// judges it, and Open does so only once the key file bound it, so a flipped
+// byte stays a changed config. The config is not authenticated when Open calls
+// this, before any key file: the number only picks the error.
+func checkConfigVersion(data []byte) error {
+	var stated struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&stated) == nil {
+		if v, err := strconv.ParseUint(string(stated.Version), 10, 32); err == nil && v > repoFormatVersion {
+			return errFormatVersion(uint32(v))
+		}
+	}
+	return nil
+}
+
 // parseRepositoryConfig decodes and validates config bytes. A config this
 // build cannot use is ErrUnsupportedFormat.
 func parseRepositoryConfig(data []byte) (repositoryConfig, error) {
+	if err := checkConfigVersion(data); err != nil {
+		return repositoryConfig{}, err
+	}
 	var cfg repositoryConfig
 	if jsonErr := decodeStrict("config", data, &cfg); jsonErr != nil {
 		if errors.Is(jsonErr, ErrUnsupportedFormat) {
@@ -302,6 +391,10 @@ func parseRepositoryConfig(data []byte) (repositoryConfig, error) {
 	}
 	if invalid := cfg.Chunker.validate(); invalid != nil {
 		return repositoryConfig{}, fmt.Errorf("%w: %w", ErrUnsupportedFormat, invalid)
+	}
+	if id, err := hex.DecodeString(cfg.ID); err != nil || len(id) != repoIDBytes || hex.EncodeToString(id) != cfg.ID {
+		return repositoryConfig{}, fmt.Errorf("%w: config has an id that is not %d bytes of lowercase hex",
+			ErrUnsupportedFormat, repoIDBytes)
 	}
 	cfg.CreatedAt = cfg.CreatedAt.UTC()
 	return cfg, nil

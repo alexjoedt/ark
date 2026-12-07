@@ -37,7 +37,7 @@ The first stable release will be `v1.1.0`. From then on:
 | repository format | every 1.x release reads what any earlier 1.x release wrote, and writes nothing that an earlier one refuses unless you turn it on; an older release refuses what it doesn't know with `ErrUnsupportedFormat` |
 | CLI flags | keep their meaning |
 | `--json` output | only gains fields |
-| `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it |
+| `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
 
 The API promise covers the exported API of `ark`, `arkfs`, `arkglob`, `arklocal`, `arksftp`,
 `arkuri`, `arkmem`, `arktest`, `chunker`, and `arkdocker`.
@@ -63,8 +63,10 @@ retracted in all three `go.mod` files, so `go get` doesn't pick them. A version 
 reused, because the Go module proxy keeps the old content. That is why the first stable release is
 `v1.1.0`.
 
-The repository format promise starts with `v1.1.0` too. `v1.0.0` and `v1.0.1` refuse a repository
-once a later release has stored a snapshot in it, and an archive a later release exported.
+The repository format promise starts with `v1.1.0` too. `v1.0.0` and `v1.0.1` wrote key file
+version 1 like `v0.4.1`, so `v1.1.0` refuses their repositories as ones of an earlier build. They
+never open a repository of `v1.1.0` or a later release, whose key files have version 2, and they
+refuse an archive a later release exported.
 
 ## Modules
 

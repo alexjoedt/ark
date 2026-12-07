@@ -193,8 +193,10 @@ func TestNamesThatDifferInAnInvalidByteAreTwoSeries(t *testing.T) {
 	}
 }
 
-// A manifest, an archive and a lock with a "hex:" string that no writer
-// stores are ErrUnsupportedFormat, whichever key holds it.
+// A manifest and a lock with a "hex:" string that no writer stores are
+// ErrUnsupportedFormat, whichever key holds it. Archive metadata with one is
+// refused too, as damage: the archive carries no tag, and a later build that
+// stores another form states another version.
 func TestNonCanonicalHexStringIsUnsupported(t *testing.T) {
 	ctx := context.Background()
 	repo := oddRepo(t)
@@ -237,8 +239,9 @@ func TestNonCanonicalHexStringIsUnsupported(t *testing.T) {
 				t.Errorf("%s %q: loadManifest = %v, want ErrUnsupportedFormat of a manifest that does not decode",
 					field, bad, err)
 			}
-			if _, err := parseArchiveMetadata(swap(meta)); !errors.Is(err, ErrUnsupportedFormat) {
-				t.Errorf("%s %q: parseArchiveMetadata = %v, want ErrUnsupportedFormat", field, bad, err)
+			if _, err := parseArchiveMetadata(swap(meta)); err == nil || errors.Is(err, ErrUnsupportedFormat) {
+				t.Errorf("%s %q: parseArchiveMetadata = %v, want an error that is not ErrUnsupportedFormat",
+					field, bad, err)
 			}
 		}
 	}

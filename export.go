@@ -21,6 +21,7 @@ import (
 // The export archive is part of the v1 promise: an uncompressed tar stream,
 // the metadata first, every entry under data/, readable by any tar tool
 // without ark. Callers who want it compressed wrap the writer themselves.
+// docs/format/archive.md specifies it.
 const (
 	exportMetadataName = "metadata.json"
 	exportDataPrefix   = "data/"
@@ -248,14 +249,22 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 
 		switch {
 		case header.Name == exportMetadataName:
-			data, err := io.ReadAll(tr)
+			if m != nil {
+				return nil, fmt.Errorf("import: the archive holds a second %s", exportMetadataName)
+			}
+			// Export indents the manifest, which takes a few times the bytes
+			// of the stored form checkFits judges.
+			data, err := readAtMost(tr, "the archive metadata", 4*maxManifestObject)
 			if err != nil {
-				return nil, fmt.Errorf("import: failed to read %s: %w", header.Name, err)
+				return nil, fmt.Errorf("import: %w", err)
 			}
 			if m, err = parseArchiveMetadata(data); err != nil {
 				return nil, err
 			}
 			m.ID = importedSnapshotID(m.ID)
+			if err := m.checkFits(); err != nil {
+				return nil, fmt.Errorf("import: %w", err)
+			}
 			exists, err := r.backend.Exists(ctx, Handle{Type: SnapshotFile, Name: string(m.ID)})
 			if err != nil {
 				return nil, fmt.Errorf("import: failed to check snapshot %s: %w", m.ID, err)
@@ -284,7 +293,12 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 			case tar.TypeSymlink:
 				fe.Type, fe.LinkDest = FileTypeSymlink, header.Linkname
 			case tar.TypeLink:
-				fe.Type, fe.LinkDest = FileTypeHardlink, strings.TrimPrefix(header.Linkname, exportDataPrefix)
+				dest, ok := strings.CutPrefix(header.Linkname, exportDataPrefix)
+				if !ok {
+					return nil, fmt.Errorf("import: the hardlink %s names %q, which is not a member under %s",
+						header.Name, header.Linkname, exportDataPrefix)
+				}
+				fe.Type, fe.LinkDest = FileTypeHardlink, dest
 			case tar.TypeFifo, tar.TypeChar, tar.TypeBlock:
 				fe.Type = specialFileType[header.Typeflag]
 				if fe.Type != FileTypeFifo {
@@ -373,8 +387,17 @@ func maybeGunzip(reader io.Reader) (io.Reader, func(), error) {
 
 // parseArchiveMetadata reads the archive's metadata entry, a manifest. It is
 // read as strictly as a stored one: the import stores it, and a key it
-// dropped on the way would be gone for every later reader.
+// dropped on the way would be gone for every later reader. Only what a later
+// build may write is ErrUnsupportedFormat, judged in the order loadManifest
+// judges it: another version, whatever else the object holds, then a key
+// this build does not know. The archive carries no tag, so anything else that
+// does not read is a damaged archive or one no writer of version 1 made.
 func parseArchiveMetadata(data []byte) (*manifest, error) {
+	if v, other := otherManifestVersion(data); other {
+		// Saved as is, it would be a manifest no reader loads.
+		return nil, fmt.Errorf("import: %w: the archive metadata has manifest version %s, this build reads version %d",
+			ErrUnsupportedFormat, v, manifestVersion)
+	}
 	var m manifest
 	if err := decodeStrict("the archive metadata", data, &m); err != nil {
 		if errors.Is(err, ErrUnsupportedFormat) {
@@ -382,17 +405,12 @@ func parseArchiveMetadata(data []byte) (*manifest, error) {
 		}
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
-	if m.Version != manifestVersion {
-		// Saved as is, it would be a manifest no reader loads.
-		return nil, fmt.Errorf("import: %w: the archive metadata has manifest version %d, this build reads version %d",
-			ErrUnsupportedFormat, m.Version, manifestVersion)
-	}
 	if err := m.Stats.validate(); err != nil {
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
 	loaded, err := m.withStrings(loadedString)
 	if err != nil {
-		return nil, fmt.Errorf("import: %w: the archive metadata: %w", ErrUnsupportedFormat, err)
+		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
 	return loaded, nil
 }

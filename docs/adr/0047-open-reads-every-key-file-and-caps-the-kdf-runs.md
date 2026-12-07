@@ -59,3 +59,23 @@ can still delete every key file. Neither is new.
 `TestOpenRunsTheKDFForAtMostTwentyKeyFiles` and `TestOpenReadsAtMostAThousandKeyFiles` pin them,
 `TestOpenRejectsUnknownKeyFiles` what `Open` returns when no key file can be tried,
 `TestChangePasswordStoresNoKeyFileOpenMightNotTry` the refusal of a 21st.
+
+## Addendum before the freeze: the ceiling and what a password change writes
+
+The reader's ceiling stays at time 16, 1 GiB of memory and 255 threads, with at least 8 KiB of
+memory per thread. These numbers become permanent with the first release: a key file a later
+writer stores under them must open for every earlier reader, and a lower ceiling would refuse
+what a user may have set with a later build.
+
+What a planted key file costs at the ceiling: one run takes 1 GiB at once and, measured with one
+pass over 1 GiB and 4 threads, 2.3 s on a 12-core machine, so about 37 s at 16 passes and more
+on fewer cores. `Open` runs argon2id for at most 20 key files, one after the other: a user who
+gives the right password to a repository whose storage someone else writes can wait 12 minutes or
+more and never holds more than 1 GiB. That is a delay, not a lockout, and the memory is bounded by
+the ceiling; a 32-bit build from source can still run out of memory (`SECURITY.md`).
+
+`key passwd` writes, for each of time, memory and threads, the larger of the key file that opened
+the repository and the defaults of the build, also for a repository without a password. A cost the
+user raised therefore survives a password change, one that is lower than today's defaults is
+raised to them, and a key file tuned for one core (high time and memory, one thread) keeps its time
+and memory. `TestChangePasswordKeepsRaisedKDFParameters` pins the cases.

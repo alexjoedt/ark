@@ -30,21 +30,33 @@
 // that can no longer read them, or that writes other names for the same
 // input, breaks every repository out there.
 //
+// It then stores the export archive at testdata/archive-v1.tar from the
+// repository without a password, see v1fixture.Archive. With -archive it
+// stores only the archive, from the repository already stored; the export
+// runs on a copy in memory, so the stored repository is not written to. The
+// archive holds the writer and the snapshot ID of that repository, so it is
+// stored again with it, and only then.
+//
 // A plain go run stores another writer and lock owner than the tests expect;
 // use it only for local experiments.
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
+	"github.com/alexjoedt/ark/arkmem"
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
@@ -58,15 +70,22 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("v1fixture", flag.ContinueOnError)
 	root := fs.String("root", ".", "module root; the fixture directories under it must not exist")
+	archiveOnly := fs.Bool("archive", false, "store only the export archive, from the stored repository")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
+	if *archiveOnly {
+		return writeArchive(ctx, *root)
+	}
 	repos := v1fixture.Repos()
+	outs := []string{filepath.Join(*root, v1fixture.Archive)}
 	for _, fx := range repos {
-		out := filepath.Join(*root, fx.Dir)
+		outs = append(outs, filepath.Join(*root, fx.Dir))
+	}
+	for _, out := range outs {
 		switch _, err := os.Lstat(out); {
 		case err == nil:
 			return fmt.Errorf("%s exists: the fixture is written once, remove it only before v1.1.0 is tagged", out)
@@ -88,7 +107,108 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	return writeArchive(ctx, *root)
+}
+
+// writeArchive stores v1fixture.Archive under root: the export of the second
+// snapshot of the repository under v1fixture.DirNoPassword, with the link of
+// data/data/big.hard2 pointed at data/data/big.hard.
+func writeArchive(ctx context.Context, root string) error {
+	out := filepath.Join(root, v1fixture.Archive)
+	switch _, err := os.Lstat(out); {
+	case err == nil:
+		return fmt.Errorf("%s exists: the archive is written once, remove it only before v1.1.0 is tagged", out)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("stat %s: %w", out, err)
+	}
+	b, err := copyToMemory(ctx, filepath.Join(root, v1fixture.DirNoPassword))
+	if err != nil {
+		return err
+	}
+	repo, err := ark.Open(ctx, b, ark.NoPassword())
+	if err != nil {
+		return fmt.Errorf("open the repository without a password: %w", err)
+	}
+	defer repo.Close()
+	snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{})
+	if err != nil {
+		return fmt.Errorf("list snapshots: %w", err)
+	}
+	slices.SortFunc(snaps, func(a, b *ark.Snapshot) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	if len(snaps) != len(v1fixture.Snapshots()) {
+		return fmt.Errorf("the repository holds %d snapshots, want %d", len(snaps), len(v1fixture.Snapshots()))
+	}
+	var export bytes.Buffer
+	if err := repo.Export(ctx, snaps[1].ID, &export); err != nil {
+		return fmt.Errorf("export snapshot %s: %w", snaps[1].ID, err)
+	}
+
+	var archive bytes.Buffer
+	tr, tw := tar.NewReader(&export), tar.NewWriter(&archive)
+	chained := false
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read the export: %w", err)
+		}
+		if h.Name == "data/data/big.hard2" && h.Linkname == "data/data/big.bin" {
+			h.Linkname, chained = "data/data/big.hard", true
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return fmt.Errorf("write %s: %w", h.Name, err)
+		}
+		if _, err := io.Copy(tw, tr); err != nil { //nolint:gosec // a tar of ark's own export, no decompression
+			return fmt.Errorf("copy %s: %w", h.Name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("close the archive: %w", err)
+	}
+	if !chained {
+		return errors.New("the export holds no data/data/big.hard2 linked to data/data/big.bin")
+	}
+	if err := os.WriteFile(out, archive.Bytes(), 0o644); err != nil { //nolint:gosec // a fixture anyone reads
+		return fmt.Errorf("write %s: %w", out, err)
+	}
+	fmt.Fprintf(os.Stdout, "%s: snapshot %s, %d bytes\n", out, snaps[1].ID, archive.Len())
 	return nil
+}
+
+// copyToMemory copies the stored repository at dir into a memory backend.
+func copyToMemory(ctx context.Context, dir string) (ark.Backend, error) {
+	src, err := arklocal.New(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open backend %s: %w", dir, err)
+	}
+	defer src.Close()
+	dst := arkmem.New()
+	for typ := ark.ConfigFile; typ.String() != ark.UnknownNamespace; typ++ {
+		var names []string
+		if err := src.List(ctx, typ, func(bi ark.BlobInfo) error {
+			names = append(names, bi.Name)
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("list %s: %w", typ, err)
+		}
+		for _, name := range names {
+			h := ark.Handle{Type: typ, Name: name}
+			rc, err := src.Get(ctx, h)
+			if err != nil {
+				return nil, fmt.Errorf("get %s/%s: %w", typ, name, err)
+			}
+			err = dst.Put(ctx, h, rc)
+			if cerr := rc.Close(); err == nil && cerr != nil {
+				err = cerr
+			}
+			if err != nil {
+				return nil, fmt.Errorf("copy %s/%s: %w", typ, name, err)
+			}
+		}
+	}
+	return dst, nil
 }
 
 // staged is the backend the fixture is written through. It stores what ark

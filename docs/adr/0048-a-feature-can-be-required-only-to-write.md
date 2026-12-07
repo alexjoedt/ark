@@ -37,7 +37,15 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
 - `Open` refuses over `required` only. The lock reads the features object anyway (ADR 0034), so
   the operation learns there whether it may write, and a handle that stays open learns of a
   feature stored after its `Open`. Unlock takes no lock and reads the object itself.
-- Version 1 knows no feature name, so any name in either list counts as unknown.
+- A third, optional list, `required_to_remove` (amended 2026-12-07, before the tag): a build
+  that does not know a name in it runs no forget, by ID or by policy, no prune, no index
+  rebuild and no unlock, `--force` included. It still backs up, imports, changes the password
+  and reads, and it stores the lost-pack marker, which adds and which only a prune removes. A
+  feature that only a remove of an earlier build would get wrong, soft delete, pinned snapshots,
+  an append-only flag or a blob referenced outside a chunk list, then costs earlier builds no
+  backup. The list exists in the first release or never: a reader refuses a key it has no field
+  for, so a list added later would refuse the whole repository at `Open`.
+- Version 1 knows no feature name, so any name in any list counts as unknown.
 - `writer` is `ark`, a space and the version of the ark module from the build information of
   the binary: `ark v1.1.0`, or `ark (devel)` for a build without a version. The library sets it
   on every manifest it stores, with no option to set it. An import stores the importing build:
@@ -74,10 +82,10 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
 
 ## Consequences
 
-A later release has two classes for a change to a whole repository and has to pick: `required`
-when an older build would misread what it restores, `required_to_write` when it would only
-write wrongly. A change to how a single object reads is still a new format byte or a new
-version of that object.
+A later release has three classes for a change to a whole repository and has to pick:
+`required` when an older build would misread what it restores, `required_to_write` when it would
+only write wrongly, `required_to_remove` when it would only remove wrongly. A change to how a
+single object reads is still a new format byte or a new version of that object.
 
 A build of another implementation has to classify each of its operations the same way. The
 table in `docs/format.md` under "Which lock an operation takes" lists ark's.
@@ -86,8 +94,11 @@ The retracted v1.0.0 and v1.0.1 know neither key and refuse both. They refuse a
 repository as soon as a later build has stored a snapshot in it, and every archive a later build
 exported. The promise starts with v1.1.0.
 
-An older build cannot remove a stale lock in a repository that requires a feature to write. The
-build that turned the feature on can.
+An older build cannot remove a stale lock in a repository that requires a feature to write or to
+remove. The build that turned the feature on can. A lock that the older build does not read, which
+a later build left behind when it crashed, never counts as stale and stops every operation of the
+older build, the backups that `required_to_remove` leaves it included, until a build that knows
+the feature runs a forced unlock. The error and the warning about such a lock say so.
 
 `writer` is not authenticated beyond the manifest's own tag, and whoever holds the key can
 write any string. It is a hint for support, not a fact a reader may act on.
@@ -101,8 +112,9 @@ It is a place for what a later build can lose and rebuild, not for what a restor
 finds their pairs in no reader, `TestAnXattrUnderArkIsAnXattrLikeAnyOther` pins that no xattr
 name is reserved.
 
-`TestAFeatureRequiredToWrite` runs every exported method of `Repository` against a repository
-with a name in `required_to_write`, compares the stored objects before and after, and fails for
-a method the table does not classify. `TestEveryJSONObjectRefusesAKeyWithoutAField` pins that no
+`TestAFeatureRequiredToWrite` and `TestAFeatureRequiredToRemove` run every exported method of
+`Repository` against a repository with a name in `required_to_write` or `required_to_remove`,
+compare the stored objects before and after each refused or reading one, and fail for a method
+the table does not classify. `TestEveryJSONObjectRefusesAKeyWithoutAField` pins that no
 JSON object of the format passes over a key, `TestManifestNamesItsWriter` the writer of a backup
 and of an import and a manifest without the key.

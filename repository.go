@@ -91,6 +91,7 @@ type Repository struct {
 	id      string         // repository id from the config object
 	key     *masterKey     // unsealed from the key file Open matched
 	keyName string         // name of that key file
+	kdf     kdfParams      // argon2id parameters of that key file, zero for none
 	chunker chunker.Config // chunker parameters of the config, keyed from key
 
 	// prefetchBytes is the floor of the restore prefetch budget, zero for the
@@ -159,8 +160,11 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		return nil, err
 	}
 
+	if err := checkConfigVersion(data); err != nil {
+		return nil, err
+	}
 	codec := newObjectCodec()
-	key, keyName, err := loadMasterKey(ctx, b, codec, data, pw)
+	key, keyName, kdf, err := loadMasterKey(ctx, b, codec, data, pw)
 	if err != nil {
 		codec.Close()
 		return nil, err
@@ -190,6 +194,7 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		id:          rc.ID,
 		key:         key,
 		keyName:     keyName,
+		kdf:         kdf,
 		chunker:     cc,
 	}, nil
 }
@@ -211,7 +216,7 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 	if err := pw.validate(); err != nil {
 		return err
 	}
-	ctx, lock, err := r.acquire(ctx, true, true)
+	ctx, lock, err := r.acquire(ctx, true, accessWrite)
 	if err != nil {
 		return err
 	}
@@ -245,7 +250,8 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 				runs, maxKDFRuns)
 		}
 	}
-	name, err := putKeyFile(ctx, r.backend, r.codec, r.key, pw)
+	kdf := r.newKDF()
+	name, err := putKeyFileWith(ctx, r.backend, r.codec, r.key, pw, kdf)
 	if err != nil {
 		return err
 	}
@@ -266,6 +272,10 @@ func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
 		)
 	}
 	r.keyName = name
+	if pw.none {
+		kdf = kdfParams{}
+	}
+	r.kdf = kdf
 	return nil
 }
 
@@ -294,8 +304,11 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 	if err := checkBackupLabels(meta.Labels, o.labels); err != nil {
 		return nil, err
 	}
+	if err := backupManifest(meta, *o).checkFits(); err != nil {
+		return nil, fmt.Errorf("backup: %w", err)
+	}
 
-	ctx, lock, err := r.acquire(ctx, false, true)
+	ctx, lock, err := r.acquire(ctx, false, accessWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +338,7 @@ func (r *Repository) Restore(
 	sink Sink,
 	opts ...RestoreOption,
 ) (*RestoreResult, error) {
-	ctx, lock, err := r.acquire(ctx, false, false)
+	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +519,7 @@ func (r *Repository) Forget(
 	progress := r.observer(OperationForget, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, !cfg.dryRun, !cfg.dryRun)
+	ctx, lock, err := r.acquire(ctx, !cfg.dryRun, removeUnless(cfg.dryRun))
 	if err != nil {
 		return nil, err
 	}
@@ -592,7 +605,7 @@ func (r *Repository) forgetNamed(ctx context.Context, filter SnapshotFilter) (*F
 			continue
 		}
 		m, err := r.loadManifest(ctx, full)
-		if errors.Is(err, ErrCorruptManifest) || errors.Is(err, errManifestUndecodable) {
+		if errors.Is(err, ErrCorruptManifest) || errors.Is(err, errManifestUndecodable) || errors.Is(err, errTooLarge) {
 			result.Remove = append(result.Remove, &Snapshot{ID: full})
 			continue
 		}
@@ -638,7 +651,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 	progress := r.observer(OperationPrune, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, true, !cfg.dryRun)
+	ctx, lock, err := r.acquire(ctx, true, removeUnless(cfg.dryRun))
 	if err != nil {
 		return nil, err
 	}
@@ -667,7 +680,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 // index could locate, except for the blobs a pack that opens holds as well:
 // those are read from there.
 func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, error) {
-	ctx, lock, err := r.acquire(ctx, true, true)
+	ctx, lock, err := r.acquire(ctx, true, accessRemove)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +693,7 @@ func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, err
 // format, which carries each mtime to the nanosecond. snapshotID
 // is a full snapshot ID or a unique prefix.
 func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer) error {
-	ctx, lock, err := r.acquire(ctx, false, false)
+	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err
 	}
@@ -697,7 +710,7 @@ func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Wri
 // It fails when the snapshot the archive names is already in the
 // repository, so an import never replaces a snapshot.
 func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, error) {
-	ctx, lock, err := r.acquire(ctx, false, true)
+	ctx, lock, err := r.acquire(ctx, false, accessWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -716,7 +729,7 @@ func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*Verify
 	progress := r.observer(OperationVerify, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, false, false)
+	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return nil, err
 	}
@@ -762,7 +775,7 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	progress := r.observer(OperationCheck, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
-	ctx, lock, err := r.acquire(ctx, false, false)
+	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return nil, err
 	}
@@ -788,7 +801,7 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	result := &CheckResult{SnapshotsChecked: len(ids)}
 	for _, name := range unreadable {
 		result.Warnings = append(result.Warnings,
-			fmt.Sprintf("lock %s does not open and is ignored, Unlock with WithForce removes it", name))
+			fmt.Sprintf("lock %s does not open and is ignored, Unlock with WithForce removes it unless a feature this build does not know refuses that", name))
 	}
 	if l, ok := r.backend.(Leftovers); ok {
 		locks := LockFile.String() + "/"
@@ -883,7 +896,7 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 // entry carries the plain path a Source yielded. A snapshot whose source
 // yielded its root directory starts with that entry, under the path "./".
 func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error) error {
-	ctx, lock, err := r.acquire(ctx, false, false)
+	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err
 	}

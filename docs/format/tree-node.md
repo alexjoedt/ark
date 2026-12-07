@@ -272,8 +272,12 @@ reader takes it for a root node.
 - uid, gid and device numbers have 32 bits. A backup that meets a larger uid or gid fails.
 - A time outside 1677-09-21 to 2262-04-11 is stored as the nearest bound. An mtime before it is
   stored as `-9223372036854775807`, one above the lowest value, which as mtime means no mtime.
-- A node is one blob, and the writer refuses a sealed blob of 4 GiB or more. A chunk ref takes
-  about 36 bytes, so with the default average chunk of 1 MiB a file can hold about 100 TiB.
+- A node is one blob, and the writer refuses a sealed blob of 4 GiB or more. The ceiling is per
+  directory: a node holds the chunk lists of every file of its directory. A chunk ref takes about
+  35 bytes, its 32-byte id and a length of about 3, so a directory holds about 122 million chunks,
+  which is about 117 TiB of content at the default average chunk of 1 MiB and about 1.8 TiB at
+  16 KiB. The ceiling falls with the
+  `avg` the repository was created with.
 - Chunk lists are stored inline. A file of 1 TiB has about a million chunks, so a backup that
   changes such a file, or another entry in its directory, stores a node of about 37 MB again.
 - A name, a target, an xattr and an extra pair have no limit of their own in the node.
@@ -283,8 +287,10 @@ reader takes it for a root node.
 A node has no reserved bytes and no optional fields beyond the three flags. What a later build
 stores for an entry and a restore may leave out goes into the [extra field](#extra-field), which
 a reader of version 1 keeps and passes over. Everything else changes the node in three ways, and
-a reader of version 1 refuses each with `ErrUnsupportedFormat` at the byte that carries it,
-before it reads what follows:
+a reader of version 1 refuses each with `ErrUnsupportedFormat` when it reaches the byte that
+carries it, and reads nothing after it. It reads front to back and answers with the first rule
+the input breaks, so a count the bytes can't hold, which the count rules refuse before any entry
+is read, and damage ahead of the byte, answer first with `ErrCorruptTree`:
 
 - A type byte above `0x07` is a new kind of entry. The fields of its type are the later build's
   to define.
@@ -323,10 +329,19 @@ decodes the node as before.
   no record of it, so an export and import loses it. A later backup by a version 1 build keeps
   the field of a regular file it takes unread from its parent snapshot, as it keeps the chunk
   list, and stores every other entry without it: a file it reads again, a directory, a link and a
-  device. The test is the one of the chunk list and looks at the content only, so the field
-  stays when no more than the mode, the owner or an xattr of the file changed, and a pair can't
-  count on matching them. The node of a directory with a lost field is then another node under another name. The
-  build reports neither loss: it prints no warning and counts none in the snapshot.
+  device. A file is taken unread when its size and modification time match the parent's, and
+  with a source that reports a change time and an inode, those match too. So a directory source
+  reads a file again, and the field goes, after a `chmod`, a `chown` or a `setxattr`, which move
+  the change time, and when the file was modified less than 2 seconds before the parent
+  snapshot's `created_at`, or later. A later build can count on the field only for a file that is taken unread, and
+  not on a file that kept its content. The node of a directory with a lost field is then
+  another node under another name. The build reports neither loss: it prints no warning and
+  counts none in the snapshot.
+
+- A blob that only a pair names is unreferenced to a prune of version 1: it marks the blobs of
+  the chunk list and the tree nodes it reaches, and no pair. A later build that names a blob in
+  a pair turns on a name in `required_to_remove` first, so that a build of version 1 runs no
+  prune, see [How version 1 grows](../format.md#how-version-1-grows).
 
 So the field holds only what a restore may leave out and a later build can do without or build
 again. What a restore must honour doesn't belong there: it takes a flag bit from bit 3 to bit 7

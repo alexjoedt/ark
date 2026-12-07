@@ -13,9 +13,26 @@ import (
 	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
+// backupManifest returns the manifest of a backup of meta with opts as it
+// starts: without the parent, the time, the root and the stats.
+func backupManifest(meta SourceMeta, opts backupOptions) *manifest {
+	return &manifest{
+		Version:    manifestVersion,
+		ID:         newSnapshotID(),
+		SourceName: meta.Name,
+		SourceType: meta.Type,
+		Labels:     mergeLabels(meta.Labels, opts.labels),
+		Excludes:   slices.Clone(meta.Excludes),
+		Tags:       opts.tags,
+		Host:       opts.host,
+		Comment:    opts.comment,
+	}
+}
+
 // runBackup executes the CDC backup pipeline by walking src and chunking
 // every regular file into the CAS. Returns the completed manifest and the
-// warnings of the entries that changed while the backup ran.
+// warnings: that no parent was found, when the lookup failed, then the
+// entries that changed while the backup ran.
 func (r *Repository) runBackup(
 	ctx context.Context, src Source, meta SourceMeta, opts backupOptions, session *packSession,
 ) (*manifest, []error, error) {
@@ -23,11 +40,14 @@ func (r *Repository) runBackup(
 
 	logger := r.logger.With("component", "backup", "source", meta.Name, "host", opts.host)
 	parentID := opts.parent
+	var lookupWarning []error
 	if parentID == "" {
 		var err error
 		parentID, err = r.latestSnapshotID(ctx, seriesKey{meta.Type, meta.Name, opts.host})
 		if err != nil {
 			logger.WarnContext(ctx, "failed to resolve the parent snapshot", "error", err)
+			lookupWarning = []error{fmt.Errorf(
+				"no parent snapshot, so every file is read again and the snapshot has no parent: %w", err)}
 		}
 	}
 
@@ -42,19 +62,8 @@ func (r *Repository) runBackup(
 	if opts.timeSet {
 		createdAt = opts.time
 	}
-	m := &manifest{
-		Version:    manifestVersion,
-		ID:         newSnapshotID(),
-		ParentID:   parentID,
-		CreatedAt:  createdAt,
-		SourceName: meta.Name,
-		SourceType: meta.Type,
-		Labels:     mergeLabels(meta.Labels, opts.labels),
-		Excludes:   slices.Clone(meta.Excludes),
-		Tags:       opts.tags,
-		Host:       opts.host,
-		Comment:    opts.comment,
-	}
+	m := backupManifest(meta, opts)
+	m.ParentID, m.CreatedAt = parentID, createdAt
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -262,6 +271,7 @@ func (r *Repository) runBackup(
 	}
 	// After checkReused, which numbers the entries as the walk appended them.
 	scannedEntries, warnings := dropChanged(scannedEntries, changes)
+	warnings = append(lookupWarning, warnings...)
 	stats.Warnings = int64(len(warnings))
 	for i := range scannedEntries {
 		fe := &scannedEntries[i]

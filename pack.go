@@ -297,6 +297,10 @@ func newPackWriter(
 	}
 }
 
+// sealedBlobFits reports whether n bytes can be a sealed blob of a pack: at
+// least a seal, and a length the table records in 4 bytes.
+func sealedBlobFits(n int64) bool { return n >= sealOverhead && n <= math.MaxUint32 }
+
 // take puts a token into sem and fails without one once ctx ends, also when
 // ctx had ended before the call.
 func take(ctx context.Context, sem chan struct{}) error {
@@ -329,7 +333,7 @@ func (w *packWriter) add(ctx context.Context, name string, sealed []byte) error 
 	if !ok {
 		return fmt.Errorf("ark: invalid %s name %q", w.space.blobs, name)
 	}
-	if len(sealed) < sealOverhead || uint64(len(sealed)) > math.MaxUint32 {
+	if !sealedBlobFits(int64(len(sealed))) {
 		return fmt.Errorf("ark: %s object %s is no sealed blob a pack holds: %d bytes",
 			w.space.blobs, name, len(sealed))
 	}

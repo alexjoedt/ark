@@ -288,22 +288,31 @@ func TestKeyFileDoesNotOpenElsewhere(t *testing.T) {
 	})
 }
 
+// argonKey is a version 2 key file with a valid 16-byte salt and the given
+// JSON numbers, so that only the numbers can refuse it.
+func argonKey(time, memory, threads string) string {
+	return `{"version":2,"kdf":"argon2id","time":` + time + `,"memory":` + memory + `,"threads":` + threads +
+		`,"salt":"00000000000000000000000000000000","key":"00"}`
+}
+
 func TestOpenRejectsUnknownKeyFiles(t *testing.T) {
 	cases := map[string]string{
-		"future version":  `{"version":3,"kdf":"none","key":"00"}`,
-		"earlier version": `{"version":1,"kdf":"none","key":"00"}`,
-		"unknown kdf":     `{"version":2,"kdf":"scrypt","key":"00"}`,
-		"zero time":       `{"version":2,"kdf":"argon2id","time":0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"huge memory":     `{"version":2,"kdf":"argon2id","time":1,"memory":4294967295,"threads":1,"salt":"00","key":"00"}`,
-		"too much time":   `{"version":2,"kdf":"argon2id","time":17,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"too much memory": `{"version":2,"kdf":"argon2id","time":1,"memory":1048577,"threads":1,"salt":"00","key":"00"}`,
-		"not json":        `not a key file`,
+		"future version":        `{"version":3,"kdf":"none","key":"00"}`,
+		"earlier version":       `{"version":1,"kdf":"none","key":"00"}`,
+		"unknown kdf":           `{"version":2,"kdf":"scrypt","key":"00"}`,
+		"zero time":             argonKey("0", "64", "1"),
+		"huge memory":           argonKey("1", "4294967295", "1"),
+		"too much time":         argonKey("17", "64", "1"),
+		"too much memory":       argonKey("1", "1048577", "1"),
+		"below 8 KiB a thread":  argonKey("1", "31", "4"),
+		"below 8 KiB 8 threads": argonKey("1", "63", "8"),
+		"not json":              `not a key file`,
 		// 2^32 + 2: version 2 to a reader that keeps the low 32 bits.
 		"version beyond 32 bits":  `{"version":4294967298,"kdf":"none","key":"00"}`,
 		"version with a fraction": `{"version":2.0,"kdf":"none","key":"00"}`,
-		"time with an exponent":   `{"version":2,"kdf":"argon2id","time":1e0,"memory":64,"threads":1,"salt":"00","key":"00"}`,
-		"negative memory":         `{"version":2,"kdf":"argon2id","time":1,"memory":-64,"threads":1,"salt":"00","key":"00"}`,
-		"threads beyond 8 bits":   `{"version":2,"kdf":"argon2id","time":1,"memory":4096,"threads":257,"salt":"00","key":"00"}`,
+		"time with an exponent":   argonKey("1e0", "64", "1"),
+		"negative memory":         argonKey("1", "-64", "1"),
+		"threads beyond 8 bits":   argonKey("1", "4096", "257"),
 		"unknown key":             `{"version":2,"kdf":"none","key":"00","later":true}`,
 	}
 	for name, body := range cases {
@@ -443,6 +452,9 @@ var unreadKeyFiles = []string{
 	`{"version":2,"kdf":"scrypt","key":"00"}`,
 	`{"version":3,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00","key":"00"}`,
 	`{"version":2,"kdf":"none","key":"00","later":true}`,
+	`{"version":2,"kdf":"none","time":99,"threads":0,"salt":"zz","key":"00"}`,
+	`{"version":2,"kdf":"argon2id","time":1,"memory":64,"threads":1,"salt":"00000000000000000000000000000000","key":"` +
+		strings.Repeat("00", 486) + `"}`,
 }
 
 // keyRepo returns a repository whose own key file is not listed yet, with
@@ -509,9 +521,10 @@ func TestOpenRunsTheKDFForAtMostTwentyKeyFiles(t *testing.T) {
 		}
 		b := &readBackend{Backend: keys}
 		_, err := ark.Open(ctx, b, pw)
+		leftOut := fmt.Sprintf("left out: %d", len(unreadKeyFiles)+1)
 		if !errors.Is(err, ark.ErrWrongPassword) || !strings.Contains(err.Error(), "first 20 key files") ||
-			!strings.Contains(err.Error(), "left out: 4") || !strings.Contains(err.Error(), "passed over: 20") {
-			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap, 4 left out and 20 passed over", err)
+			!strings.Contains(err.Error(), leftOut) || !strings.Contains(err.Error(), "passed over: 20") {
+			t.Fatalf("Open = %v, want ErrWrongPassword naming the cap, the rest left out and 20 passed over", err)
 		}
 		var keyReads int
 		for _, h := range b.reads {

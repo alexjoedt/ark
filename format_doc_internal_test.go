@@ -150,7 +150,7 @@ func TestJSONObjectsStoreTimesInUTC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	_, lock, err := repo.acquire(ctx, false, true)
+	_, lock, err := repo.acquire(ctx, false, accessWrite)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
@@ -298,14 +298,21 @@ func TestReadersKeepNoZone(t *testing.T) {
 // next heading of the same or a higher level outside a fenced code block.
 func formatSection(t *testing.T, heading string) string {
 	t.Helper()
-	data, err := os.ReadFile("docs/format.md")
+	return pageSection(t, "docs/format.md", heading)
+}
+
+// pageSection returns the part of the docs page under heading, as
+// formatSection does for the format page.
+func pageSection(t *testing.T, page, heading string) string {
+	t.Helper()
+	data, err := os.ReadFile(page)
 	if err != nil {
-		t.Fatalf("read docs/format.md: %v", err)
+		t.Fatalf("read %s: %v", page, err)
 	}
 	level := heading[:strings.IndexByte(heading, ' ')+1]
 	_, rest, ok := strings.Cut(string(data), "\n"+heading+"\n")
 	if !ok {
-		t.Fatalf("docs/format.md has no heading %q", heading)
+		t.Fatalf("%s has no heading %q", page, heading)
 	}
 	fenced := false
 	for i := 0; i < len(rest); {
@@ -338,6 +345,23 @@ func TestFormatPagePinsTheLockTimings(t *testing.T) {
 		"first backoff":      lockBackoffFloor,
 		"longest backoff":    lockBackoffMax,
 		"release timeout":    lockDropTimeout,
+	}
+	// A timing is a promise to the hosts that share a repository: code and
+	// page change together only on purpose, so the values stand here too.
+	literal := map[string]time.Duration{
+		"settle delay":       200 * time.Millisecond,
+		"refresh interval":   5 * time.Minute,
+		"self-timeout":       22*time.Minute + 30*time.Second,
+		"self-timeout check": time.Second,
+		"stale age":          30 * time.Minute,
+		"first backoff":      500 * time.Millisecond,
+		"longest backoff":    8 * time.Second,
+		"release timeout":    time.Minute,
+	}
+	for name, d := range want {
+		if literal[name] != d {
+			t.Errorf("Lock protocol: %s is %s in lock.go, the format fixes %s", name, d, literal[name])
+		}
 	}
 	section := formatSection(t, "## Lock protocol")
 	got := map[string]string{}
@@ -429,13 +453,18 @@ func editJSON(t *testing.T, data []byte, change func(map[string]json.RawMessage)
 const (
 	rowKDF = "with `argon2id`, a `time`, `memory`, " +
 		"or `threads` outside the range its row gives, or a `salt` that isn't 16 bytes in lowercase hex"
-	rowChunker = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
+	rowNoneKDF  = "with `none`, a `time`, `memory`, `threads`, or `salt`"
+	rowKeyLen   = "a `key` of more than 970 characters"
+	rowConfigID = "an `id` that isn't 64 lowercase hex characters"
+	rowChunker  = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
 		"an `avg` above `max`, or an `avg` that isn't a power of two"
 	rowMasterKey = "a master key whose `data_key`, `id_key`, " +
 		"or `chunker_seed` is missing or 64 zeros, or whose `repository_id` is empty"
 	rowVersion  = "a `version` from 0 to 4294967295 other than 1"
 	rowKeyFile  = "a `version` from 0 to 4294967295 other than 2"
 	rowPlainCap = "a config, key file, or `features` object above 65536 bytes as stored"
+	rowMaximum  = "a lock above 65536 bytes, a manifest above 1048576 bytes, " +
+		"or an index object above 67108864 bytes, stored or decompressed"
 	rowLaterKey = "a key the reader has no field for"
 	rowRoots    = "both `root` and `root_tree`, or neither"
 )
@@ -537,6 +566,43 @@ var formatRefusals = []struct {
 		},
 	},
 	{
+		"key file with kdf none and a time",
+		rowNoneKDF,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Time = 99 })
+		},
+	},
+	{
+		"key file with kdf none and a salt",
+		rowNoneKDF,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Salt = "zz" })
+		},
+	},
+	{
+		"key file with a key of 971 characters",
+		rowKeyLen,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Key = strings.Repeat("0", maxKeyHex+1) })
+		},
+	},
+	{
+		"config with an id in upper case",
+		rowConfigID,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.ID = strings.ToUpper(c.ID) })
+			return openRefused(r)
+		},
+	},
+	{
+		"config with an id of 31 bytes",
+		rowConfigID,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			rebindConfig(t, r.backend, func(c *repositoryConfig) { c.ID = c.ID[:repoIDBytes*2-2] })
+			return openRefused(r)
+		},
+	},
+	{
 		"chunker max above its range",
 		rowChunker,
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
@@ -594,6 +660,42 @@ var formatRefusals = []struct {
 			out[0] = formatRaw
 			putObject(t, r.backend, h, sealPayload((*[32]byte)(&r.key.DataKey), objectAAD(h), out))
 			return openRefused(r)
+		},
+	},
+	{
+		"manifest of 1048577 bytes as stored",
+		rowMaximum,
+		func(t *testing.T, r *Repository, id SnapshotID, _ []byte) error {
+			putObject(t, r.backend, Handle{Type: SnapshotFile, Name: string(id)}, make([]byte, maxManifestObject+1))
+			return loadRefused(r, id)
+		},
+	},
+	{
+		"manifest of 1048577 bytes decompressed",
+		rowMaximum,
+		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
+			sealLarge(t, r, Handle{Type: SnapshotFile, Name: string(id)}, m, maxManifestObject)
+			return loadRefused(r, id)
+		},
+	},
+	{
+		"lock of 65537 bytes decompressed",
+		rowMaximum,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			name := strings.Repeat("0", 26)
+			sealLarge(t, r, Handle{Type: LockFile, Name: name}, []byte(`{}`), maxLockObject)
+			_, err := r.loadLock(context.Background(), name)
+			return err
+		},
+	},
+	{
+		"index object of 67108865 bytes decompressed",
+		rowMaximum,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			chunks, _ := r.stores()
+			h := Handle{Type: DataIndexFile, Name: strings.Repeat("ab", 32)}
+			sealLarge(t, r, h, nil, maxIndexObject)
+			return chunks.index.read(context.Background(), h.Name, &indexTable{})
 		},
 	},
 	{
@@ -664,6 +766,20 @@ var formatRefusals = []struct {
 		},
 	},
 	{
+		"feature required to remove, at a prune",
+		"a name in `required_to_remove`, in an operation that removes",
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			putFeatures(t, r.backend, `{"required":[],"required_to_remove":["later"]}`)
+			again, err := Open(context.Background(), r.backend, NoPassword())
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer again.Close()
+			_, err = again.Prune(context.Background())
+			return err
+		},
+	},
+	{
 		"manifest under a name that is no ID",
 		"a name that isn't 32 lowercase hex characters",
 		func(t *testing.T, r *Repository, id SnapshotID, m []byte) error {
@@ -690,10 +806,23 @@ var formatRefusals = []struct {
 	},
 }
 
-// padPastPlainCap pads a JSON object with whitespace past maxPlainObject, so
-// that only the size cap refuses it.
+// padPastPlainCap pads a JSON object with whitespace past the 64 KiB the
+// format page gives, as a literal so that a changed maxPlainObject is caught,
+// so that only the size cap refuses it.
 func padPastPlainCap(data []byte) []byte {
-	return append(data, bytes.Repeat([]byte(" "), maxPlainObject+1)...)
+	return append(data, bytes.Repeat([]byte(" "), 64<<10+1)...)
+}
+
+// sealLarge stores under h, sealed as zstd, data padded with whitespace to one
+// byte above limit: the stored object is far smaller.
+func sealLarge(t *testing.T, r *Repository, h Handle, data []byte, limit int) {
+	t.Helper()
+	data = append(data, bytes.Repeat([]byte(" "), limit+1-len(data))...)
+	obj := r.codec.seal((*[32]byte)(&r.key.DataKey), objectAAD(h), data)
+	if obj[0] != formatZstd || len(obj) > limit {
+		t.Fatalf("sealed %d bytes under 0x%02x, want a zstd object under %d", len(obj), obj[0], limit)
+	}
+	putObject(t, r.backend, h, obj)
 }
 
 func openRefused(r *Repository) error {

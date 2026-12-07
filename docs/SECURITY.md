@@ -76,13 +76,28 @@ writer, every accepted risk included.
   16-byte random salt: time 3, memory 64 MiB, 4 threads. Its plaintext is version, kdf, the three
   parameters, salt and the sealed key, with no hostname or username, unlike restic's key files:
   `TestInitWritesOneKeyFile`, `TestEveryFlippedKeyFileByteFailsOpen`.
-- Open refuses a key file asking for more than time 16 or 1 GiB of memory, reads at most 64 KiB of a
+- Open refuses a key file asking for more than time 16, 255 threads or 1 GiB of memory, or for less
+  than 8 KiB of memory per thread, reads at most 64 KiB of a
   key file, the config or the features object, reads at most 1000 key files and runs argon2id for at
   most 20 of them, so a forged key file cannot make it allocate or spin without bound. A key file it
   does not read costs no run, so such files cannot use up the 20:
   `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
   `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
   `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
+  These bounds are permanent. A key file at them costs one run of 1 GiB and tens of seconds, and
+  20 such files a delay of minutes, never a lockout (ADR 0047).
+- `key passwd` writes, per parameter, the larger of the key file that opened the repository and the
+  defaults: `TestChangePasswordKeepsRaisedKDFParameters`.
+- No planted object makes a reader allocate without bound: it reads at most 64 KiB of a lock, 1 MiB
+  of a manifest and 64 MiB of an index object, refuses one stored larger before it checks the tag
+  and one that decompresses larger once the decoder passes the maximum, and never reads the
+  lost-pack marker, only asks whether it exists. A forget by id removes a manifest stored larger.
+  A writer stores none larger, and a backup or an import refuses a manifest too large before it
+  stores a file:
+  `TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum`, `TestLostPackMarkerIsNeverRead`,
+  `TestForgetRemovesAnOversizedManifest`, `TestWriterKeepsLocksAndManifestsUnderTheirMaximum`,
+  `TestIndexWriterStaysUnderTheMaximum`, `TestBackupOfAnOversizedManifestFailsBeforeItReadsAFile`,
+  `TestImportOfAnOversizedManifestFailsBeforeItStoresAFile`.
 - The config is plain JSON (version, id, created_at, chunker), authenticated through
   `config_hash`: `TestConfigHoldsOnlyItsPlaintextFields`, `TestTamperedConfigIsRejected`.
 
@@ -192,9 +207,11 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - Object sizes and counts per namespace show: the size of every pack and index object, and with the
   index sizes the number of chunks and trees. A sealed chunk is 41 bytes plus its zstd frame under
   format byte `0x02`, or plus its plain length under `0x03`, and a pack is its sealed chunks plus a
-  sealed table, so the stored bytes show, while the boundaries between the blobs of a pack do not,
-  they sit in the sealed table. A stored lost-pack marker shows that an index load found a data
-  pack missing or a data index object that does not open: `TestListingRevealsCountsAndSizes`.
+  sealed table, so the stored bytes show, while the boundaries between the blobs of a pack do not
+  at rest, they sit in the sealed table. A host that sees the range reads of a restore or a backup
+  sees the offset and length of every blob it is asked for, which are those boundaries. A stored
+  lost-pack marker shows that an index load found a data pack missing or a data index object that
+  does not open: `TestListingRevealsCountsAndSizes`.
 - The format byte is plaintext. For a single object, a key file's `key` field, and the first blob
   and the table of a pack it shows whether the content compressed, and an object stored raw is its
   exact plain length plus 41 bytes. The format bytes of the other blobs of a pack sit at offsets
@@ -210,6 +227,9 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - A planted key file without a password opens only if the user switches to `--insecure-no-password`
   after `ErrNotPasswordProtected`, whose message says to do so only if the user created the
   repository that way or removed its password: `TestNotPasswordProtectedErrorWarnsAboutPlantedKeyFiles`.
+- Removing `config/features` lifts every requirement, since a build of version 1 can't tell a
+  repository that never had it from one that lost it. Whoever can delete objects can already delete
+  the data: `TestOpenAndBackupBesideARemovedFeaturesObject`.
 - Lock names carry the millisecond they were created: `TestLockNamesCarryTheirTime`.
 - `ARK_PASSWORD` and `ARK_NEW_PASSWORD` are visible to every process of the same user;
   `--password-file` and `--new-password-file` are the safer inputs: `TestNoPasswordFlag`.

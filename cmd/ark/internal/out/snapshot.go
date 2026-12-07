@@ -44,8 +44,9 @@ func NewSnapshot(s *ark.Snapshot) Snapshot {
 	}
 }
 
-// Backup is the JSON shape of a backup result: the snapshot and the entries
-// that changed while it ran. Warnings is never null.
+// Backup is the JSON shape of a backup result: the snapshot and its
+// warnings, that no parent was found when a manifest refused or could not be
+// read, then the entries that changed while it ran. Warnings is never null.
 type Backup struct {
 	Snapshot
 	Warnings []string `json:"warnings"`
