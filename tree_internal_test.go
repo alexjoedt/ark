@@ -238,6 +238,29 @@ func TestMarshalTreeNodeStoresTheBinaryNode(t *testing.T) {
 	}
 }
 
+// TestMarshalTreeNodeRefusesANodeOverTheBlobLimit: a node too long for a pack
+// is refused when it is encoded, with the directory and the limit named.
+func TestMarshalTreeNodeRefusesANodeOverTheBlobLimit(t *testing.T) {
+	entries := []fileEntry{{Path: "d/f", Type: FileTypeRegular}}
+	data, err := marshalTreeNode("d", entries, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxSealedBlob
+	t.Cleanup(func() { maxSealedBlob = old })
+
+	maxSealedBlob = int64(len(data)) + sealOverhead
+	if _, err := marshalTreeNode("d", entries, nil); err != nil {
+		t.Fatalf("a node that just fits: %v", err)
+	}
+	maxSealedBlob--
+	_, err = marshalTreeNode("d", entries, nil)
+	want := fmt.Sprintf("over the limit of %d bytes", len(data)-1)
+	if err == nil || !strings.Contains(err.Error(), `directory "d"`) || !strings.Contains(err.Error(), want) {
+		t.Errorf("marshalTreeNode = %v, want an error naming directory d and %q", err, want)
+	}
+}
+
 // TestMarshalTreeNodeRefusesANameTwice: a node holds a name once, whatever
 // the two entries are, and the error names the path.
 func TestMarshalTreeNodeRefusesANameTwice(t *testing.T) {

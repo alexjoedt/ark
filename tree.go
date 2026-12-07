@@ -119,7 +119,9 @@ func (e treeEntry) fileInfo(path string) FileInfo {
 // bytes buildTree stores and the input of the node's name. Sorting here rather
 // than at every call site keeps the canonical form an invariant of the write
 // path. Two children of one name are an error: a node holds a name once, and
-// leaving one of them out would drop an entry the source yielded.
+// leaving one of them out would drop an entry the source yielded. A node too
+// long to be stored as one blob is refused here, naming dir, rather than by
+// the pack writer, which knows no directory.
 func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string) ([]byte, error) {
 	node := treeNode{Entries: make([]treeEntry, 0, len(children))}
 	for _, child := range children {
@@ -138,6 +140,10 @@ func marshalTreeNode(dir string, children []fileEntry, hashes map[string]string)
 	data, err := encodeTreeNode(&node)
 	if err != nil {
 		return nil, fmt.Errorf("tree: directory %q: %w", dir, err)
+	}
+	if !sealedBlobFits(int64(len(data)) + sealOverhead) {
+		return nil, fmt.Errorf("tree: directory %q: its node is %d bytes, over the limit of %d bytes for a stored blob",
+			dir, len(data), maxSealedBlob-sealOverhead)
 	}
 	return data, nil
 }
