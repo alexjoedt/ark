@@ -110,7 +110,7 @@ func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *mast
 	if err != nil {
 		return featureGate{}, err
 	}
-	data, err := codec.open((*[32]byte)(&key.DataKey), objectAAD(h), obj)
+	data, err := codec.openCapped((*[32]byte)(&key.DataKey), objectAAD(h), obj, maxPlainObject)
 	if errors.Is(err, errSealBroken) {
 		return featureGate{}, fmt.Errorf("%w: features: %w", ErrCorruptConfig, err)
 	}

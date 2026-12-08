@@ -105,7 +105,11 @@ func newObjectCodec() *objectCodec {
 	enc, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	dec, _ := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxZstdWindow))
 	c := &objectCodec{enc: enc, dec: dec, capped: map[int]*zstd.Decoder{}}
+	limits := []int{maxPlainObject}
 	for _, limit := range objectMaxima {
+		limits = append(limits, limit)
+	}
+	for _, limit := range limits {
 		if c.capped[limit] == nil {
 			c.capped[limit], _ = zstd.NewReader(nil,
 				zstd.WithDecoderMaxWindow(maxZstdWindow),

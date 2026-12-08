@@ -458,10 +458,11 @@ const (
 	rowConfigID = "an `id` that isn't 64 lowercase hex characters"
 	rowChunker  = "a `chunker` size outside the range its row gives, a `min` above `avg`, " +
 		"an `avg` above `max`, or an `avg` that isn't a power of two"
-	rowVersion  = "a `version` from 0 to 4294967295 other than 1"
-	rowKeyFile  = "a `version` from 0 to 4294967295 other than 2"
-	rowPlainCap = "a config, key file, or `features` object above 65536 bytes as stored"
-	rowMaximum  = "a lock above 65536 bytes, a manifest above 1048576 bytes, " +
+	rowVersion              = "a `version` from 0 to 4294967295 other than 1"
+	rowKeyFile              = "a `version` from 0 to 4294967295 other than 2"
+	rowPlainCap             = "a config, key file, or `features` object above 65536 bytes as stored"
+	rowFeaturesDecompressed = "a `features` object above 65536 bytes decompressed"
+	rowMaximum              = "a lock above 65536 bytes, a manifest above 1048576 bytes, " +
 		"or an index object above 67108864 bytes, stored or decompressed"
 	rowLaterKey = "a key the reader has no field for"
 	rowRoots    = "both `root` and `root_tree`, or neither"
@@ -657,6 +658,14 @@ var formatRefusals = []struct {
 			out := append(make([]byte, 1+chacha20poly1305.NonceSizeX), padPastPlainCap([]byte(`{"required":[]}`))...)
 			out[0] = formatRaw
 			putObject(t, r.backend, h, sealPayload((*[32]byte)(&r.key.DataKey), objectAAD(h), out))
+			return openRefused(r)
+		},
+	},
+	{
+		"features of 65537 bytes decompressed",
+		rowFeaturesDecompressed,
+		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
+			sealLarge(t, r, Handle{Type: ConfigFile, Name: featuresName}, []byte(`{"required":[]}`), maxPlainObject)
 			return openRefused(r)
 		},
 	},

@@ -156,7 +156,8 @@ decompressed content alike:
 
 | Object | Maximum, bytes |
 |---|---|
-| config, key file, `features` | 65536, as stored |
+| config, key file | 65536, as stored |
+| `features` | 65536, stored or decompressed |
 | lock | 65536 |
 | manifest | 1048576 |
 | index object | 67108864 |
@@ -293,6 +294,7 @@ such an object and never reports it as damaged.
 | an `id` that isn't 64 lowercase hex characters | config |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
+| a `features` object above 65536 bytes decompressed | features |
 | a lock above 65536 bytes, a manifest above 1048576 bytes, or an index object above 67108864 bytes, stored or decompressed | lock, manifest, index object |
 | more than 1000 objects in `keys/` | repository |
 | no object in `keys/` | repository |
