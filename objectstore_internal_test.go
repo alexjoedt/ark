@@ -232,16 +232,43 @@ func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 			content := bytes.Repeat([]byte("x"), 100)
 			got, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, content)), limit)
 			if err != nil || !bytes.Equal(got, content) {
-				t.Errorf("limit %d, window %s: open returned %d bytes and %v, want the content", limit, name, len(got), err)
+				t.Errorf(
+					"limit %d, window %s: open returned %d bytes and %v, want the content",
+					limit,
+					name,
+					len(got),
+					err,
+				)
 			}
 		}
-		if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd16M, []byte("x"))), limit); !errors.Is(err, ErrUnsupportedFormat) {
+		if _, err := codec.openCapped(
+			key,
+			"x/x",
+			seal(zstdRawFrame(wd16M, []byte("x"))),
+			limit,
+		); !errors.Is(
+			err,
+			ErrUnsupportedFormat,
+		) {
 			t.Errorf("limit %d, window 16 MiB: open returned %v, want ErrUnsupportedFormat", limit, err)
 		}
 		over := bytes.Repeat([]byte("x"), limit+1)
 		for name, wd := range map[string]byte{"128 KiB": wd128K, "8 MiB": wd8M} {
-			if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, over)), limit); !errors.Is(err, ErrUnsupportedFormat) {
-				t.Errorf("limit %d, over its maximum, window %s: open returned %v, want ErrUnsupportedFormat", limit, name, err)
+			if _, err := codec.openCapped(
+				key,
+				"x/x",
+				seal(zstdRawFrame(wd, over)),
+				limit,
+			); !errors.Is(
+				err,
+				ErrUnsupportedFormat,
+			) {
+				t.Errorf(
+					"limit %d, over its maximum, window %s: open returned %v, want ErrUnsupportedFormat",
+					limit,
+					name,
+					err,
+				)
 			}
 		}
 	}

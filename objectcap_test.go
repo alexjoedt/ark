@@ -272,7 +272,11 @@ func TestSnapshotsByIDPassesOverAnOversizedManifestItDoesNotName(t *testing.T) {
 	b := arkmem.New()
 	repo, id := backupFixture(t, b)
 	bad := ark.SnapshotID(strings.Repeat("ab", 32))
-	if err := b.Put(ctx, ark.Handle{Type: ark.SnapshotFile, Name: string(bad)}, bytes.NewReader(make([]byte, 2<<20))); err != nil {
+	if err := b.Put(
+		ctx,
+		ark.Handle{Type: ark.SnapshotFile, Name: string(bad)},
+		bytes.NewReader(make([]byte, 2<<20)),
+	); err != nil {
 		t.Fatal(err)
 	}
 	got, err := repo.Snapshots(ctx, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}})

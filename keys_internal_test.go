@@ -283,8 +283,17 @@ func TestOpenTriesOnlyKeyFilesNamedLikeAWriterNamesThem(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(ctx, other, NoPassword()); !errors.Is(err, ErrUnsupportedFormat) || strings.Contains(err.Error(), "passed over") {
-			t.Errorf("name of %d characters: Open = %v, want ErrUnsupportedFormat for no key file, nothing passed over", len(name), err)
+		if _, err := Open(
+			ctx,
+			other,
+			NoPassword(),
+		); !errors.Is(err, ErrUnsupportedFormat) ||
+			strings.Contains(err.Error(), "passed over") {
+			t.Errorf(
+				"name of %d characters: Open = %v, want ErrUnsupportedFormat for no key file, nothing passed over",
+				len(name),
+				err,
+			)
 		}
 	}
 }
@@ -359,7 +368,12 @@ func TestKeyContentCapIs1024Bytes(t *testing.T) {
 		content := append(slices.Clone(blob), strings.Repeat(" ", n-len(blob))...)
 		sealed := codec.seal(&wrap, objectAAD(h), content)
 		if sealed[0] != formatZstd || len(sealed)*2 > maxKeyHex {
-			t.Fatalf("content of %d bytes sealed under 0x%02x to %d bytes, want a zstd frame within maxKeyHex", n, sealed[0], len(sealed))
+			t.Fatalf(
+				"content of %d bytes sealed under 0x%02x to %d bytes, want a zstd frame within maxKeyHex",
+				n,
+				sealed[0],
+				len(sealed),
+			)
 		}
 		kf.Key = hex.EncodeToString(sealed)
 		data, err := json.Marshal(kf)
