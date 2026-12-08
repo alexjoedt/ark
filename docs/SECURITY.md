@@ -243,13 +243,13 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
   files can build one whose tag verifies under up to 28 guessed passwords, 560 per Open with the
   20 argon2id runs. Open answers it like a wrong password, so the guesses show only in the time
   Open takes, which is out of scope: microseconds, or a few milliseconds when the planted key
-  frame declares a large window, which decodes up to 8 MiB before the 1024-byte cap stops it. A
-  planted key file that seals a usable master key under one guess still answers that guess, 20 per
-  Open. Each probe is a run that fails in front of the user while the genuine key file is out of reach, and the first key file that opens
-  wins: a planted one under the right guess, listed before the genuine one, makes the user write
-  under keys the attacker holds. A reader of the storage guesses
-  offline on the genuine key file without any of this:
-  `TestPlantedKeyFileFailsLikeAWrongPassword`.
+  frame declares a large window, which makes the decoder allocate up to 8 MiB before the 1024-byte
+  cap stops the decoding a block past it. A planted key file that seals a usable master key under
+  one guess still answers that guess, 20 per Open. Each probe is a run that fails in front of the
+  user while the genuine key file is out of reach, and the first key file that opens wins: a
+  planted one under the right guess, listed before the genuine one, makes the user write under keys
+  the attacker holds. A reader of the storage guesses offline on the genuine key file without any
+  of this: `TestPlantedKeyFileFailsLikeAWrongPassword`.
 - A planted key file without a password opens only if the user switches to `--insecure-no-password`
   after `ErrNotPasswordProtected`, whose message says to do so only if the user created the
   repository that way or removed its password: `TestNotPasswordProtectedErrorWarnsAboutPlantedKeyFiles`.

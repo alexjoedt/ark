@@ -43,7 +43,7 @@ A parent tree node whose blob doesn't open (`ErrCorruptTree` from its pack) is t
 backup fails with exit 5 before it stores anything, because a tree node is named by its content and
 the new snapshot would share the damaged node. The walk doesn't recompute the content hash of a node
 that opens; `ark check --read-packs` does. A node that opens but decodes badly can't be shared and
-warns with exit 7 like one of a later format. The refusal covers a
-damaged node anywhere in the parent's tree, also one the new tree can't reuse, and only the
-parent's tree: a backup reads no other snapshot's nodes, so it can still share a damaged node that
-only another snapshot reaches. `ark check --read-packs` finds that one.
+warns with exit 7 like one of a later format. The refusal covers a damaged node anywhere in the
+parent's tree, also one the new tree can't reuse, and only the parent's tree: a backup reads no
+other snapshot's nodes, so it can still share a damaged node that only another snapshot reaches.
+`ark check --read-packs` finds that one.

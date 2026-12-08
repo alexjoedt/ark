@@ -23,10 +23,10 @@ The bounds, from `keys.go`:
   associated data carries; a name of any other kind is passed over unread, so a key file cannot
   make the name longer or odder and the bound is the 1000 objects.
 - A `key` decompresses to at most 1024 bytes and a first frame that declares more is refused
-  before any decoding and any other stops being decoded once it passes that. A planted frame still
-  decodes up to its declared window first, at most 8 MiB: measured in process, 2 to 3 ms and an
-  allocation of that size, against 0.1 ms and 10 KiB on a wrong guess. Beside argon2id and the
-  process start that is invisible at the CLI.
+  before any decoding and any other stops being decoded once it passes that, a block at most past
+  it. A planted frame still costs the decoder an allocation of its declared window, at most 8 MiB:
+  measured in process, 2 to 3 ms and an allocation of that size, against 0.1 ms and 10 KiB on a
+  wrong guess. Beside argon2id and the process start that is invisible at the CLI.
 - The parameters are the attacker's, down to time 1 and 8 KiB, so the KDF costs them microseconds
   per guess. What slows the oracle is how often the user opens the repository.
 

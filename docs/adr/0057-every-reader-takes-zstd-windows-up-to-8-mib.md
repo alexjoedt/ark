@@ -29,5 +29,6 @@ object is held to the object's maximum separately: a frame that decodes to more 
 The page states one window bound for every object and drops the 512 MiB claim. The decoders of a
 lock, a manifest, `features` and the key stop once their output passes their maximum, a block at
 most past it, instead of at 8 MiB, so a frame is refused as soon as it holds more than its object
-may. Pinned by `TestCappedObjectsTakeEveryWindowUpTo8MiB` and
+may; a planted frame costs the decoder its declared window as an allocation, not that much decoding.
+Pinned by `TestCappedObjectsTakeEveryWindowUpTo8MiB` and
 `TestCodecRefusesAFrameThatAuthenticatesAndDoesNotDecode`.
