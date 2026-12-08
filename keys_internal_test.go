@@ -2,13 +2,18 @@ package ark
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 // productionKDF is defaultKDF before TestMain lowers it.
@@ -92,51 +97,94 @@ const wrongPassword = "ark: wrong password or no key file matches, or a key file
 
 // TestKeyThatSealsNoMasterKeyIsAWrongPassword: a tag that verifies over
 // something this build does not read as a master key fails Open exactly like
-// a tag that does not verify. An error of its own would tell whoever stored
-// the key file that the password is one it was sealed under.
+// a tag that does not verify, and so does a key that is no sealed object. An
+// error of its own would tell whoever stored the key file that the password
+// is one it was sealed under. The master key itself, sealed raw or as a zstd
+// frame, opens; under any other format byte the same frame does not.
 func TestKeyThatSealsNoMasterKeyIsAWrongPassword(t *testing.T) {
 	ctx := context.Background()
-	for name, tc := range map[string]struct {
-		blob   func([]byte) []byte
-		format byte
-	}{
-		"key of a later build":  {func([]byte) []byte { return []byte(`{"later":true}`) }, 0},
-		"value of another type": {func([]byte) []byte { return []byte(`{"created":1}`) }, 0},
-		"no JSON":               {func([]byte) []byte { return []byte("no master key") }, 0},
-		"unknown format byte":   {func(b []byte) []byte { return b }, 0x04},
-	} {
-		t.Run(name, func(t *testing.T) {
-			b := newStubBackend()
-			if err := Init(ctx, b, NoPassword()); err != nil {
-				t.Fatalf("Init: %v", err)
-			}
-			repo, err := Open(ctx, b, NoPassword())
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer repo.Close()
-			blob, err := json.Marshal(repo.key)
+	asJSON := func(edit func(*masterKey)) func(masterKey) []byte {
+		return func(mk masterKey) []byte {
+			edit(&mk)
+			data, err := json.Marshal(mk)
 			if err != nil {
 				t.Fatal(err)
 			}
-			resealMasterKey(t, b, repo, tc.blob(blob))
-			if tc.format != 0 {
-				h := Handle{Type: KeyFile, Name: repo.keyName}
-				kf, err := readKeyFile(ctx, b, h.Name)
-				if err != nil {
-					t.Fatalf("readKeyFile: %v", err)
-				}
-				sealed, _ := hex.DecodeString(kf.Key)
-				var wrap [32]byte
-				if sealed, err = retag(&wrap, objectAAD(h), sealed, tc.format); err != nil {
-					t.Fatalf("retag: %v", err)
-				}
-				kf.Key = hex.EncodeToString(sealed)
-				data, _ := json.Marshal(kf)
-				putObject(t, b, h, data)
-			}
+			return data
+		}
+	}
+	text := func(s string) func(masterKey) []byte { return func(masterKey) []byte { return []byte(s) } }
+	same := asJSON(func(*masterKey) {})
+	// The frame of one raw block, of a master key without a fraction of a
+	// second, so the key stays within the 970 characters of the header.
+	framed := func(mk masterKey) []byte {
+		mk.Created = mk.Created.Truncate(time.Second)
+		return zstdRawFrame(0x00, same(mk))
+	}
+	type sealed struct {
+		format  byte
+		payload func(masterKey) []byte
+		key     func(string) string
+	}
+	store := func(t *testing.T, tc sealed) *stubBackend {
+		t.Helper()
+		b := newStubBackend()
+		if err := Init(ctx, b, NoPassword()); err != nil {
+			t.Fatalf("Init: %v", err)
+		}
+		repo, err := Open(ctx, b, NoPassword())
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer repo.Close()
+		h := Handle{Type: KeyFile, Name: repo.keyName}
+		nonce := make([]byte, chacha20poly1305.NonceSizeX)
+		rand.Read(nonce)
+		var wrap [32]byte
+		obj := slices.Concat([]byte{tc.format}, nonce, tc.payload(*repo.key))
+		key := hex.EncodeToString(sealPayload(&wrap, objectAAD(h), obj))
+		if tc.key != nil {
+			key = tc.key(key)
+		}
+		data, err := json.Marshal(keyFile{Version: keyFileVersion, KDF: kdfNone, Key: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		putObject(t, b, h, data)
+		return b
+	}
 
-			_, err = Open(ctx, b, NoPassword())
+	t.Run("master key sealed raw", func(t *testing.T) {
+		repo, err := Open(ctx, store(t, sealed{formatRaw, same, nil}), NoPassword())
+		if err != nil {
+			t.Fatalf("Open = %v, want the repository", err)
+		}
+		repo.Close()
+	})
+	t.Run("master key as a zstd frame", func(t *testing.T) {
+		repo, err := Open(ctx, store(t, sealed{formatZstd, framed, nil}), NoPassword())
+		if err != nil {
+			t.Fatalf("Open = %v, want the repository", err)
+		}
+		repo.Close()
+	})
+	for name, tc := range map[string]sealed{
+		"key of a later build":       {formatRaw, text(`{"later":true}`), nil},
+		"value of another type":      {formatRaw, text(`{"created":1}`), nil},
+		"no JSON":                    {formatRaw, text("no master key"), nil},
+		"zero data_key":              {formatRaw, asJSON(func(mk *masterKey) { mk.DataKey = secretKey{} }), nil},
+		"zero id_key":                {formatRaw, asJSON(func(mk *masterKey) { mk.IDKey = secretKey{} }), nil},
+		"zero chunker_seed":          {formatRaw, asJSON(func(mk *masterKey) { mk.ChunkerSeed = secretKey{} }), nil},
+		"empty repository_id":        {formatRaw, asJSON(func(mk *masterKey) { mk.RepositoryID = "" }), nil},
+		"zstd byte over a non-frame": {formatZstd, same, nil},
+		"format byte 0x00":           {0x00, framed, nil},
+		"retired format byte 0x01":   {0x01, framed, nil},
+		"unknown format byte":        {0x04, framed, nil},
+		"key not hex":                {formatRaw, same, func(k string) string { return "zz" + k[2:] }},
+		"key cut short":              {formatRaw, same, func(k string) string { return k[:2*sealOverhead-2] }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Open(ctx, store(t, tc), NoPassword())
 			if !errors.Is(err, ErrWrongPassword) || err.Error() != wrongPassword {
 				t.Errorf("Open = %v, want %q", err, wrongPassword)
 			}
@@ -278,5 +326,42 @@ func TestKeyOfALargeFrameFailsLikeAWrongPassword(t *testing.T) {
 	putObject(t, b, h, data)
 	if _, err := Open(ctx, b, NoPassword()); !errors.Is(err, ErrWrongPassword) {
 		t.Errorf("Open = %v, want ErrWrongPassword", err)
+	}
+}
+
+// TestWidestKeyOfAWriterIs970Characters pins the key cap of the header to the
+// widest key a writer stores: the master key with a nine-digit fraction in
+// created, sealed raw. readKeyFile takes a key of 970 characters and refuses
+// one of 971 before any password is tried.
+func TestWidestKeyOfAWriterIs970Characters(t *testing.T) {
+	ctx := context.Background()
+	b := newStubBackend()
+	if err := Init(ctx, b, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, b, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	mk := *repo.key
+	mk.Created = time.Date(2026, 12, 8, 1, 2, 3, 123_456_789, time.UTC)
+	blob, err := json.Marshal(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := 2 * (sealOverhead + len(blob)); n != 970 {
+		t.Errorf("the widest key a writer stores has %d hex characters, want 970", n)
+	}
+	h := Handle{Type: KeyFile, Name: repo.keyName}
+	for n, want := range map[int]error{970: nil, 971: ErrUnsupportedFormat} {
+		data, err := json.Marshal(keyFile{Version: keyFileVersion, KDF: kdfNone, Key: strings.Repeat("0", n)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		putObject(t, b, h, data)
+		if _, err := readKeyFile(ctx, b, h.Name); !errors.Is(err, want) || (want == nil) != (err == nil) {
+			t.Errorf("readKeyFile of a key of %d characters = %v, want %v", n, err, want)
+		}
 	}
 }

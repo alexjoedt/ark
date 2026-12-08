@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	crand "crypto/rand"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A writer refuses content that would not fit the maximum stored raw, before
@@ -113,6 +115,37 @@ func TestBackupManifestCheckIsAnUpperBound(t *testing.T) {
 	}
 	if fits(n+1) || !fits(n) {
 		t.Fatalf("no largest comment found: fits(%d) = %v, fits(%d) = %v", n, fits(n), n+1, fits(n+1))
+	}
+	// At the largest comment the manifest with every field the check does not
+	// know at its widest fills the maximum to the byte, under either root key.
+	for _, rootTree := range []bool{false, true} {
+		o := &backupOptions{}
+		comment(n)(o)
+		m := backupManifest(src().Meta(), *o)
+		m.ParentID = SnapshotID(strings.Repeat("f", 32))
+		m.CreatedAt = time.Date(9999, 12, 31, 23, 59, 59, 123_456_789, time.UTC)
+		if rootTree {
+			m.RootTree = strings.Repeat("f", 64)
+		} else {
+			m.Root = strings.Repeat("f", 64)
+		}
+		m.Writer = writer
+		m.Stats = manifestStats{Duration: "-2562047h47m16.854775808s"}
+		for _, p := range []*int64{
+			&m.Stats.FileCount, &m.Stats.DirCount, &m.Stats.Skipped, &m.Stats.FilesUnchanged, &m.Stats.Warnings,
+			&m.Stats.TotalSize, &m.Stats.StoredSize, &m.Stats.NewChunksRawSize, &m.Stats.ChunksTotal,
+			&m.Stats.ChunksNew, &m.Stats.ChunksReused,
+		} {
+			*p = 9223372036854775807
+		}
+		data, err := json.Marshal(m.stored())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if limit := (1 << 20) - 41; len(data) > limit || (rootTree && len(data) != limit) {
+			t.Errorf("widest manifest under root_tree %v at the largest comment is %d bytes, the maximum %d",
+				rootTree, len(data), limit)
+		}
 	}
 	if _, err := r.Backup(ctx, src(), comment(n+1)); err == nil {
 		t.Error("Backup with a comment one byte too long = nil, want a refusal")

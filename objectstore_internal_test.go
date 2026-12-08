@@ -151,6 +151,64 @@ func TestCodecRefusesAFrameThatAuthenticatesAndDoesNotDecode(t *testing.T) {
 	}
 }
 
+// TestCodecTakesWhatAnotherZstdWriterMayStore: under 0x02 an empty payload or
+// one skippable frame alone is empty content, several frames in a row are
+// their contents in order, and a content checksum is verified when the frame
+// carries one. Every reader path agrees: open, a cap below the window and one
+// above. Every byte but 0x02 and 0x03, 0x00 and the retired 0x01 among them,
+// is ErrUnsupportedFormat behind a tag that verifies, over a frame that
+// decodes too.
+func TestCodecTakesWhatAnotherZstdWriterMayStore(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	seal := func(format byte, payload []byte) []byte {
+		out := make([]byte, 1+chacha20poly1305.NonceSizeX, sealOverhead+len(payload))
+		out[0] = format
+		rand.Read(out[1:])
+		return sealPayload(key, "x/x", append(out, payload...))
+	}
+	opens := map[string]func([]byte) ([]byte, error){
+		"open":                 func(obj []byte) ([]byte, error) { return codec.open(key, "x/x", obj) },
+		"cap below the window": func(obj []byte) ([]byte, error) { return codec.openCapped(key, "x/x", obj, maxLockObject) },
+		"cap above the window": func(obj []byte) ([]byte, error) { return codec.openCapped(key, "x/x", obj, maxIndexObject) },
+	}
+	skippable := []byte{0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 'a', 'b', 'c'}
+	frame := func(s string) []byte { return codec.enc.EncodeAll([]byte(s), nil) }
+	badSum := frame("checked")
+	badSum[len(badSum)-1] ^= 1
+
+	for name, tc := range map[string]struct {
+		payload []byte
+		want    string
+	}{
+		"empty payload":           {nil, ""},
+		"skippable frame only":    {skippable, ""},
+		"several frames":          {slices.Concat(frame("one "), skippable, frame("two")), "one two"},
+		"frame with its checksum": {frame("checked"), "checked"},
+	} {
+		for path, open := range opens {
+			got, err := open(seal(formatZstd, tc.payload))
+			if err != nil || string(got) != tc.want {
+				t.Errorf("%s, %s: %q, %v, want %q", name, path, got, err, tc.want)
+			}
+		}
+	}
+	for path, open := range opens {
+		if got, err := open(seal(formatZstd, badSum)); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("checksum that does not match, %s: %q, %v, want ErrUnsupportedFormat", path, got, err)
+		}
+	}
+	for b := range 256 {
+		if b == int(formatZstd) || b == int(formatRaw) {
+			continue
+		}
+		if got, err := codec.open(key, "x/x", seal(byte(b), frame("content"))); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("format byte 0x%02x: %q, %v, want ErrUnsupportedFormat", b, got, err)
+		}
+	}
+}
+
 // zstdRawFrame is a zstd frame of one raw block with the window descriptor
 // wd, as a streaming encoder without a pledged size writes it.
 func zstdRawFrame(wd byte, content []byte) []byte {

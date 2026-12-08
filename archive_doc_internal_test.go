@@ -390,3 +390,14 @@ func TestImportTakesMetadataWithoutTheKeysItAlwaysHolds(t *testing.T) {
 		t.Errorf("imported %+v", snap)
 	}
 }
+
+// TestDeviceNumberOfSevenOctalDigitsStaysInItsField: 0o7777777 is the largest
+// device number a header field holds, the next one goes into a PAX record.
+func TestDeviceNumberOfSevenOctalDigitsStaysInItsField(t *testing.T) {
+	var h tar.Header
+	setTarDevice(&h, 0o7777777, 0o7777777+1)
+	if h.Devmajor != 0o7777777 || h.Devminor != 0 || len(h.PAXRecords) != 1 ||
+		h.PAXRecords["SCHILY.devminor"] != "2097152" {
+		t.Errorf("header holds major %d, minor %d, records %v", h.Devmajor, h.Devminor, h.PAXRecords)
+	}
+}

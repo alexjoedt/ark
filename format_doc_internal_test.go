@@ -582,7 +582,7 @@ var formatRefusals = []struct {
 		"key file with a key of 971 characters",
 		rowKeyLen,
 		func(t *testing.T, r *Repository, _ SnapshotID, _ []byte) error {
-			return storeKeyFile(t, r, func(kf *keyFile) { kf.Key = strings.Repeat("0", maxKeyHex+1) })
+			return storeKeyFile(t, r, func(kf *keyFile) { kf.Key = strings.Repeat("0", 971) })
 		},
 	},
 	{

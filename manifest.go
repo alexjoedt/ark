@@ -327,7 +327,7 @@ func (m *manifest) checkFits() error {
 		w.ParentID = SnapshotID(strings.Repeat("0", 32))
 	}
 	w.CreatedAt = time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
-	w.Root, w.RootTree = strings.Repeat("0", 64), ""
+	w.Root, w.RootTree = "", strings.Repeat("0", 64) // root_tree is the longer key
 	w.Writer = writer
 	n := int64(math.MaxInt64)
 	w.Stats = manifestStats{n, n, n, n, n, n, n, n, n, n, n, time.Duration(math.MinInt64).String()}
