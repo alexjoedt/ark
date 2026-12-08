@@ -840,7 +840,15 @@ Further rules:
 - A backup never merges index objects.
 - An object is closed once it lists at least 50 000 blobs. The last one of each write is as short
   as it is.
-- The blobs of one pack are never split across two objects.
+- ark never splits the blobs of one pack across two objects. A reader doesn't rely on it: it
+  takes the records of every object it opens, so one pack may be listed by several, and a blob
+  listed twice is taken from the pack with the smaller name.
+- An object holds at most 67108823 bytes of content, the maximum less the 41 bytes of the seal,
+  see [Maximum size](#maximum-size). With 40 bytes for the counts and one pack name, a pack that is
+  listed in one object holds at most 1525199 blobs. ark's packs close at 16 MiB and hold about
+  410000 at most, so none comes near it. A writer of another build with a larger pack splits its
+  records across objects. ark's own prune and `repair index` refuse to store an object above the
+  bound with an error, so the index of that type can't be written anew.
 
 Prune writes the index of a type anew when a listed pack goes or is rewritten, when an index
 object doesn't open, or when there are more objects than one per 50 000 blobs listed.
