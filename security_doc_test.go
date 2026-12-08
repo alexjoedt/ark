@@ -106,18 +106,26 @@ func workModules(t *testing.T) []string {
 }
 
 // definedTests returns the Test functions of the go.work modules that go test
-// compiles without extra tags: testdata, vendor, dot and underscore
-// directories, nested modules outside go.work and files excluded by a build
-// constraint are left out.
+// compiles without extra tags on a CI platform: testdata, vendor, dot and
+// underscore directories, nested modules outside go.work and files excluded by
+// a build constraint on every platform are left out. The result is the same on
+// every host, so a document may cite a test only one platform runs.
 func definedTests(t *testing.T, modules []string) map[string]bool {
 	t.Helper()
+	linux, darwin := build.Default, build.Default
+	linux.GOOS, darwin.GOOS = "linux", "darwin"
 	defined := map[string]bool{}
 	walkModules(t, modules, func(path string) error {
 		if !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		ok, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
-		if err != nil || !ok {
+		dir, name := filepath.Dir(path), filepath.Base(path)
+		onLinux, err := linux.MatchFile(dir, name)
+		if err != nil {
+			return err
+		}
+		onDarwin, err := darwin.MatchFile(dir, name)
+		if err != nil || !onLinux && !onDarwin {
 			return err
 		}
 		src, err := os.ReadFile(path)
