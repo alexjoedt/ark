@@ -320,6 +320,97 @@ func TestBackupRecordsOnlyAParentItUsed(t *testing.T) {
 	if broken.ParentID != "" {
 		t.Errorf("an unloadable parent was recorded: %q", broken.ParentID)
 	}
+	for name, snap := range map[string]*ark.Snapshot{"foreign": foreign, "unloadable": broken} {
+		if len(snap.Warnings) != 1 || snap.Stats.Warnings != 1 {
+			t.Errorf("%s parent: %d warnings, stats %d, want 1", name, len(snap.Warnings), snap.Stats.Warnings)
+		}
+	}
+	if len(used.Warnings) != 0 {
+		t.Errorf("a usable parent drew warnings: %v", used.Warnings)
+	}
+}
+
+// A parent whose tree does not load is a failed lookup like a refused
+// manifest (ADR 0053): the backup reads every file, stores no parent and
+// counts one warning that names the parent, which carries the error class.
+func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(t *testing.T, b ark.Backend, repo *ark.Repository, id ark.SnapshotID)
+		want error
+	}{
+		"node version 2": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			ctx := context.Background()
+			top, err := ark.RootTree(ctx, repo, id)
+			if err != nil {
+				t.Fatalf("RootTree: %v", err)
+			}
+			data := openObject(t, repo, ark.TreeFile, top)
+			data[0] = 2
+			if err := ark.ReplaceRootTree(ctx, repo, id, data); err != nil {
+				t.Fatalf("ReplaceRootTree: %v", err)
+			}
+		}, ark.ErrUnsupportedFormat},
+		"flag bit 3": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			if err := ark.FlagEntry(context.Background(), repo, id, "data.txt", 3); err != nil {
+				t.Fatalf("FlagEntry: %v", err)
+			}
+		}, ark.ErrUnsupportedFormat},
+		"type 9": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			if err := ark.RetypeEntry(context.Background(), repo, id, "data.txt", 9); err != nil {
+				t.Fatalf("RetypeEntry: %v", err)
+			}
+		}, ark.ErrUnsupportedFormat},
+		"root not hex": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			ctx := context.Background()
+			root, rootTree, err := ark.ManifestRoots(ctx, repo, id)
+			if err != nil {
+				t.Fatalf("ManifestRoots: %v", err)
+			}
+			if root != "" {
+				root = strings.ToUpper(root)
+			} else {
+				rootTree = strings.ToUpper(rootTree)
+			}
+			if err := ark.SetManifestRoots(ctx, repo, id, root, rootTree); err != nil {
+				t.Fatalf("SetManifestRoots: %v", err)
+			}
+		}, nil},
+		"flipped byte": {func(t *testing.T, b ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			top, err := ark.RootTree(context.Background(), repo, id)
+			if err != nil {
+				t.Fatalf("RootTree: %v", err)
+			}
+			obj := readBlob(t, b, repo, ark.TreeFile, top)
+			obj[len(obj)-1] ^= 1
+			writeBlob(t, b, repo, ark.TreeFile, top, obj)
+		}, ark.ErrCorruptTree},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := arkmem.New()
+			repo := openRepo(t, b)
+			parent, err := repo.Backup(ctx, stubSource{name: "app", content: "one"})
+			if err != nil {
+				t.Fatalf("Backup: %v", err)
+			}
+			tc.edit(t, b, repo, parent.ID)
+
+			snap, err := repo.Backup(ctx, stubSource{name: "app", content: "two"})
+			if err != nil {
+				t.Fatalf("Backup beside the parent: %v", err)
+			}
+			if snap.ParentID != "" || len(snap.Warnings) != 1 || snap.Stats.Warnings != 1 {
+				t.Fatalf("Backup: parent %q, %d warnings, stats %d, want no parent and one warning",
+					snap.ParentID, len(snap.Warnings), snap.Stats.Warnings)
+			}
+			if w := snap.Warnings[0]; !strings.Contains(w.Error(), string(parent.ID)) {
+				t.Errorf("the warning does not name the parent %s: %v", parent.ID, w)
+			}
+			if tc.want != nil && !errors.Is(snap.Warnings[0], tc.want) {
+				t.Errorf("the warning = %v, want %v", snap.Warnings[0], tc.want)
+			}
+		})
+	}
 }
 
 type ownerSource struct {

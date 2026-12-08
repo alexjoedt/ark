@@ -102,8 +102,9 @@ that ark records. A label value you set must be valid UTF-8, see [Labels](labels
 
 - ark uses the parent's files when its source type and source name match the backup. The host
   isn't checked, so you can continue a series from another machine this way.
-- A parent with another source name can't be used. The backup warns, reads every file, and records
-  no parent. `--parent` therefore can't bridge a rename.
+- A parent with another source name can't be used. The backup warns, reads every file, records
+  no parent, and exits 7. `--parent` therefore can't bridge a rename. A parent whose directory
+  nodes don't load is passed over the same way.
 
 ### The host
 

@@ -31,8 +31,8 @@ func backupManifest(meta SourceMeta, opts backupOptions) *manifest {
 
 // runBackup executes the CDC backup pipeline by walking src and chunking
 // every regular file into the CAS. Returns the completed manifest and the
-// warnings: that no parent was found, when the lookup failed, then the
-// entries that changed while the backup ran.
+// warnings: that no parent was found or the one found did not load, then
+// the entries that changed while the backup ran.
 func (r *Repository) runBackup(
 	ctx context.Context, src Source, meta SourceMeta, opts backupOptions, session *packSession,
 ) (*manifest, []error, error) {
@@ -55,6 +55,9 @@ func (r *Repository) runBackup(
 	if err != nil {
 		logger.WarnContext(ctx, "failed to load the parent snapshot, reading every file",
 			"parent", parentID, "error", err)
+		lookupWarning = append(lookupWarning, fmt.Errorf(
+			"parent snapshot %s did not load, so every file is read again and the snapshot has no parent: %w",
+			parentID, err))
 		parentID = ""
 	}
 
@@ -458,7 +461,7 @@ func (r *Repository) parentFiles(
 		return nil, false, err
 	}
 	if m.SourceName != source.Name || m.SourceType != source.Type {
-		return nil, false, fmt.Errorf("parent %s belongs to %s source %q", id, m.SourceType, m.SourceName)
+		return nil, false, fmt.Errorf("it belongs to %s source %q", m.SourceType, m.SourceName)
 	}
 	// A rewrite in the same timestamp tick as the parent's read leaves the
 	// stat unchanged, so a file whose mtime is not clearly older than the

@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -143,5 +146,47 @@ func TestInspectShowsTheWarningCount(t *testing.T) {
 	code, stdout, stderr := runCaptureAll(t, "-r", repo, "inspect", string(snap.ID))
 	if code != 0 || !strings.Contains(stdout, "(1 skipped, 1 warning)") {
 		t.Errorf("inspect: exit %d, stdout %q, stderr %q, want (1 skipped, 1 warning)", code, stdout, stderr)
+	}
+}
+
+// TestBackupBesideAParentWhoseTreeDoesNotLoad: a parent whose tree does not
+// open costs a full read, which the backup warns of, under --quiet too, and
+// exits 7 for, like any failed lookup of the parent.
+func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
+	t.Setenv("ARK_REPOSITORY", "")
+	repo := initRepo(t)
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := runCapture(t, "-r", repo, "backup", src); code != 0 {
+		t.Fatalf("backup exit %d: %s", code, out)
+	}
+	packs := 0
+	err := filepath.WalkDir(filepath.Join(repo, "treepacks"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		data[40] ^= 1 // in the first blob's ciphertext
+		packs++
+		return os.WriteFile(path, data, 0o644)
+	})
+	if err != nil || packs == 0 {
+		t.Fatalf("flip a byte in %d tree packs: %v", packs, err)
+	}
+
+	code, _, logs := runCaptureAll(t, "-q", "-r", repo, "backup", src)
+	if code != exitcode.Incomplete || strings.Count(logs, "warning: parent snapshot ") != 1 ||
+		!strings.Contains(logs, "did not load, so every file is read again") {
+		t.Fatalf("-q: exit %d, stderr %q", code, logs)
+	}
+	code, out, logs := runCaptureAll(t, "--json", "-r", repo, "backup", src)
+	var res struct{ Warnings []string }
+	if code != exitcode.Incomplete || json.Unmarshal([]byte(out), &res) != nil || len(res.Warnings) != 1 {
+		t.Fatalf("--json: exit %d, stdout %q, stderr %q", code, out, logs)
 	}
 }
