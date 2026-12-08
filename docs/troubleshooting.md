@@ -170,6 +170,9 @@ A backup skips unchanged files only when it has a parent, the newest snapshot of
 - the source name changed, for example because the directory moved or `--source` is new
 - the host changed, for example a new hostname or a container that gets one per start
 - you gave a `--parent` with another source name
+- the parent's tree didn't load, for example because a tree pack is damaged
+
+The last two cases warn and exit 7.
 
 Set `--source` and `--host` to fixed names if either of them isn't stable. Reading everything
 again costs time but little storage, because the chunks are already in the repository.

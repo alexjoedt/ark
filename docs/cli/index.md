@@ -219,10 +219,14 @@ Exit 5 covers:
 - a read hit a corrupt object or config
 - a `restore` or `prune` needs a chunk or tree that isn't stored
 
-Exit 7 is for `backup` only: the snapshot is stored and restorable, and a file that changed while
-it was read, or was swapped before it was opened, is left out or stored as far as it was read.
-`backup` prints one `warning: <path>: <reason>` line per entry on stderr, also with `--json`
-and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it saw such
+Exit 7 is for `backup` only: the snapshot is stored, and a file that changed while it was read,
+or was swapped before it was opened, is left out or stored as far as it was read. A backup also
+exits 7 when it takes no files from a parent: none was found because a manifest was refused or
+unreadable, the parent belongs to another source, or the parent's tree didn't load. Beside a
+parent whose tree is damaged, the new snapshot can share the damaged tree nodes, so run
+`ark check` before you rely on it. `backup` prints one `warning: <path>: <reason>` line per entry
+and one `warning:` line for the parent on stderr, also with `--json` and `--quiet`, and `--json`
+carries them in `warnings`. A backup that fails after it saw such
 entries prints the same lines before its error. `restore` with skipped entries still exits 0.
 
 Ctrl-C, SIGTERM and SIGHUP, which a dropped ssh session sends, stop the command the same way: it

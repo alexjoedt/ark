@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -324,6 +325,10 @@ func TestBackupRecordsOnlyAParentItUsed(t *testing.T) {
 		if len(snap.Warnings) != 1 || snap.Stats.Warnings != 1 {
 			t.Errorf("%s parent: %d warnings, stats %d, want 1", name, len(snap.Warnings), snap.Stats.Warnings)
 		}
+	}
+	if msg := fmt.Sprint(foreign.Warnings); !strings.Contains(msg, `belongs to file source "other"`) ||
+		strings.Contains(msg, "did not load") {
+		t.Errorf("foreign parent warning %q, want it to name the source, not a load failure", msg)
 	}
 	if len(used.Warnings) != 0 {
 		t.Errorf("a usable parent drew warnings: %v", used.Warnings)

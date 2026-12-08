@@ -616,7 +616,7 @@ follow from the counters and aren't stored.
 | `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
 | `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
 | `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
-| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, plus 1 when the backup found no parent because a manifest was refused or unreadable, or used none because the parent's tree didn't load; absent means 0 |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, plus 1 when the backup found no parent because a manifest was refused or unreadable, or used none because the parent belongs to another source or its tree didn't load; absent means 0 |
 | `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
 | `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
 | `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |

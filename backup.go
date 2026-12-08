@@ -45,7 +45,7 @@ func (r *Repository) runBackup(
 		var err error
 		parentID, err = r.latestSnapshotID(ctx, seriesKey{meta.Type, meta.Name, opts.host})
 		if err != nil {
-			logger.WarnContext(ctx, "failed to resolve the parent snapshot", "error", err)
+			logger.DebugContext(ctx, "failed to resolve the parent snapshot", "error", err)
 			lookupWarning = []error{fmt.Errorf(
 				"no parent snapshot, so every file is read again and the snapshot has no parent: %w", err)}
 		}
@@ -53,11 +53,15 @@ func (r *Repository) runBackup(
 
 	parent, checked, err := r.parentFiles(ctx, session, parentID, meta)
 	if err != nil {
-		logger.WarnContext(ctx, "failed to load the parent snapshot, reading every file",
+		logger.DebugContext(ctx, "failed to load the parent snapshot, reading every file",
 			"parent", parentID, "error", err)
-		lookupWarning = append(lookupWarning, fmt.Errorf(
-			"parent snapshot %s did not load, so every file is read again and the snapshot has no parent: %w",
-			parentID, err))
+		const then = "so every file is read again and the snapshot has no parent"
+		if errors.As(err, new(otherSourceError)) {
+			err = fmt.Errorf("parent snapshot %s %w, %s", parentID, err, then)
+		} else {
+			err = fmt.Errorf("parent snapshot %s did not load, %s: %w", parentID, then, err)
+		}
+		lookupWarning = append(lookupWarning, err)
 		parentID = ""
 	}
 
@@ -461,7 +465,7 @@ func (r *Repository) parentFiles(
 		return nil, false, err
 	}
 	if m.SourceName != source.Name || m.SourceType != source.Type {
-		return nil, false, fmt.Errorf("it belongs to %s source %q", m.SourceType, m.SourceName)
+		return nil, false, otherSourceError{m.SourceType, m.SourceName}
 	}
 	// A rewrite in the same timestamp tick as the parent's read leaves the
 	// stat unchanged, so a file whose mtime is not clearly older than the
@@ -508,6 +512,16 @@ func (r *Repository) parentFiles(
 		}
 	}
 	return files, true, nil
+}
+
+// otherSourceError is the refusal of a parent of another source type or name.
+type otherSourceError struct {
+	typ  SourceType
+	name string
+}
+
+func (e otherSourceError) Error() string {
+	return fmt.Sprintf("belongs to %s source %q", e.typ, e.name)
 }
 
 // unchanged reports whether cur can take prev's chunks without being read.
