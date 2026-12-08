@@ -88,10 +88,11 @@ var (
 type objectCodec struct {
 	enc *zstd.Encoder
 	dec *zstd.Decoder
-	// capped decodes the objects of objectMaxima, by their maximum: it stops
-	// once a frame decodes to more. The library clamps a decoder's window to
-	// its output limit, so a decoder takes at least maxZstdWindow of output
-	// and openCapped holds the content to the maximum.
+	// capped decodes the objects whose maximum is at least maxZstdWindow, by
+	// that maximum, and openCapped holds the content to it. The library clamps
+	// a decoder's window to its output limit, so a decoder takes at least
+	// maxZstdWindow of output. An object with a smaller maximum goes through
+	// decodeUpTo and has no entry.
 	capped map[int]*zstd.Decoder
 }
 
@@ -105,15 +106,11 @@ func newObjectCodec() *objectCodec {
 	enc, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	dec, _ := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxZstdWindow))
 	c := &objectCodec{enc: enc, dec: dec, capped: map[int]*zstd.Decoder{}}
-	limits := []int{maxPlainObject, maxKeyContent}
 	for _, limit := range objectMaxima {
-		limits = append(limits, limit)
-	}
-	for _, limit := range limits {
-		if c.capped[limit] == nil {
+		if limit >= maxZstdWindow && c.capped[limit] == nil {
 			c.capped[limit], _ = zstd.NewReader(nil,
 				zstd.WithDecoderMaxWindow(maxZstdWindow),
-				zstd.WithDecoderMaxMemory(uint64(max(limit, maxZstdWindow))))
+				zstd.WithDecoderMaxMemory(uint64(limit)))
 		}
 	}
 	return c
