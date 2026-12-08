@@ -412,5 +412,8 @@ func parseArchiveMetadata(data []byte) (*manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
+	if loaded.ParentID != "" {
+		loaded.ParentID = importedSnapshotID(loaded.ParentID)
+	}
 	return loaded, nil
 }

@@ -215,8 +215,8 @@ func WithTime(t time.Time) BackupOption {
 // WithParent names the parent snapshot explicitly, as a full ID or a unique
 // prefix. Without it the parent is the newest snapshot of the same series:
 // source type, source name and host ([WithHost], empty by default). A parent
-// of another source type or name is recorded but no file is taken from it
-// unread.
+// of another source type or name is not recorded: every file is read and the
+// backup counts one warning that names the parent.
 func WithParent(snapshotID SnapshotID) BackupOption {
 	return func(o *backupOptions) { o.parent = snapshotID }
 }

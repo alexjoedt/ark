@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -150,6 +151,207 @@ func TestCodecRefusesAFrameThatAuthenticatesAndDoesNotDecode(t *testing.T) {
 	}
 }
 
+// TestCodecTakesWhatAnotherZstdWriterMayStore: under 0x02 an empty payload or
+// one skippable frame alone is empty content, several frames in a row are
+// their contents in order, and a content checksum is verified when the frame
+// carries one. Every reader path agrees: open, a cap below the window and one
+// above. Every byte but 0x02 and 0x03, 0x00 and the retired 0x01 among them,
+// is ErrUnsupportedFormat behind a tag that verifies, over a frame that
+// decodes too.
+func TestCodecTakesWhatAnotherZstdWriterMayStore(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	seal := func(format byte, payload []byte) []byte {
+		out := make([]byte, 1+chacha20poly1305.NonceSizeX, sealOverhead+len(payload))
+		out[0] = format
+		rand.Read(out[1:])
+		return sealPayload(key, "x/x", append(out, payload...))
+	}
+	opens := map[string]func([]byte) ([]byte, error){
+		"open":                 func(obj []byte) ([]byte, error) { return codec.open(key, "x/x", obj) },
+		"cap below the window": func(obj []byte) ([]byte, error) { return codec.openCapped(key, "x/x", obj, maxLockObject) },
+		"cap above the window": func(obj []byte) ([]byte, error) { return codec.openCapped(key, "x/x", obj, maxIndexObject) },
+	}
+	skippable := []byte{0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 'a', 'b', 'c'}
+	frame := func(s string) []byte { return codec.enc.EncodeAll([]byte(s), nil) }
+	badSum := frame("checked")
+	badSum[len(badSum)-1] ^= 1
+
+	for name, tc := range map[string]struct {
+		payload []byte
+		want    string
+	}{
+		"empty payload":           {nil, ""},
+		"skippable frame only":    {skippable, ""},
+		"several frames":          {slices.Concat(frame("one "), skippable, frame("two")), "one two"},
+		"frame with its checksum": {frame("checked"), "checked"},
+	} {
+		for path, open := range opens {
+			got, err := open(seal(formatZstd, tc.payload))
+			if err != nil || string(got) != tc.want {
+				t.Errorf("%s, %s: %q, %v, want %q", name, path, got, err, tc.want)
+			}
+		}
+	}
+	for path, open := range opens {
+		if got, err := open(seal(formatZstd, badSum)); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("checksum that does not match, %s: %q, %v, want ErrUnsupportedFormat", path, got, err)
+		}
+	}
+	for b := range 256 {
+		if b == int(formatZstd) || b == int(formatRaw) {
+			continue
+		}
+		if got, err := codec.open(key, "x/x", seal(byte(b), frame("content"))); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("format byte 0x%02x: %q, %v, want ErrUnsupportedFormat", b, got, err)
+		}
+	}
+}
+
+// zstdRawFrame is a zstd frame of one raw block with the window descriptor
+// wd, as a streaming encoder without a pledged size writes it.
+func zstdRawFrame(wd byte, content []byte) []byte {
+	hdr := uint32(len(content))<<3 | 1
+	return slices.Concat([]byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, wd},
+		[]byte{byte(hdr), byte(hdr >> 8), byte(hdr >> 16)}, content)
+}
+
+// TestCappedObjectsTakeEveryWindowUpTo8MiB: a lock (and a config, which shares its
+// limit), a manifest, an index object and a key whose frame declares a window of 128 KiB, 2 MiB
+// or 8 MiB open, one with a 16 MiB window is ErrUnsupportedFormat, and so is a
+// frame whose content passes the object's maximum, whatever its window.
+func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	seal := func(payload []byte) []byte { return sealZstd(t, key, payload) }
+	const wd128K, wd2M, wd8M, wd16M = 0x38, 0x58, 0x68, 0x70
+	for _, limit := range []int{maxLockObject, maxManifestObject, maxIndexObject, maxKeyContent} {
+		for name, wd := range map[string]byte{"128 KiB": wd128K, "2 MiB": wd2M, "8 MiB": wd8M} {
+			content := bytes.Repeat([]byte("x"), 100)
+			got, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, content)), limit)
+			if err != nil || !bytes.Equal(got, content) {
+				t.Errorf(
+					"limit %d, window %s: open returned %d bytes and %v, want the content",
+					limit,
+					name,
+					len(got),
+					err,
+				)
+			}
+		}
+		if _, err := codec.openCapped(
+			key,
+			"x/x",
+			seal(zstdRawFrame(wd16M, []byte("x"))),
+			limit,
+		); !errors.Is(
+			err,
+			ErrUnsupportedFormat,
+		) {
+			t.Errorf("limit %d, window 16 MiB: open returned %v, want ErrUnsupportedFormat", limit, err)
+		}
+		over := bytes.Repeat([]byte("x"), limit+1)
+		for name, wd := range map[string]byte{"128 KiB": wd128K, "8 MiB": wd8M} {
+			if _, err := codec.openCapped(
+				key,
+				"x/x",
+				seal(zstdRawFrame(wd, over)),
+				limit,
+			); !errors.Is(
+				err,
+				ErrUnsupportedFormat,
+			) {
+				t.Errorf(
+					"limit %d, over its maximum, window %s: open returned %v, want ErrUnsupportedFormat",
+					limit,
+					name,
+					err,
+				)
+			}
+		}
+	}
+}
+
+// sealZstd seals payload under key as a zstd object named "x/x".
+func sealZstd(t *testing.T, key *[32]byte, payload []byte) []byte {
+	t.Helper()
+	aead, err := chacha20poly1305.NewX(key[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
+	obj[0] = formatZstd
+	if _, err := rand.Read(obj[1:]); err != nil {
+		t.Fatal(err)
+	}
+	return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
+}
+
+// TestBlobsAndPackTablesTakeEveryWindowUpTo8MiB: open, the reader of a blob
+// and of a pack table, takes a frame whose window is 128 KiB, 2 MiB or 8 MiB
+// and refuses one of 16 MiB as ErrUnsupportedFormat.
+func TestBlobsAndPackTablesTakeEveryWindowUpTo8MiB(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	seal := func(payload []byte) []byte { return sealZstd(t, key, payload) }
+	content := bytes.Repeat([]byte("x"), 100)
+	for name, wd := range map[string]byte{"128 KiB": 0x38, "2 MiB": 0x58, "8 MiB": 0x68} {
+		got, err := codec.open(key, "x/x", seal(zstdRawFrame(wd, content)))
+		if err != nil || !bytes.Equal(got, content) {
+			t.Errorf("window %s: open returned %d bytes and %v, want the content", name, len(got), err)
+		}
+	}
+	if _, err := codec.open(key, "x/x", seal(zstdRawFrame(0x70, content))); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("window 16 MiB: open returned %v, want ErrUnsupportedFormat", err)
+	}
+}
+
+// TestCappedObjectsStopDecodingAtTheirMaximum: a frame that declares no size,
+// or follows a small one, and expands to 8 MiB of RLE blocks is refused after
+// a block or two, not decoded whole.
+func TestCappedObjectsStopDecodingAtTheirMaximum(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	aead, _ := chacha20poly1305.NewX(key[:])
+	seal := func(payload []byte) []byte {
+		obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
+		obj[0] = formatZstd
+		rand.Read(obj[1:])
+		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
+	}
+	const block = 128 << 10
+	bomb := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38}
+	for i := range 64 {
+		hdr := uint32(block)<<3 | 1<<1
+		if i == 63 {
+			hdr |= 1
+		}
+		bomb = append(bomb, byte(hdr), byte(hdr>>8), byte(hdr>>16), 'x')
+	}
+	small := zstdRawFrame(0x38, []byte("x"))
+	for name, frame := range map[string][]byte{"no size": bomb, "after a small frame": slices.Concat(small, bomb)} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := codec.openCapped(key, "x/x", seal(frame), maxKeyContent)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("%s: open returned %v, want ErrUnsupportedFormat", name, err)
+		}
+		if n := after.TotalAlloc - before.TotalAlloc; n > 4<<20 {
+			t.Errorf("%s: open allocated %d bytes, want it stopped near the maximum", name, n)
+		}
+	}
+	for _, payload := range [][]byte{nil, {0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0}} {
+		if got, err := codec.openCapped(key, "x/x", seal(payload), maxKeyContent); err != nil || len(got) != 0 {
+			t.Errorf("payload %x: open returned %q and %v, want empty content", payload, got, err)
+		}
+	}
+}
+
 // BenchmarkObjectCodec measures seal and open of a 1 MiB chunk, zstd
 // included, for random and for compressible content.
 func BenchmarkObjectCodec(b *testing.B) {
@@ -235,6 +437,60 @@ func TestWholePackReadThatComesBackShortIsAskedAgain(t *testing.T) {
 	}
 	if _, gets, _ := b.calls(TreePackFile); gets != 2 {
 		t.Errorf("%d Gets of the damaged tree pack, want 2", gets)
+	}
+}
+
+// garbleBackend flips a byte in the answers of the next garble range reads.
+type garbleBackend struct {
+	*indexBackend
+	garble int
+}
+
+func (b *garbleBackend) GetRange(ctx context.Context, h Handle, offset, length int64) ([]byte, error) {
+	data, err := b.indexBackend.GetRange(ctx, h, offset, length)
+	if err == nil && b.garble > 0 {
+		b.garble--
+		data[0] ^= 1
+	}
+	return data, err
+}
+
+// TestTreeRangeReadThatComesBackGarbledIsAskedAgain: a range read of a tree
+// pack the walk pushed out is asked for once more, as a whole-pack read is,
+// before the blob counts as damaged.
+func TestTreeRangeReadThatComesBackGarbledIsAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := newMasterKey("repo")
+	b := &garbleBackend{indexBackend: newIndexBackend(newStubBackend())}
+
+	session := testSession(b, codec, key)
+	data := []byte("tree node")
+	name := session.trees.name(data)
+	if _, err := session.trees.putNamed(ctx, name, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for garble, want := range []error{nil, nil, ErrCorruptTree} {
+		_, trees := (&Repository{backend: b, codec: codec, key: key, logger: quietLogger}).stores()
+		pack, _, err := trees.locate(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trees.packs.credit[pack] = 1 << 20 // pushed out: read by range
+		b.reset()
+		b.garble = garble
+		if _, err := trees.Get(ctx, name); !errors.Is(err, want) || (want == nil && err != nil) {
+			t.Errorf("Get with %d garbled range reads = %v, want %v", garble, err, want)
+		}
+		if _, gets, total := b.calls(TreePackFile); gets != 0 || total != min(garble+1, 2) {
+			t.Errorf("%d garbled: %d Gets and %d range reads of the tree pack, want 0 and %d",
+				garble, gets, total, min(garble+1, 2))
+		}
 	}
 }
 

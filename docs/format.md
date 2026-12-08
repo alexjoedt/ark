@@ -131,7 +131,9 @@ The zstd frame follows RFC 8878:
 
 - A writer writes exactly one frame, with no dictionary. A content checksum is optional; a reader
   verifies it when the frame carries one. A writer keeps the window at most 8 MiB, the size RFC
-  8878 asks every decoder to support. ark reads windows up to 512 MiB.
+  8878 asks every decoder to support. A reader takes the same windows for every object, up to 8
+  MiB, and refuses a larger window; only the decompressed content is bounded by the object's
+  [maximum](#maximum-size).
 - A frame whose tag verifies and that doesn't decompress, with a dictionary, a larger window, or
   bytes that aren't a frame, is `ErrUnsupportedFormat`, like an unknown format byte.
 - A `0x02` object whose payload is empty or holds only a skippable frame reads as empty content.
@@ -154,7 +156,8 @@ decompressed content alike:
 
 | Object | Maximum, bytes |
 |---|---|
-| config, key file, `features` | 65536, as stored |
+| config, key file | 65536, as stored |
+| `features` | 65536, stored or decompressed |
 | lock | 65536 |
 | manifest | 1048576 |
 | index object | 67108864 |
@@ -162,10 +165,14 @@ decompressed content alike:
 - A writer never stores a larger one. It keeps the content of a lock, manifest, or index object 41
   bytes under the maximum, so the object fits even when it's stored raw. A backup checks the
   manifest it would store, with every field it doesn't know yet at its widest, before it reads a
-  file. An import checks it the same way once it reads the archive metadata.
+  file. An import checks it the same way once it reads the archive metadata, under the root key
+  that metadata names.
 - A reader reads at most the maximum and one byte of the object, and refuses a larger one with
-  `ErrUnsupportedFormat` before it checks the tag. It stops decompressing past the maximum, after
-  the tag, and refuses that object with `ErrUnsupportedFormat` too.
+  `ErrUnsupportedFormat` before it checks the tag. After the tag it refuses content past the maximum
+  with `ErrUnsupportedFormat` too, whatever the window of its frame. A first frame that declares a content size above the maximum
+  is refused before any decoding. For a maximum under 8 MiB, any other frame is decompressed only
+  until it passes the maximum, a block at most past it, however many frames follow and whether
+  they declare a size.
 - Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
   The lost-pack marker has none either: a reader asks whether it exists and never reads it.
 - Index objects stay far under their maximum. An object is closed only between packs, so the
@@ -290,6 +297,7 @@ such an object and never reports it as damaged.
 | an `id` that isn't 64 lowercase hex characters | config |
 | a `chunker` size outside the range its row gives, a `min` above `avg`, an `avg` above `max`, or an `avg` that isn't a power of two | config |
 | a config, key file, or `features` object above 65536 bytes as stored | config, key file, features |
+| a `features` object above 65536 bytes decompressed | features |
 | a lock above 65536 bytes, a manifest above 1048576 bytes, or an index object above 67108864 bytes, stored or decompressed | lock, manifest, index object |
 | more than 1000 objects in `keys/` | repository |
 | no object in `keys/` | repository |
@@ -326,10 +334,17 @@ such an object and never reports it as damaged.
   `key passwd`. `ark backup` runs too, since it can do without a parent: it finds none, reads
   every file again, stores the snapshot without a `parent_id` and warns once, naming the refused
   manifest, so that it exits 7. `ark forget <id>` still
-  deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's stored
-  above its maximum, unread, as it deletes one whose tag doesn't verify. It deletes no other
-  refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
+  deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's past
+  its maximum, stored or decompressed, unread, as it deletes one whose tag doesn't verify.
+  It deletes no other refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
   the reader has no field for, is refused for that, whatever else in it doesn't decode.
+- A manifest past its maximum, stored or decompressed, is the one a reader passes over when it
+  lists: `ark snapshots`, `find`, forget by policy, `forget --all`, `mount` and the docker volume
+  listing leave it out, warn once for it and keep it, naming the `forget <id>` that removes it.
+  `info`, `check` and `prune` still stop on it, as on any refused manifest: prune can't tell which
+  objects it references. A backup goes on without a parent and warns, as beside any refused
+  manifest. Naming it by id to the Go API `Snapshots`, with an ID filter, fails with the error
+  instead of listing nothing; a filter that names others passes it over.
 
 ### Config
 
@@ -466,6 +481,10 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 
 - `keys/` holds at most 1000 objects. `Open` refuses a repository with more with
   `ErrUnsupportedFormat` before it reads one, and a writer stores no key file beyond that.
+- A reader tries only key files named 32 lowercase hex characters, the name a writer gives. It
+  ignores every other name: the object isn't read, no KDF runs for it, and it isn't counted among
+  the key files passed over; a failed `Open` names how many were ignored. The 1000 objects of the
+  previous point count whatever their names.
 - A key file the reader refuses (see [What a reader refuses](#what-a-reader-refuses)) is passed
   over, and so is one that vanished since the listing. No KDF runs for it. A later kind of key
   file beside one this build reads locks nobody out.
@@ -473,7 +492,10 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   key file comes later in the listing doesn't open the repository. A key file with `none` costs
   no run and doesn't count. A writer stores no key file sealed under a password in a repository
   that holds 20 of them: the name is random, so the new one could be the 21st.
-- The first key file that opens and is bound to the config wins.
+- The first key file that opens and is bound to the config wins. A key file that seals a master
+  key of its own, under the user's password, listed before the genuine one, wins too, and the user
+  then writes under keys it holds. 20 key files listed first that a reader tries lock out the right
+  password, whoever stored them.
 - A key file of `version` 1 is what `v0.4.1` and the builds before it wrote. It has the keys of
   the table below, and its `key` can be sealed in a way that fails here like a wrong password,
   so the number is all that tells it apart. A reader passes it over like any other key file it
@@ -482,12 +504,17 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 - A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
   [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
-  without a password.
+  without a password. So is a `key` whose content is above 1024 bytes decompressed, ark writes at
+  most 444: a first frame that declares more is refused before any decoding, and any other is
+  decompressed only until it passes 1024 bytes, a block at most past it. A planted frame still
+  costs the decoder an allocation of its declared window, at most 8 MiB: measured in process, 2 to
+  3 ms and an allocation of that size against 0.1 ms and 10 KiB for a wrong guess, invisible beside
+  argon2id at the CLI.
 - A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
   whose key files all vanished since the listing.
-- When none opens, the error names how many key files were passed over and, when the 20 runs
-  were used up, how many were left out behind them. An error about a changed config or a key
-  file without a binding names neither. Only when no key file was tried at all is the error the
+- When none opens, the error names how many key files were passed over, how many were
+  ignored for their name and, when the 20 runs were used up, how many were left out behind them.
+  An error about a changed config or a key file without a binding names none. Only when no key file was tried at all is the error the
   `ErrUnsupportedFormat` of a passed-over key file.
 
 | Key | Type | Optional | Content |
@@ -602,7 +629,7 @@ follow from the counters and aren't stored.
 | `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
 | `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
 | `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
-| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, plus 1 when the backup found no parent because a manifest was refused or unreadable; absent means 0 |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, plus 1 when the backup found no parent because a manifest was refused or unreadable, or used none because the parent belongs to another source or its tree didn't load; absent means 0 |
 | `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
 | `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
 | `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |
@@ -692,7 +719,13 @@ leaves it to an earlier build to read and to add to.
   that never had it from one that lost it, and an object in `config/` isn't protected from
   whoever can delete it. A build that turns on a name in `required` also stores its key files
   as a later kind that a build of version 1 passes over, so that removing `features` leaves the
-  repository closed to an earlier build. A name in the other two lists has no such guard: it is
+  repository closed to an earlier build. It does that only for the password it holds. It must
+  remove or rewrap every version 2 key file, those of other passwords too, since one it leaves
+  opens the repository to a build of version 1 once `features` is gone. New key material that a
+  later key file carries beside the master key of version 1 is derived from that master key with
+  HKDF and stored nowhere else. This build's `key passwd` replaces the key file that opened the
+  repository and no other, so material held in a later key file would go stale under the old
+  password. A name in the other two lists has no such guard: it is
   a safety against a mistake, not against someone with write access to the storage.
 - `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
   only, since it can't know what the handle is used for.
@@ -813,7 +846,15 @@ Further rules:
 - A backup never merges index objects.
 - An object is closed once it lists at least 50 000 blobs. The last one of each write is as short
   as it is.
-- The blobs of one pack are never split across two objects.
+- ark never splits the blobs of one pack across two objects. A reader doesn't rely on it: it
+  takes the records of every object it opens, so one pack may be listed by several, and a blob
+  listed twice is taken from the pack with the smaller name.
+- An object holds at most 67108823 bytes of content, the maximum less the 41 bytes of the seal,
+  see [Maximum size](#maximum-size). With 40 bytes for the counts and one pack name, a pack that is
+  listed in one object holds at most 1525199 blobs. ark's packs close at 16 MiB and hold about
+  410000 at most, so none comes near it. A writer of another build with a larger pack splits its
+  records across objects. ark's own prune and `repair index` refuse to store an object above the
+  bound with an error, so the index of that type can't be written anew.
 
 Prune writes the index of a type anew when a listed pack goes or is rewritten, when an index
 object doesn't open, or when there are more objects than one per 50 000 blobs listed.
@@ -1257,7 +1298,7 @@ repository beside every other.
 | a type byte, a flag bit from bit 3 to bit 7, or a version byte in a tree node | refuses that node, see [Tree node](format/tree-node.md#how-the-format-grows): a snapshot that doesn't reach it still restores |
 | a pair in the extra field of a tree entry | keeps it with the entry byte for byte, gives it no meaning, and shows it to nobody: a restore, an export, a listing, and a mount hand out the entry without it, see [Extra field](format/tree-node.md#extra-field) |
 | a namespace beside the ones under [Layout](#layout), or an object under another name in `config/` or `lostpacks/` | never reads it, and forget, prune, repair index, and `key passwd` leave it alone; `ark info` counts the bytes of an object in `config/` or `lostpacks/` |
-| a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning |
+| a label under `ark/` | keeps it with the snapshot, shows it and filters on it like any label, and gives it no meaning. Any source and any import can store one, only a caller's own labels are refused: a later meaning must be safe to forge, so informational only, never a proof, a pin or a way to hide a snapshot |
 | a reference to a blob in a namespace of its own, in a label, or in an extra pair | marks no blob alive: a prune of version 1 follows the manifests under `snapshots/` and the tree nodes they reach, and deletes what only the reference holds, with exit 0. A later build that stores one turns on a name in `required_to_remove` first |
 | a name in `required` of [`features`](#features) | refuses the repository, at `Open` and at the next lock of a handle that is open |
 | a name in `required_to_write` of `features` | reads the repository and stores, replaces, and removes nothing but its own lock |

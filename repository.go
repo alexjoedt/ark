@@ -289,6 +289,10 @@ func (r *Repository) ID() string { return r.id }
 // same data reuses the packs an index object lists already, which is what the
 // backup stored up to its last checkpoint; the rest stays until Prune deletes
 // it.
+//
+// A parent tree node whose blob does not open fails the backup with
+// [ErrCorruptTree] before it stores anything: a tree node is named by its
+// content, so the new snapshot would share the damaged node.
 func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOption) (*Snapshot, error) {
 	o := &backupOptions{}
 	for _, opt := range opts {
@@ -424,7 +428,9 @@ func (r *Repository) matchSnapshots(
 		filter.IDs = resolved
 	}
 
-	manifests, err := r.readManifests(ctx)
+	// A manifest named by id is not passed over: asking for it by id and
+	// getting nothing back would hide it. One that is not named is.
+	manifests, err := r.readManifests(ctx, true, filter.IDs...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -727,7 +733,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 			return nil, fmt.Errorf("gc: remove temporary files: %w", err)
 		}
 	}
-	manifests, err := r.readManifests(ctx)
+	manifests, err := r.readManifests(ctx, false)
 	if err != nil {
 		return nil, fmt.Errorf("gc: failed to list manifests: %w", err)
 	}

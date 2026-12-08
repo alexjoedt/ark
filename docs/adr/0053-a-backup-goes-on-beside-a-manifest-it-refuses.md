@@ -35,3 +35,15 @@ operation.
 The backup treats every failed lookup of the parent this way, not only a refused manifest: when
 listing the manifests fails at the backend, it also reads every file again, stores the snapshot
 without a parent, warns and exits 7. The warning carries the error, which tells the two apart.
+An explicit `--parent` of a snapshot of another source type or name lends nothing and is such a
+lookup too: it warns naming the other source, counts in `warnings` and exits 7, so a script that
+asked for that parent notices.
+
+A parent tree node whose blob doesn't open (`ErrCorruptTree` from its pack) is the exception: the
+backup fails with exit 5 before it stores anything, because a tree node is named by its content and
+the new snapshot would share the damaged node. The walk doesn't recompute the content hash of a node
+that opens; `ark check --read-packs` does. A node that opens but decodes badly can't be shared and
+warns with exit 7 like one of a later format. The refusal covers a damaged node anywhere in the
+parent's tree, also one the new tree can't reuse, and only the parent's tree: a backup reads no
+other snapshot's nodes, so it can still share a damaged node that only another snapshot reaches.
+`ark check --read-packs` finds that one.

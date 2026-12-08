@@ -361,6 +361,23 @@ func TestArchivePageStatesEveryImportRefusal(t *testing.T) {
 	}
 }
 
+// TestImportMapsAForeignParent: a parent_id that is no 32 lowercase hex is
+// mapped as an id of that value is, so it names the copy an import of the
+// parent's archive makes, and a huge one is judged by its mapped size.
+func TestImportMapsAForeignParent(t *testing.T) {
+	r := initArchiveRepo(t)
+	for _, parent := range []string{"01HZX0000000000000000000AB", strings.Repeat("A", 32), strings.Repeat("x", 1_048_300)} {
+		archive := tarOf(t, metaMember(`{"version":1,"parent_id":"`+parent+`"}`), fileMember("data/f"))
+		snap, err := r.Import(context.Background(), bytes.NewReader(archive))
+		if err != nil {
+			t.Fatalf("Import with parent_id %.20q: %v", parent, err)
+		}
+		if want := importedSnapshotID(SnapshotID(parent)); snap.ParentID != want || !isHexSnapshotID(string(want)) {
+			t.Errorf("parent_id %.20q imported as %q, want %q", parent, snap.ParentID, want)
+		}
+	}
+}
+
 // TestImportTakesMetadataWithoutTheKeysItAlwaysHolds: a key the manifest
 // always holds may be missing from the metadata, as the archive page says.
 func TestImportTakesMetadataWithoutTheKeysItAlwaysHolds(t *testing.T) {
@@ -371,5 +388,16 @@ func TestImportTakesMetadataWithoutTheKeysItAlwaysHolds(t *testing.T) {
 	}
 	if !snap.CreatedAt.IsZero() || snap.SourceName != "" || snap.Host != "" || snap.Stats.FileCount != 1 {
 		t.Errorf("imported %+v", snap)
+	}
+}
+
+// TestDeviceNumberOfSevenOctalDigitsStaysInItsField: 0o7777777 is the largest
+// device number a header field holds, the next one goes into a PAX record.
+func TestDeviceNumberOfSevenOctalDigitsStaysInItsField(t *testing.T) {
+	var h tar.Header
+	setTarDevice(&h, 0o7777777, 0o7777777+1)
+	if h.Devmajor != 0o7777777 || h.Devminor != 0 || len(h.PAXRecords) != 1 ||
+		h.PAXRecords["SCHILY.devminor"] != "2097152" {
+		t.Errorf("header holds major %d, minor %d, records %v", h.Devmajor, h.Devminor, h.PAXRecords)
 	}
 }

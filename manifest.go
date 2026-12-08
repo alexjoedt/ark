@@ -319,13 +319,21 @@ type chunkRef struct {
 
 // checkFits refuses m, a manifest whose parent, time, root and stats are not
 // known yet, when it would not fit its maximum with each of them at its
-// widest. A backup asks before it reads a file; saveManifest checks the
-// manifest it stores.
+// widest; a parent it names is measured as it is, and so is the root key it
+// names, as an imported one does; with none, root_tree, the longer key. A
+// backup asks before it reads a file; saveManifest checks the manifest it
+// stores.
 func (m *manifest) checkFits() error {
 	w := *m
-	w.ParentID = SnapshotID(strings.Repeat("0", 32))
+	if w.ParentID == "" {
+		w.ParentID = SnapshotID(strings.Repeat("0", 32))
+	}
 	w.CreatedAt = time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
-	w.Root, w.RootTree = strings.Repeat("0", 64), ""
+	if w.Root != "" {
+		w.Root = strings.Repeat("0", 64)
+	} else {
+		w.RootTree = strings.Repeat("0", 64)
+	}
 	w.Writer = writer
 	n := int64(math.MaxInt64)
 	w.Stats = manifestStats{n, n, n, n, n, n, n, n, n, n, n, time.Duration(math.MinInt64).String()}
@@ -403,8 +411,10 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	if errors.Is(err, errSealBroken) {
 		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
 	}
-	// No build stores a manifest that large, but anyone with storage access
-	// can, key or not: its tag is never read, and a Forget by id removes it.
+	// No build stores a manifest that large. One stored past the maximum is
+	// judged before its tag is read, so anyone with storage access can put it
+	// there; one that decompresses past it is judged after the tag, so only a
+	// holder of the key can. A Forget by id removes either unread.
 	if errors.Is(err, errTooLarge) {
 		return nil, fmt.Errorf("snapshot %s: %w; a forget of this id removes it unread", id, err)
 	}
@@ -461,14 +471,26 @@ func undecodableManifest(id SnapshotID, err error) error {
 }
 
 // readManifests returns all manifests, newest first. A manifest that does not
-// load is an error: a listing must not hide a snapshot, and prune must not
-// treat one it cannot read as absent and sweep its objects. One that is gone
-// by the time it is read was deleted after the listing and is left out.
-func (r *Repository) readManifests(ctx context.Context) ([]*manifest, error) {
+// load is an error, except one past its maximum when passOver is set: a
+// listing must not hide a snapshot, and prune must not treat one it cannot
+// read as absent and sweep its objects. One that is gone by the time it is
+// read was deleted after the listing and is left out.
+//
+// With passOver, one past its maximum, stored or decompressed, is left out
+// and logged with the forget that removes it: a listing and a policy forget
+// leave it alone, while prune, which sweeps what no manifest names, still
+// fails on it. A backup goes on without a parent and warns, as beside any
+// refused manifest. A manifest named in strict is never passed over.
+func (r *Repository) readManifests(ctx context.Context, passOver bool, strict ...SnapshotID) ([]*manifest, error) {
 	var manifests []*manifest
 	err := r.backend.List(ctx, SnapshotFile, func(info BlobInfo) error {
 		m, err := r.loadManifest(ctx, SnapshotID(info.Name))
 		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if passOver && errors.Is(err, errTooLarge) && !slices.Contains(strict, SnapshotID(info.Name)) {
+			r.logger.WarnContext(ctx, "passing over a manifest past its maximum, forget it by id to remove it",
+				"snapshot", info.Name, "error", err)
 			return nil
 		}
 		if err != nil {
@@ -591,7 +613,7 @@ func walkSnapshot(
 // The manifests are the only record of what a source last backed up; there is
 // no pointer object that can drift from them.
 func (r *Repository) latestSnapshotID(ctx context.Context, series seriesKey) (SnapshotID, error) {
-	manifests, err := r.readManifests(ctx)
+	manifests, err := r.readManifests(ctx, false)
 	if err != nil {
 		return "", err
 	}

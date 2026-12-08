@@ -31,8 +31,8 @@ func backupManifest(meta SourceMeta, opts backupOptions) *manifest {
 
 // runBackup executes the CDC backup pipeline by walking src and chunking
 // every regular file into the CAS. Returns the completed manifest and the
-// warnings: that no parent was found, when the lookup failed, then the
-// entries that changed while the backup ran.
+// warnings: that no parent was found or the one found did not load, then
+// the entries that changed while the backup ran.
 func (r *Repository) runBackup(
 	ctx context.Context, src Source, meta SourceMeta, opts backupOptions, session *packSession,
 ) (*manifest, []error, error) {
@@ -45,16 +45,32 @@ func (r *Repository) runBackup(
 		var err error
 		parentID, err = r.latestSnapshotID(ctx, seriesKey{meta.Type, meta.Name, opts.host})
 		if err != nil {
-			logger.WarnContext(ctx, "failed to resolve the parent snapshot", "error", err)
+			logger.DebugContext(ctx, "failed to resolve the parent snapshot", "error", err)
 			lookupWarning = []error{fmt.Errorf(
 				"no parent snapshot, so every file is read again and the snapshot has no parent: %w", err)}
 		}
 	}
 
 	parent, checked, err := r.parentFiles(ctx, session, parentID, meta)
+	// A node is named by its content alone, so a backup beside a damaged one
+	// stores none in its place: it reuses the damaged blob wherever its tree
+	// holds the same node. A node that opens but decodes badly is no blob the
+	// new tree can share, so it only costs the parent.
+	if errors.As(err, new(damagedNodeError)) {
+		return nil, nil, fmt.Errorf("parent snapshot %s has a damaged tree, which a new snapshot would share, "+
+			"so nothing is stored; find the damaged pack with ark check --read-packs and move it out of the "+
+			"repository, as the troubleshooting steps for corrupt objects describe: %w", parentID, err)
+	}
 	if err != nil {
-		logger.WarnContext(ctx, "failed to load the parent snapshot, reading every file",
+		logger.DebugContext(ctx, "failed to load the parent snapshot, reading every file",
 			"parent", parentID, "error", err)
+		const then = "so every file is read again and the snapshot has no parent"
+		if errors.As(err, new(otherSourceError)) {
+			err = fmt.Errorf("parent snapshot %s %w, %s", parentID, err, then)
+		} else {
+			err = fmt.Errorf("parent snapshot %s did not load, %s: %w", parentID, then, err)
+		}
+		lookupWarning = append(lookupWarning, err)
 		parentID = ""
 	}
 
@@ -458,7 +474,7 @@ func (r *Repository) parentFiles(
 		return nil, false, err
 	}
 	if m.SourceName != source.Name || m.SourceType != source.Type {
-		return nil, false, fmt.Errorf("parent %s belongs to %s source %q", id, m.SourceType, m.SourceName)
+		return nil, false, otherSourceError{m.SourceType, m.SourceName}
 	}
 	// A rewrite in the same timestamp tick as the parent's read leaves the
 	// stat unchanged, so a file whose mtime is not clearly older than the
@@ -470,7 +486,20 @@ func (r *Repository) parentFiles(
 	// and do not stay in the store for the length of the run.
 	walk := *session.trees
 	walk.packs = newPackCache()
-	load := func(hash string) (*treeNode, error) { return loadTreeNode(ctx, &walk, hash) }
+	load := func(hash string) (*treeNode, error) {
+		data, err := walk.Get(ctx, hash)
+		if errors.Is(err, ErrCorruptTree) {
+			return nil, damagedNodeError{fmt.Errorf("tree: failed to load node %s: %w", hash, err)}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("tree: failed to load node %s: %w", hash, err)
+		}
+		node, err := decodeTreeNode(data)
+		if err != nil {
+			return nil, fmt.Errorf("tree: node %s: %w", hash, err)
+		}
+		return node, nil
+	}
 	root, _, err := snapshotRoot(load, m)
 	if err != nil {
 		return nil, false, err
@@ -505,6 +534,22 @@ func (r *Repository) parentFiles(
 		}
 	}
 	return files, true, nil
+}
+
+// damagedNodeError is a parent tree node whose blob does not open.
+type damagedNodeError struct{ err error }
+
+func (e damagedNodeError) Error() string { return e.err.Error() }
+func (e damagedNodeError) Unwrap() error { return e.err }
+
+// otherSourceError is the refusal of a parent of another source type or name.
+type otherSourceError struct {
+	typ  SourceType
+	name string
+}
+
+func (e otherSourceError) Error() string {
+	return fmt.Sprintf("belongs to %s source %q", e.typ, e.name)
 }
 
 // unchanged reports whether cur can take prev's chunks without being read.

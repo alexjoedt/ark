@@ -40,11 +40,11 @@ what it writes anew, per key:
 |---|---|
 | `version` | must be written `1`, see [What an import refuses](#what-an-import-refuses) |
 | `id` | kept when it's 32 lowercase hex characters. Any other value becomes the first 32 hex characters of the SHA-256 of its bytes, and an empty or missing one a new random ID |
-| `parent_id` | kept as it is, also when the repository holds no such snapshot |
+| `parent_id` | kept when it's empty or 32 lowercase hex characters, also when the repository holds no such snapshot. Any other value becomes the first 32 hex characters of the SHA-256 of its bytes, the ID an import gives an `id` of that value, so the chain to an imported parent holds |
 | `created_at` | kept, stored in UTC |
 | `source_name` | kept |
 | `source_type` | kept |
-| `labels` | kept |
+| `labels` | kept, the keys under `ark/` too: an archive can carry any, as a source can |
 | `excludes` | kept |
 | `tags` | kept |
 | `host` | kept |
@@ -158,6 +158,24 @@ entry that has no mtime, which the tree stores as the lowest value, goes out wit
 1970-01-01T00:00:00Z, and no record. An import stores that as a time, so the imported tree
 differs from the exported one in that entry.
 
+## How the archive grows
+
+An import of version 1 reads the members it knows and drops the rest, so a later build adds to
+the archive only by moves it can survive:
+
+- What a restore may leave out goes into a PAX record or a tar member type that an import
+  ignores: it drops every record it doesn't know, see [PAX records](#pax-records), and passes over
+  a member of another type under `data/`, see [Types](#types).
+- What a restore must honour, such as the archive form of a flag bit of the tree node, can't go
+  there, since an import of version 1 would drop it and store a snapshot that restores without it.
+  A later build that exports it also adds a key to `metadata.json` for it, which an import of
+  version 1 refuses with `ErrUnsupportedFormat`, see
+  [What an import refuses](#what-an-import-refuses).
+- Another container is no move at all. An import tells gzip by its first bytes and reads anything
+  else as a tar stream, so a zstd or encrypted archive fails as a stream that doesn't read, an
+  error and not `ErrUnsupportedFormat`. A later build writes an uncompressed tar stream, and the
+  user compresses it.
+
 ## What an export loses
 
 The archive holds every byte of content, every entry, and every field of a tree entry except:
@@ -167,7 +185,7 @@ The archive holds every byte of content, every entry, and every field of a tree 
 - the absence of an mtime, see [Times](#times)
 - the chunk boundaries and the tree node names: the import cuts and names them with the importing
   repository's keys and chunker
-- `stats`, `writer`, and an `id` that isn't 32 lowercase hex, see [Metadata](#metadata)
+- `stats`, `writer`, and an `id` or `parent_id` that isn't 32 lowercase hex, see [Metadata](#metadata)
 
 ## What an import refuses
 

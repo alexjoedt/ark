@@ -79,19 +79,24 @@ writer, every accepted risk included.
 - Open refuses a key file asking for more than time 16, 255 threads or 1 GiB of memory, or for less
   than 8 KiB of memory per thread, reads at most 64 KiB of a
   key file, the config or the features object, reads at most 1000 key files and runs argon2id for at
-  most 20 of them, so a forged key file cannot make it allocate or spin without bound. A key file it
-  does not read costs no run, so such files cannot use up the 20:
+  most 20 of them, so a forged key file cannot make it allocate or spin without bound. It tries only
+  key files named 32 lowercase hex characters and decompresses a `key` to at most 1024 bytes. A key
+  file it does not read costs no run, so such files cannot use up the 20:
   `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
   `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
-  `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
+  `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`,
+  `TestOpenTriesOnlyKeyFilesNamedLikeAWriterNamesThem`, `TestKeyOfALargeFrameFailsLikeAWrongPassword`.
   These bounds are permanent. A key file at them costs one run of 1 GiB and tens of seconds, and
-  20 such files a delay of minutes, never a lockout (ADR 0047).
+  20 such files a delay of minutes. They are a lockout too: 20 key files that a reader tries,
+  listed before the genuine one, use up the 20 runs, and the right password fails until someone
+  with access to the storage removes them (ADR 0047, 0055).
 - `key passwd` writes, per parameter, the larger of the key file that opened the repository and the
   defaults: `TestChangePasswordKeepsRaisedKDFParameters`.
 - No planted object makes a reader allocate without bound: it reads at most 64 KiB of a lock, 1 MiB
   of a manifest and 64 MiB of an index object, refuses one stored larger before it checks the tag
   and one that decompresses larger once the decoder passes the maximum, and never reads the
-  lost-pack marker, only asks whether it exists. A forget by id removes a manifest stored larger.
+  lost-pack marker, only asks whether it exists. A forget by id removes a manifest past its
+  maximum, stored or decompressed.
   A writer stores none larger, and a backup or an import refuses a manifest too large before it
   stores a file:
   `TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum`, `TestLostPackMarkerIsNeverRead`,
@@ -209,11 +214,17 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
   listed, until a prune or a rebuild of the index drops the entries:
   `TestReplayedIndexObjectIsPassedOver`.
 - Object sizes and counts per namespace show: the size of every pack and index object, and with the
-  index sizes the number of chunks and trees. A sealed chunk is 41 bytes plus its zstd frame under
+  index sizes the number of chunks and trees. The length of a pack's sealed table gives the number
+  of blobs the pack holds, also at rest. A sealed chunk is 41 bytes plus its zstd frame under
   format byte `0x02`, or plus its plain length under `0x03`, and a pack is its sealed chunks plus a
   sealed table, so the stored bytes show, while the boundaries between the blobs of a pack do not
   at rest, they sit in the sealed table. A host that sees the range reads of a restore or a backup
-  sees the offset and length of every blob it is asked for, which are those boundaries. A stored
+  sees the offset and length of every blob it is asked for, which are those boundaries. The
+  chunk lengths come from a gear table keyed by the chunker seed. Attacks on keyed
+  content-defined chunking that recover such a table from the lengths of chosen files, and then
+  fingerprint files by their chunk lengths, are published; this page cites none and ark has not been
+  tested against them. A host that can have files of its choosing backed up and sees the blob
+  lengths should be assumed able to try. A stored
   lost-pack marker shows that an index load found a data pack missing or a data index object that
   does not open: `TestListingRevealsCountsAndSizes`.
 - The format byte is plaintext. For a single object, a key file's `key` field, and the first blob
@@ -230,12 +241,15 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
   forged key file instead of failing with an error: `TestOpenRejectsUnknownKeyFiles`.
 - XChaCha20-Poly1305 does not commit to its key, and ark adds no commitment. Whoever can store key
   files can build one whose tag verifies under up to 28 guessed passwords, 560 per Open with the
-  20 argon2id runs. Open answers it like a wrong password, so the guesses show only in the
-  microseconds Open takes, which is out of scope. A planted key file that seals a usable master
-  key under one guess still answers that guess, 20 per Open, and each probe is a run that fails in
-  front of the user with the genuine key file out of reach. A reader of the storage guesses
-  offline on the genuine key file without any of this:
-  `TestPlantedKeyFileFailsLikeAWrongPassword`.
+  20 argon2id runs. Open answers it like a wrong password, so the guesses show only in the time
+  Open takes, which is out of scope: microseconds, or a few milliseconds when the planted key
+  frame declares a large window, which makes the decoder allocate up to 8 MiB before the 1024-byte
+  cap stops the decoding a block past it. A planted key file that seals a usable master key under
+  one guess still answers that guess, 20 per Open. Each probe is a run that fails in front of the
+  user while the genuine key file is out of reach, and the first key file that opens wins: a
+  planted one under the right guess, listed before the genuine one, makes the user write under keys
+  the attacker holds. A reader of the storage guesses offline on the genuine key file without any
+  of this: `TestPlantedKeyFileFailsLikeAWrongPassword`.
 - A planted key file without a password opens only if the user switches to `--insecure-no-password`
   after `ErrNotPasswordProtected`, whose message says to do so only if the user created the
   repository that way or removed its password: `TestNotPasswordProtectedErrorWarnsAboutPlantedKeyFiles`.

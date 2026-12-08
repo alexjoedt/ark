@@ -541,6 +541,131 @@ func TestFixtureV1ImportsTheStoredArchive(t *testing.T) {
 	})
 }
 
+// TestFixtureV1ExportsTheStoredArchive exports the snapshot the stored
+// archive was made of and compares the bytes, the one link the archive
+// changes put back: the metadata member, its mode and indent, the headers and
+// the device fields are what version 1 writes. A build that fails it writes
+// another archive for the same snapshot.
+func TestFixtureV1ExportsTheStoredArchive(t *testing.T) {
+	want, err := os.ReadFile(v1fixture.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		ID ark.SnapshotID `json:"id"`
+	}
+	tr := tar.NewReader(bytes.NewReader(want))
+	if h, err := tr.Next(); err != nil || h.Name != "metadata.json" {
+		t.Fatalf("the stored archive does not open with metadata.json: %v", err)
+	}
+	if err := json.NewDecoder(tr).Decode(&meta); err != nil || meta.ID == "" {
+		t.Fatalf("the metadata of the stored archive names no snapshot: %v", err)
+	}
+	i := slices.IndexFunc(v1fixture.Repos(), func(fx v1fixture.Repo) bool { return fx.Dir == v1fixture.DirNoPassword })
+	fx := v1fixture.Repos()[i]
+	repo := openFixture(t, fx, copyFixture(t, fx, arkmem.New()))
+	var export bytes.Buffer
+	if err := repo.Export(context.Background(), meta.ID, &export); err != nil {
+		t.Fatalf("Export of %s: %v", meta.ID, err)
+	}
+	var got bytes.Buffer
+	relinked := false
+	tr, tw := tar.NewReader(&export), tar.NewWriter(&got)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Name == "data/data/big.hard2" && h.Linkname == "data/data/big.bin" {
+			h.Linkname, relinked = "data/data/big.hard", true
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !relinked {
+		t.Error("the export holds no data/data/big.hard2 linked to data/data/big.bin, " +
+			"the one link the stored archive changes")
+	}
+	if !bytes.Equal(got.Bytes(), want) {
+		n := 0
+		for n < min(got.Len(), len(want)) && got.Bytes()[n] == want[n] {
+			n++
+		}
+		t.Errorf("export is %d bytes, the stored archive %d, first difference at byte %d", got.Len(), len(want), n)
+	}
+}
+
+// TestFixtureV1ImportImpliesAMissingDirectory imports the stored archive
+// without the member of data/docs/: the import stores the directory with mode
+// 0755 and the owner and mtime of the first member below it.
+func TestFixtureV1ImportImpliesAMissingDirectory(t *testing.T) {
+	data, err := os.ReadFile(v1fixture.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	tr, tw := tar.NewReader(bytes.NewReader(data)), tar.NewWriter(&archive)
+	var first *tar.Header
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Name == "data/docs/" {
+			continue
+		}
+		if first == nil && strings.HasPrefix(h.Name, "data/docs/") {
+			first = h
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if first == nil {
+		t.Fatal("the stored archive holds no member below data/docs/")
+	}
+	i := slices.IndexFunc(v1fixture.Repos(), func(fx v1fixture.Repo) bool { return fx.Dir == v1fixture.DirNoPassword })
+	fx := v1fixture.Repos()[i]
+	ctx := context.Background()
+	repo := openFixture(t, fx, copyFixture(t, fx, arkmem.New(), ark.ConfigFile, ark.KeyFile))
+	snap, err := repo.Import(ctx, &archive)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	var sink entrySink
+	if _, err := repo.Restore(ctx, snap.ID, &sink); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	j := slices.IndexFunc(sink.entries, func(f v1fixture.File) bool { return f.Path == "docs/" })
+	if j < 0 {
+		t.Fatal("no entry docs/ restored")
+	}
+	got := sink.entries[j].FileInfo
+	if got.Type != ark.FileTypeDirectory || got.Mode != 0o755 || got.UID != first.Uid ||
+		got.GID != first.Gid || !got.ModTime.Equal(first.ModTime) {
+		t.Errorf("implied directory %+v, want mode 0755 with the owner and mtime of %s", got, first.Name)
+	}
+}
+
 // checkArchiveCoverage fails unless the archive holds the root, every entry
 // type, a hardlink that names another hardlink, an xattr and a name that is
 // not UTF-8.

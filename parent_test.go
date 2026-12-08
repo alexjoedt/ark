@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -319,6 +320,161 @@ func TestBackupRecordsOnlyAParentItUsed(t *testing.T) {
 	}
 	if broken.ParentID != "" {
 		t.Errorf("an unloadable parent was recorded: %q", broken.ParentID)
+	}
+	for name, snap := range map[string]*ark.Snapshot{"foreign": foreign, "unloadable": broken} {
+		if len(snap.Warnings) != 1 || snap.Stats.Warnings != 1 {
+			t.Errorf("%s parent: %d warnings, stats %d, want 1", name, len(snap.Warnings), snap.Stats.Warnings)
+		}
+	}
+	if msg := fmt.Sprint(foreign.Warnings); !strings.Contains(msg, `belongs to file source "other"`) ||
+		strings.Contains(msg, "did not load") {
+		t.Errorf("foreign parent warning %q, want it to name the source, not a load failure", msg)
+	}
+	if len(used.Warnings) != 0 {
+		t.Errorf("a usable parent drew warnings: %v", used.Warnings)
+	}
+}
+
+// A parent whose tree does not load is a failed lookup like a refused
+// manifest (ADR 0053): the backup reads every file, stores no parent and
+// counts one warning that names the parent, which carries the error class.
+func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(t *testing.T, b ark.Backend, repo *ark.Repository, id ark.SnapshotID)
+		want error
+	}{
+		"node version 2": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			ctx := context.Background()
+			top, err := ark.RootTree(ctx, repo, id)
+			if err != nil {
+				t.Fatalf("RootTree: %v", err)
+			}
+			data := openObject(t, repo, ark.TreeFile, top)
+			data[0] = 2
+			if err := ark.ReplaceRootTree(ctx, repo, id, data); err != nil {
+				t.Fatalf("ReplaceRootTree: %v", err)
+			}
+		}, ark.ErrUnsupportedFormat},
+		"flag bit 3": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			if err := ark.FlagEntry(context.Background(), repo, id, "data.txt", 3); err != nil {
+				t.Fatalf("FlagEntry: %v", err)
+			}
+		}, ark.ErrUnsupportedFormat},
+		"type 9": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			if err := ark.RetypeEntry(context.Background(), repo, id, "data.txt", 9); err != nil {
+				t.Fatalf("RetypeEntry: %v", err)
+			}
+		}, ark.ErrUnsupportedFormat},
+		"byte after the last entry": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			ctx := context.Background()
+			top, err := ark.RootTree(ctx, repo, id)
+			if err != nil {
+				t.Fatalf("RootTree: %v", err)
+			}
+			data := append(openObject(t, repo, ark.TreeFile, top), 0)
+			if err := ark.ReplaceRootTree(ctx, repo, id, data); err != nil {
+				t.Fatalf("ReplaceRootTree: %v", err)
+			}
+		}, ark.ErrCorruptTree},
+		"root not hex": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			ctx := context.Background()
+			root, rootTree, err := ark.ManifestRoots(ctx, repo, id)
+			if err != nil {
+				t.Fatalf("ManifestRoots: %v", err)
+			}
+			if root != "" {
+				root = strings.ToUpper(root)
+			} else {
+				rootTree = strings.ToUpper(rootTree)
+			}
+			if err := ark.SetManifestRoots(ctx, repo, id, root, rootTree); err != nil {
+				t.Fatalf("SetManifestRoots: %v", err)
+			}
+		}, nil},
+		"tree pack gone": {func(t *testing.T, b ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			top, err := ark.RootTree(context.Background(), repo, id)
+			if err != nil {
+				t.Fatalf("RootTree: %v", err)
+			}
+			deletePackOf(t, b, repo, ark.TreeFile, top)
+		}, ark.ErrMissingTree},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := arkmem.New()
+			repo := openRepo(t, b)
+			parent, err := repo.Backup(ctx, stubSource{name: "app", content: "one"})
+			if err != nil {
+				t.Fatalf("Backup: %v", err)
+			}
+			tc.edit(t, b, repo, parent.ID)
+
+			snap, err := repo.Backup(ctx, stubSource{name: "app", content: "two"})
+			if err != nil {
+				t.Fatalf("Backup beside the parent: %v", err)
+			}
+			if snap.ParentID != "" || len(snap.Warnings) != 1 || snap.Stats.Warnings != 1 {
+				t.Fatalf("Backup: parent %q, %d warnings, stats %d, want no parent and one warning",
+					snap.ParentID, len(snap.Warnings), snap.Stats.Warnings)
+			}
+			if w := snap.Warnings[0]; !strings.Contains(w.Error(), string(parent.ID)) {
+				t.Errorf("the warning does not name the parent %s: %v", parent.ID, w)
+			}
+			if tc.want != nil && !errors.Is(snap.Warnings[0], tc.want) {
+				t.Errorf("the warning = %v, want %v", snap.Warnings[0], tc.want)
+			}
+		})
+	}
+}
+
+// TestBackupRefusesADamagedParentTree: a node is named by its content, so a
+// backup beside a parent whose tree pack has a flipped byte would reuse the
+// damaged node. It stores nothing and fails with ErrCorruptTree, naming the
+// parent and the repair. Once the pack is moved out and check has marked it
+// lost, the next backup warns, stores the nodes again and both snapshots
+// restore.
+func TestBackupRefusesADamagedParentTree(t *testing.T) {
+	ctx := context.Background()
+	b := newOpCountingBackend()
+	repo := openRepo(t, b)
+	src := smallFiles("app", 6)
+	first := mustBackup(t, repo, src)
+	top, err := ark.RootTree(ctx, repo, first.ID)
+	if err != nil {
+		t.Fatalf("RootTree: %v", err)
+	}
+	obj := readBlob(t, b, repo, ark.TreeFile, top)
+	obj[len(obj)-1] ^= 1
+	writeBlob(t, b, repo, ark.TreeFile, top, obj)
+
+	b.take()
+	_, err = repo.Backup(ctx, src)
+	if !errors.Is(err, ark.ErrCorruptTree) || !strings.Contains(err.Error(), string(first.ID)) ||
+		!strings.Contains(err.Error(), "ark check --read-packs") {
+		t.Fatalf("Backup beside the damaged parent = %v, want ErrCorruptTree naming %s and the repair", err, first.ID)
+	}
+	for op := range b.take() {
+		if strings.HasPrefix(op, "put ") {
+			t.Errorf("the refused backup stored an object: %s", op)
+		}
+	}
+
+	deletePackOf(t, b, repo, ark.TreeFile, top)
+	mustCheck(t, repo)
+	again := mustBackup(t, repo, src)
+	if len(again.Warnings) != 1 || !errors.Is(again.Warnings[0], ark.ErrMissingTree) {
+		t.Errorf("Backup after the repair: warnings %v, want one wrapping ErrMissingTree", again.Warnings)
+	}
+	assertRestores(t, repo, again, src)
+	assertRestores(t, repo, first, src)
+	if check := mustCheck(t, repo); len(check.Errors) != 0 {
+		t.Errorf("Check after the repair = %+v, want no errors", check)
+	}
+	if _, err := repo.Prune(ctx); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if check := mustCheck(t, repo); len(check.Errors) != 0 || len(check.Warnings) != 0 {
+		t.Errorf("Check after the prune = %+v, want no findings", check)
 	}
 }
 

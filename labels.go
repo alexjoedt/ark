@@ -11,7 +11,9 @@ import (
 )
 
 // ReservedLabelPrefix starts the label keys ark's own sources record. A
-// caller's labels must not use it.
+// caller's labels must not use it. Only those are refused: a Source and an
+// import can store any key under it, so a later meaning of one must be safe
+// to forge.
 const ReservedLabelPrefix = "ark/"
 
 const (

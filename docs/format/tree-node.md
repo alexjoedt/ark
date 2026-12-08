@@ -333,7 +333,11 @@ decodes the node as before.
   with a source that reports a change time and an inode, those match too. So a directory source
   reads a file again, and the field goes, after a `chmod`, a `chown` or a `setxattr`, which move
   the change time, and when the file was modified less than 2 seconds before the parent
-  snapshot's `created_at`, or later. A later build can count on the field only for a file that is taken unread, and
+  snapshot's `created_at`, or later. A file whose modification time is stored as a bound of the
+  range, before 1677-09-21 or after 2262-04-11, doesn't say when it was written: its change time
+  does, so the 2 seconds are judged by that, and it matches only with a change time and an inode
+  on both sides. A source that reports neither reads such a file again in every backup, and the
+  field goes. A later build can count on the field only for a file that is taken unread, and
   not on a file that kept its content. The node of a directory with a lost field is then
   another node under another name. The build reports neither loss: it prints no warning and
   counts none in the snapshot.

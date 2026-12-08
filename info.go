@@ -78,7 +78,7 @@ func (r *Repository) Info(ctx context.Context, opts ...InfoOption) (*RepositoryI
 		ownLock = lock.name
 	}
 
-	manifests, err := r.readManifests(ctx)
+	manifests, err := r.readManifests(ctx, false)
 	if err != nil {
 		return nil, err
 	}

@@ -262,6 +262,20 @@ func ReplaceRootTree(ctx context.Context, r *Repository, id SnapshotID, data []b
 // name turned into one without content under the type byte typ, and points
 // the manifest at it: the snapshot a build that knows typ would have written.
 func RetypeEntry(ctx context.Context, r *Repository, id SnapshotID, name string, typ byte) error {
+	return patchEntryHead(ctx, r, id, name, func(t, _ *byte) { *t = typ })
+}
+
+// FlagEntry is RetypeEntry with the type of a fifo kept and flag bit set on
+// the entry: the snapshot a build that knows that bit would have written.
+func FlagEntry(ctx context.Context, r *Repository, id SnapshotID, name string, bit uint) error {
+	return patchEntryHead(ctx, r, id, name, func(_, flags *byte) { *flags |= 1 << bit })
+}
+
+// patchEntryHead turns entry name of the root tree node of snapshot id into a
+// fifo, lets patch change its type and flags bytes and stores the node again.
+func patchEntryHead(
+	ctx context.Context, r *Repository, id SnapshotID, name string, patch func(typ, flags *byte),
+) error {
 	m, err := r.loadManifest(ctx, id)
 	if err != nil {
 		return err
@@ -292,7 +306,8 @@ func RetypeEntry(ctx context.Context, r *Repository, id SnapshotID, name string,
 	if n := bytes.Count(data, head); n != 1 {
 		return fmt.Errorf("the head of entry %s is in its node %d times, want once", name, n)
 	}
-	data[bytes.Index(data, head)+len(head)-1] = typ
+	at := bytes.Index(data, head) + len(head) - 1
+	patch(&data[at], &data[at+1])
 	return ReplaceRootTree(ctx, r, id, data)
 }
 

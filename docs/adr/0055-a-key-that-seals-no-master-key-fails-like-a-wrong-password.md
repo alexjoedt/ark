@@ -18,15 +18,31 @@ The bounds, from `keys.go`:
 - A `key` is at most 970 hex characters, 485 bytes sealed, of which 444 are ciphertext: 27 full
   Poly1305 blocks and a tail. That leaves room for at most 28 keys under one tag, about 26 with the
   known techniques.
-- `Open` runs argon2id for at most 20 key files, so one `Open` answers at most 560 guesses.
+- `Open` runs argon2id for at most 20 key files, so one `Open` answers at most 560 guesses. It
+  tries only key files named 32 lowercase hex characters, the name a writer gives and the one the
+  associated data carries; a name of any other kind is passed over unread, so a key file cannot
+  make the name longer or odder and the bound is the 1000 objects.
+- A `key` decompresses to at most 1024 bytes and a first frame that declares more is refused
+  before any decoding and any other stops being decoded once it passes that, a block at most past
+  it. A planted frame still costs the decoder an allocation of its declared window, at most 8 MiB:
+  measured in process, 2 to 3 ms and an allocation of that size, against 0.1 ms and 10 KiB on a
+  wrong guess. Beside argon2id and the process start that is invisible at the CLI.
 - The parameters are the attacker's, down to time 1 and 8 KiB, so the KDF costs them microseconds
   per guess. What slows the oracle is how often the user opens the repository.
 
-The preconditions, all at once: the attacker writes to the storage; the genuine key file is out of
-reach, removed or pushed behind 20 planted ones, so every probe is a run that fails in front of
-the user; the attacker sees the client's error or exit code, since the storage sees the same
-requests either way; and the password falls to a few thousand guesses. Whoever can read the
-storage needs none of this: the genuine key file verifies guesses offline, without limit.
+The preconditions, all at once: the attacker writes to the storage; the genuine key file is
+removed or pushed behind 20 planted ones, so every probe is a run that fails in front of the user;
+the attacker sees the client's error or exit code, since the storage sees the same requests either
+way; and the password falls to a few thousand guesses. Whoever can read the storage needs none of
+this: the genuine key file verifies guesses offline, without limit.
+
+The first key file that opens and is bound to the config wins, and the genuine file need not be
+out of reach for that. A planted key file that seals a master key a reader uses under the right
+guess, listed before the genuine one, opens the repository, and the user then writes under the
+attacker's data key, which the attacker holds. The config is plain, so its hash is no secret
+and the binding does not stop it. It needs the guess to be right, one per planted file. And 20
+planted key files named like a writer's, listed before the genuine one, use up the 20 runs, so the
+right password fails: a lockout until someone with access to the storage removes them.
 
 The oracle was real, though. A tag that failed was `ErrWrongPassword`, exit 6. A tag that verified
 over bytes that were no master key was `ErrUnsupportedFormat`, exit 1, with the key file named.
@@ -67,9 +83,12 @@ What stays, and is listed under the accepted risks of `docs/SECURITY.md`:
 
 - A key file that seals a master key a reader does use, under one guess, still answers that
   guess: `Open` succeeds or fails on the config binding. That is one guess per key file and 20 per
-  `Open`, what a commitment would have left too.
-- The time `Open` takes differs by microseconds between a tag that verifies and one that does not.
-  Timing on the client is out of scope.
+  `Open`, what a commitment would have left too. When the guess is the user's password it wins
+  over the genuine key file if it is listed first, and the user writes under the attacker's keys.
+- 20 key files named like a writer's, listed before the genuine one, lock out the right password.
+- The time `Open` takes differs by microseconds between a tag that verifies and one that does not,
+  and by a few milliseconds for a planted key frame with a large window. Timing on the client is
+  out of scope.
 
 A commitment can not be required later. Every later format version reads version 1 (0051), so a
 reader takes a key file without one for good, and a planted key file would simply leave it out. It

@@ -98,7 +98,7 @@ func TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum(t *testing.T) {
 			return backupString(ctx, r, "content")
 		}},
 		{ark.SnapshotFile, strings.Repeat("ab", 16), 1 << 20, func(ctx context.Context, r *ark.Repository) error {
-			_, err := r.Snapshots(ctx, ark.SnapshotFilter{})
+			_, err := r.Prune(ctx)
 			return err
 		}},
 		{ark.DataIndexFile, strings.Repeat("ab", 32), 64 << 20, func(ctx context.Context, r *ark.Repository) error {
@@ -262,5 +262,28 @@ func TestForgetRemovesAnOversizedManifest(t *testing.T) {
 	}
 	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
 		t.Errorf("manifest after Forget: %v, want ErrNotFound", err)
+	}
+}
+
+// An id filter reads the named manifests strictly and passes over an
+// oversized one it does not name.
+func TestSnapshotsByIDPassesOverAnOversizedManifestItDoesNotName(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	repo, id := backupFixture(t, b)
+	bad := ark.SnapshotID(strings.Repeat("ab", 32))
+	if err := b.Put(
+		ctx,
+		ark.Handle{Type: ark.SnapshotFile, Name: string(bad)},
+		bytes.NewReader(make([]byte, 2<<20)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.Snapshots(ctx, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}})
+	if err != nil || len(got) != 1 || got[0].ID != id {
+		t.Fatalf("Snapshots(%s) = %v, %v, want that snapshot", id, got, err)
+	}
+	if _, err := repo.Snapshots(ctx, ark.SnapshotFilter{IDs: []ark.SnapshotID{bad}}); err == nil {
+		t.Errorf("Snapshots(%s) = nil, want the oversized manifest's error", bad)
 	}
 }
