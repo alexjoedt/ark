@@ -519,7 +519,7 @@ func (b *orderedKeys) List(ctx context.Context, t ark.HandleType, fn func(ark.Bl
 // put stores body as the next key file in listing order.
 func (b *orderedKeys) put(t *testing.T, body []byte) {
 	t.Helper()
-	name := fmt.Sprintf("k%04d", len(b.order))
+	name := fmt.Sprintf("%032x", len(b.order))
 	putObject(t, b.Backend, ark.KeyFile, name, body)
 	b.order = append(b.order, name)
 }

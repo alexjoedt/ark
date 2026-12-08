@@ -79,11 +79,13 @@ writer, every accepted risk included.
 - Open refuses a key file asking for more than time 16, 255 threads or 1 GiB of memory, or for less
   than 8 KiB of memory per thread, reads at most 64 KiB of a
   key file, the config or the features object, reads at most 1000 key files and runs argon2id for at
-  most 20 of them, so a forged key file cannot make it allocate or spin without bound. A key file it
-  does not read costs no run, so such files cannot use up the 20:
+  most 20 of them, so a forged key file cannot make it allocate or spin without bound. It tries only
+  key files named 32 lowercase hex characters and decompresses a `key` to at most 1024 bytes. A key
+  file it does not read costs no run, so such files cannot use up the 20:
   `TestOpenRejectsUnknownKeyFiles`, `TestOpenRunsTheKDFForAtMostTwentyKeyFiles`,
   `TestOpenReadsAtMostAThousandKeyFiles`, `TestOpenPassesOverKeyFilesItDoesNotRead`,
-  `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`.
+  `TestOversizedKeyFileConfigAndFeaturesAreRefusedWithoutAllocating`,
+  `TestOpenTriesOnlyKeyFilesNamedLikeAWriterNamesThem`, `TestKeyOfALargeFrameFailsLikeAWrongPassword`.
   These bounds are permanent. A key file at them costs one run of 1 GiB and tens of seconds, and
   20 such files a delay of minutes, never a lockout (ADR 0047).
 - `key passwd` writes, per parameter, the larger of the key file that opened the repository and the

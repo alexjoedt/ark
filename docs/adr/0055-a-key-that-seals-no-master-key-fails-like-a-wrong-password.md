@@ -18,7 +18,12 @@ The bounds, from `keys.go`:
 - A `key` is at most 970 hex characters, 485 bytes sealed, of which 444 are ciphertext: 27 full
   Poly1305 blocks and a tail. That leaves room for at most 28 keys under one tag, about 26 with the
   known techniques.
-- `Open` runs argon2id for at most 20 key files, so one `Open` answers at most 560 guesses.
+- `Open` runs argon2id for at most 20 key files, so one `Open` answers at most 560 guesses. It
+  tries only key files named 32 lowercase hex characters, the name a writer gives and the one the
+  associated data carries; a name of any other kind is passed over unread, so a key file cannot
+  make the name longer or odder and the bound is the 1000 objects.
+- A `key` decompresses to at most 1024 bytes and a frame that declares more is refused before any
+  decoding, so a planted key file takes no longer on the right guess than on a wrong one.
 - The parameters are the attacker's, down to time 1 and 8 KiB, so the KDF costs them microseconds
   per guess. What slows the oracle is how often the user opens the repository.
 

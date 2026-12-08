@@ -105,7 +105,7 @@ func newObjectCodec() *objectCodec {
 	enc, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	dec, _ := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxZstdWindow))
 	c := &objectCodec{enc: enc, dec: dec, capped: map[int]*zstd.Decoder{}}
-	limits := []int{maxPlainObject}
+	limits := []int{maxPlainObject, maxKeyContent}
 	for _, limit := range objectMaxima {
 		limits = append(limits, limit)
 	}
@@ -162,24 +162,20 @@ func sealPayload(key *[32]byte, aad string, out []byte) []byte {
 // so is a zstd frame that authenticates and does not decode: only a holder of
 // the key wrote it, with a dictionary, a window or a frame this build lacks.
 func (c *objectCodec) open(key *[32]byte, aad string, obj []byte) ([]byte, error) {
-	return c.openWith(c.dec, key, aad, obj)
+	return c.openWith(c.dec, key, aad, obj, 0)
 }
 
-// openCapped is open for an object of objectMaxima, whose maximum is limit: a
+// openCapped is open for an object whose content has the maximum limit: a
 // zstd frame that decodes to more is ErrUnsupportedFormat, whatever its
-// window up to maxZstdWindow. The decoder stops at the larger of limit and
-// maxZstdWindow, so a frame holds at most that much before it is refused. A
-// raw payload is shorter than obj, which the caller holds to limit.
+// window up to maxZstdWindow. A frame that declares a content size above limit
+// is refused before any decoding; one that does not decodes until the larger
+// of limit and maxZstdWindow, so it holds at most that much before it is
+// refused. A raw payload is shorter than obj, which the caller holds to limit.
 func (c *objectCodec) openCapped(key *[32]byte, aad string, obj []byte, limit int) ([]byte, error) {
-	data, err := c.openWith(c.capped[limit], key, aad, obj)
-	if err == nil && len(data) > limit {
-		return nil, fmt.Errorf("%w: object decompresses to %d bytes, over its maximum of %d",
-			ErrUnsupportedFormat, len(data), limit)
-	}
-	return data, err
+	return c.openWith(c.capped[limit], key, aad, obj, limit)
 }
 
-func (c *objectCodec) openWith(dec *zstd.Decoder, key *[32]byte, aad string, obj []byte) ([]byte, error) {
+func (c *objectCodec) openWith(dec *zstd.Decoder, key *[32]byte, aad string, obj []byte, limit int) ([]byte, error) {
 	payload, err := unseal(key, aad, obj)
 	if err != nil {
 		return nil, err
@@ -187,9 +183,20 @@ func (c *objectCodec) openWith(dec *zstd.Decoder, key *[32]byte, aad string, obj
 	if obj[0] == formatRaw {
 		return payload, nil
 	}
+	if limit > 0 {
+		var h zstd.Header
+		if h.Decode(payload) == nil && h.HasFCS && h.FrameContentSize > uint64(limit) {
+			return nil, fmt.Errorf("%w: zstd frame declares %d bytes, over the maximum of %d",
+				ErrUnsupportedFormat, h.FrameContentSize, limit)
+		}
+	}
 	data, err := dec.DecodeAll(payload, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: zstd frame does not decode: %w", ErrUnsupportedFormat, err)
+	}
+	if limit > 0 && len(data) > limit {
+		return nil, fmt.Errorf("%w: object decompresses to %d bytes, over its maximum of %d",
+			ErrUnsupportedFormat, len(data), limit)
 	}
 	return data, nil
 }

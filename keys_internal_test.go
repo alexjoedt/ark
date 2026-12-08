@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -200,5 +201,82 @@ func TestPlantedKeyFileFailsLikeAWrongPassword(t *testing.T) {
 	}
 	if guessed == nil || other == nil || guessed.Error() != other.Error() {
 		t.Errorf("Open under the guess = %v, under another password = %v, want one message", guessed, other)
+	}
+}
+
+// TestOpenTriesOnlyKeyFilesNamedLikeAWriterNamesThem: a key file under a
+// 200-byte name that is no 32 lowercase hex is passed over without a word,
+// even when it is the genuine one, and counts for no run.
+func TestOpenTriesOnlyKeyFilesNamedLikeAWriterNamesThem(t *testing.T) {
+	ctx := context.Background()
+	b := newStubBackend()
+	if err := Init(ctx, b, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, b, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	genuine := Handle{Type: KeyFile, Name: repo.keyName}
+	repo.Close()
+	body := getObject(t, b, genuine)
+
+	for _, name := range []string{strings.Repeat("g", 200), strings.ToUpper(genuine.Name), genuine.Name[1:]} {
+		other := newStubBackend()
+		if err := Init(ctx, other, NoPassword()); err != nil {
+			t.Fatal(err)
+		}
+		putObject(t, other, Handle{Type: KeyFile, Name: name}, body)
+		if err := other.List(ctx, KeyFile, func(info BlobInfo) error {
+			if info.Name != name {
+				return other.Delete(ctx, Handle{Type: KeyFile, Name: info.Name})
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(ctx, other, NoPassword()); !errors.Is(err, ErrUnsupportedFormat) || strings.Contains(err.Error(), "passed over") {
+			t.Errorf("name of %d characters: Open = %v, want ErrUnsupportedFormat for no key file, nothing passed over", len(name), err)
+		}
+	}
+}
+
+// TestKeyOfALargeFrameFailsLikeAWrongPassword: a key whose frame declares more
+// than maxKeyContent is refused by the key cap before any decoding, and Open
+// answers it as a wrong password.
+func TestKeyOfALargeFrameFailsLikeAWrongPassword(t *testing.T) {
+	ctx := context.Background()
+	b := newStubBackend()
+	if err := Init(ctx, b, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, b, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handle{Type: KeyFile, Name: repo.keyName}
+	repo.Close()
+	kf, err := readKeyFile(ctx, b, h.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec := newObjectCodec()
+	defer codec.Close()
+	var wrap [32]byte
+	sealed := codec.seal(&wrap, objectAAD(h), make([]byte, 1<<20))
+	if len(sealed)*2 > maxKeyHex {
+		t.Fatalf("the sealed frame has %d hex characters, over maxKeyHex", len(sealed)*2)
+	}
+	if _, err := codec.openCapped(&wrap, objectAAD(h), sealed, maxKeyContent); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("openCapped = %v, want ErrUnsupportedFormat", err)
+	}
+	kf.Key = hex.EncodeToString(sealed)
+	data, err := json.Marshal(kf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putObject(t, b, h, data)
+	if _, err := Open(ctx, b, NoPassword()); !errors.Is(err, ErrWrongPassword) {
+		t.Errorf("Open = %v, want ErrWrongPassword", err)
 	}
 }

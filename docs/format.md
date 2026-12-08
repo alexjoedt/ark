@@ -168,8 +168,9 @@ decompressed content alike:
   file. An import checks it the same way once it reads the archive metadata.
 - A reader reads at most the maximum and one byte of the object, and refuses a larger one with
   `ErrUnsupportedFormat` before it checks the tag. After the tag it refuses content past the maximum
-  with `ErrUnsupportedFormat` too, whatever the window of its frame, and stops decompressing at the
-  larger of the maximum and 8 MiB.
+  with `ErrUnsupportedFormat` too, whatever the window of its frame. A frame that declares a content size above the maximum is
+  refused before any decoding, and one that doesn't is decompressed up to the larger of the
+  maximum and 8 MiB.
 - Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
   The lost-pack marker has none either: a reader asks whether it exists and never reads it.
 - Index objects stay far under their maximum. An object is closed only between packs, so the
@@ -471,6 +472,10 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 
 - `keys/` holds at most 1000 objects. `Open` refuses a repository with more with
   `ErrUnsupportedFormat` before it reads one, and a writer stores no key file beyond that.
+- A reader tries only key files named 32 lowercase hex characters, the name a writer gives. It
+  passes over every other name without a word: the object isn't read, no KDF runs for it, and it
+  isn't counted among the key files passed over. The 1000 objects of the previous point count
+  whatever their names.
 - A key file the reader refuses (see [What a reader refuses](#what-a-reader-refuses)) is passed
   over, and so is one that vanished since the listing. No KDF runs for it. A later kind of key
   file beside one this build reads locks nobody out.
@@ -487,7 +492,9 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 - A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
   [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
-  without a password.
+  without a password. So is a `key` whose content is above 1024 bytes decompressed, ark writes at
+  most 444: a frame that declares more is refused before any decoding, so a planted frame takes
+  no longer than a wrong guess.
 - A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
   whose key files all vanished since the listing.
 - When none opens, the error names how many key files were passed over and, when the 20 runs

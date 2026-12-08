@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -101,6 +102,9 @@ const (
 	// master key with a nine-digit fraction of a second in created, in hex.
 	// A shorter one is a compressed or shorter-fraction key.
 	maxKeyHex = 970
+	// maxKeyContent is the most a reader decompresses a key to, a little
+	// over twice the 444 bytes of the master key a writer stores.
+	maxKeyContent = 1 << 10
 	// maxKeyObjects is how many objects the keys namespace may hold. Open
 	// reads the header of each and refuses a repository with more.
 	maxKeyObjects = 1000
@@ -245,6 +249,8 @@ func loadMasterKey(
 			ErrUnsupportedFormat, maxKeyObjects)
 	}
 
+	names = slices.DeleteFunc(names, func(name string) bool { return !isKeyFileName(name) })
+
 	hash := configHash(data)
 	var stored struct {
 		ID string `json:"id"`
@@ -352,6 +358,9 @@ func loadMasterKey(
 func kdfKeyFiles(ctx context.Context, b Backend, names []string) (int, error) {
 	var n int
 	for _, name := range names {
+		if !isKeyFileName(name) {
+			continue
+		}
 		kf, err := readKeyFile(ctx, b, name)
 		switch {
 		case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnsupportedFormat):
@@ -363,6 +372,10 @@ func kdfKeyFiles(ctx context.Context, b Backend, names []string) (int, error) {
 	}
 	return n, nil
 }
+
+// isKeyFileName reports whether name has the shape of the name a writer gives
+// a key file, 32 lowercase hex characters. A reader tries no other.
+func isKeyFileName(name string) bool { return isHexSnapshotID(name) }
 
 // earlierKeyFileError is the refusal of a key file of version 1.
 type earlierKeyFileError struct{ error }
@@ -450,7 +463,7 @@ func (kf *keyFile) open(codec *objectCodec, name string, pw Password) (*masterKe
 		p := kdfParams{Time: kf.Time, Memory: kf.Memory, Threads: kf.Threads}
 		wrap = p.derive(pw.password, salt)
 	}
-	blob, err := codec.open(&wrap, objectAAD(Handle{Type: KeyFile, Name: name}), sealed)
+	blob, err := codec.openCapped(&wrap, objectAAD(Handle{Type: KeyFile, Name: name}), sealed, maxKeyContent)
 	if err != nil {
 		return nil, fmt.Errorf("key file %s: %w", name, err)
 	}
