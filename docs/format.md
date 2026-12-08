@@ -473,9 +473,9 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
 - `keys/` holds at most 1000 objects. `Open` refuses a repository with more with
   `ErrUnsupportedFormat` before it reads one, and a writer stores no key file beyond that.
 - A reader tries only key files named 32 lowercase hex characters, the name a writer gives. It
-  passes over every other name without a word: the object isn't read, no KDF runs for it, and it
-  isn't counted among the key files passed over. The 1000 objects of the previous point count
-  whatever their names.
+  ignores every other name: the object isn't read, no KDF runs for it, and it isn't counted among
+  the key files passed over; a failed `Open` names how many were ignored. The 1000 objects of the
+  previous point count whatever their names.
 - A key file the reader refuses (see [What a reader refuses](#what-a-reader-refuses)) is passed
   over, and so is one that vanished since the listing. No KDF runs for it. A later kind of key
   file beside one this build reads locks nobody out.
@@ -497,9 +497,9 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   no longer than a wrong guess.
 - A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
   whose key files all vanished since the listing.
-- When none opens, the error names how many key files were passed over and, when the 20 runs
-  were used up, how many were left out behind them. An error about a changed config or a key
-  file without a binding names neither. Only when no key file was tried at all is the error the
+- When none opens, the error names how many key files were passed over, how many were
+  ignored for their name and, when the 20 runs were used up, how many were left out behind them.
+  An error about a changed config or a key file without a binding names none. Only when no key file was tried at all is the error the
   `ErrUnsupportedFormat` of a passed-over key file.
 
 | Key | Type | Optional | Content |

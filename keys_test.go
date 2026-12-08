@@ -265,6 +265,16 @@ func TestKeyFileDoesNotOpenElsewhere(t *testing.T) {
 			t.Errorf("Open with a renamed key file = %v, want ark.ErrWrongPassword", err)
 		}
 	})
+	t.Run("named in uppercase", func(t *testing.T) {
+		b := initRepo(t, pw)
+		name, body := onlyKeyFile(t, b)
+		deleteKeyFiles(t, b)
+		putObject(t, b, ark.KeyFile, strings.ToUpper(name), body)
+		_, err := ark.Open(ctx, b, pw)
+		if !errors.Is(err, ark.ErrUnsupportedFormat) || !strings.Contains(err.Error(), "ignored: 1") {
+			t.Errorf("Open with an uppercase key file = %v, want ark.ErrUnsupportedFormat naming the 1 ignored", err)
+		}
+	})
 	t.Run("tampered", func(t *testing.T) {
 		for _, pw := range []ark.Password{pw, ark.NoPassword()} {
 			b := initRepo(t, pw)

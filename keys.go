@@ -249,7 +249,9 @@ func loadMasterKey(
 			ErrUnsupportedFormat, maxKeyObjects)
 	}
 
+	listed := len(names)
 	names = slices.DeleteFunc(names, func(name string) bool { return !isKeyFileName(name) })
+	ignored := listed - len(names)
 
 	hash := configHash(data)
 	var stored struct {
@@ -334,7 +336,7 @@ func loadMasterKey(
 	case unsupported != nil:
 		return nil, "", kdfParams{}, unsupported
 	default:
-		return nil, "", kdfParams{}, fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
+		err = fmt.Errorf("%w: repository has no key file", ErrUnsupportedFormat)
 	}
 	// A config that was changed or does not decode, or a key without a
 	// binding, is the whole cause: the password opened that key file, and no
@@ -348,6 +350,9 @@ func loadMasterKey(
 	}
 	if skipped > 0 {
 		err = fmt.Errorf("%w; key files that this build does not read were passed over: %d", err, skipped)
+	}
+	if ignored > 0 {
+		err = fmt.Errorf("%w; key files not named 32 lowercase hex characters were ignored: %d", err, ignored)
 	}
 	return nil, "", kdfParams{}, err
 }
