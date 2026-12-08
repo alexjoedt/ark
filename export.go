@@ -412,5 +412,8 @@ func parseArchiveMetadata(data []byte) (*manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("import: failed to parse the archive metadata: %w", err)
 	}
+	if p := string(loaded.ParentID); p != "" && !isHexSnapshotID(p) {
+		return nil, fmt.Errorf("import: the archive metadata has a parent_id that is not 32 lowercase hex characters")
+	}
 	return loaded, nil
 }

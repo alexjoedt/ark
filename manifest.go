@@ -319,11 +319,13 @@ type chunkRef struct {
 
 // checkFits refuses m, a manifest whose parent, time, root and stats are not
 // known yet, when it would not fit its maximum with each of them at its
-// widest. A backup asks before it reads a file; saveManifest checks the
-// manifest it stores.
+// widest; a parent it names is measured as it is. A backup asks before it
+// reads a file; saveManifest checks the manifest it stores.
 func (m *manifest) checkFits() error {
 	w := *m
-	w.ParentID = SnapshotID(strings.Repeat("0", 32))
+	if w.ParentID == "" {
+		w.ParentID = SnapshotID(strings.Repeat("0", 32))
+	}
 	w.CreatedAt = time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
 	w.Root, w.RootTree = strings.Repeat("0", 64), ""
 	w.Writer = writer

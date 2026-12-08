@@ -208,6 +208,7 @@ const (
 		"the JSON value"
 	rowArchiveDecode = "metadata that doesn't decode: not one JSON object, a value of another type, a number " +
 		"outside the range its row gives, or data after the JSON value"
+	rowArchiveParent   = "a `parent_id` that is neither empty nor 32 lowercase hex characters"
 	rowArchivePath     = "a member path that isn't clean: absolute, or with `.`, `..`, or an empty name in it"
 	rowArchiveHardlink = "a hardlink whose target is outside `data/`, absolute or not clean, comes later in " +
 		"the archive, is missing, or is a directory"
@@ -246,6 +247,9 @@ var archiveRefusals = []struct {
 		"manifest above its maximum", "metadata whose manifest would be above the maximum of a stored manifest",
 		withMeta(`{"version":1,"tags":["` + strings.Repeat("t", maxManifestObject) + `"]}`),
 	},
+	{"parent_id of 1040000 characters", rowArchiveParent, withMeta(`{"version":1,"parent_id":"` + strings.Repeat("x", 1_040_000) + `"}`)},
+	{"parent_id of 31 hex characters", rowArchiveParent, withMeta(`{"version":1,"parent_id":"` + strings.Repeat("a", 31) + `"}`)},
+	{"parent_id in uppercase", rowArchiveParent, withMeta(`{"version":1,"parent_id":"` + strings.Repeat("A", 32) + `"}`)},
 	{"id held", "an `id` the repository holds", func(t *testing.T, r *Repository) []byte {
 		archive := withData(fileMember("data/f"))(t, r)
 		if _, err := r.Import(context.Background(), bytes.NewReader(archive)); err != nil {
@@ -357,6 +361,23 @@ func TestArchivePageStatesEveryImportRefusal(t *testing.T) {
 	for row := range rows {
 		if !tested[row] {
 			t.Errorf("%s states the refusal %q, which no case of archiveRefusals tests", archivePage, row)
+		}
+	}
+}
+
+// TestImportOfABadParentStoresNothing: an archive whose parent_id is no 32
+// lowercase hex is refused with the field named before a pack, an index
+// object or a manifest is stored.
+func TestImportOfABadParentStoresNothing(t *testing.T) {
+	r := initArchiveRepo(t)
+	archive := tarOf(t, metaMember(`{"version":1,"parent_id":"`+strings.Repeat("x", 1_048_300)+`"}`), fileMember("data/f"))
+	_, err := r.Import(context.Background(), bytes.NewReader(archive))
+	if err == nil || !strings.Contains(err.Error(), "parent_id") {
+		t.Fatalf("Import = %v, want a refusal naming parent_id", err)
+	}
+	for _, typ := range []HandleType{DataPackFile, TreePackFile, DataIndexFile, TreeIndexFile, SnapshotFile} {
+		if n := countObjects(t, r.backend, typ); n != 0 {
+			t.Errorf("the refused import stored %d %s objects", n, typ)
 		}
 	}
 }
