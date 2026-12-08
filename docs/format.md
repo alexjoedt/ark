@@ -165,7 +165,8 @@ decompressed content alike:
 - A writer never stores a larger one. It keeps the content of a lock, manifest, or index object 41
   bytes under the maximum, so the object fits even when it's stored raw. A backup checks the
   manifest it would store, with every field it doesn't know yet at its widest, before it reads a
-  file. An import checks it the same way once it reads the archive metadata.
+  file. An import checks it the same way once it reads the archive metadata, under the root key
+  that metadata names.
 - A reader reads at most the maximum and one byte of the object, and refuses a larger one with
   `ErrUnsupportedFormat` before it checks the tag. After the tag it refuses content past the maximum
   with `ErrUnsupportedFormat` too, whatever the window of its frame. A first frame that declares a content size above the maximum

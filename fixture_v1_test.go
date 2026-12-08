@@ -551,14 +551,25 @@ func TestFixtureV1ExportsTheStoredArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var meta struct {
+		ID ark.SnapshotID `json:"id"`
+	}
+	tr := tar.NewReader(bytes.NewReader(want))
+	if h, err := tr.Next(); err != nil || h.Name != "metadata.json" {
+		t.Fatalf("the stored archive does not open with metadata.json: %v", err)
+	}
+	if err := json.NewDecoder(tr).Decode(&meta); err != nil || meta.ID == "" {
+		t.Fatalf("the metadata of the stored archive names no snapshot: %v", err)
+	}
 	i := slices.IndexFunc(v1fixture.Repos(), func(fx v1fixture.Repo) bool { return fx.Dir == v1fixture.DirNoPassword })
 	fx := v1fixture.Repos()[i]
 	repo := openFixture(t, fx, copyFixture(t, fx, arkmem.New()))
 	var export bytes.Buffer
-	if err := repo.Export(context.Background(), fixtureSnapshots(t, repo)[1].ID, &export); err != nil {
-		t.Fatalf("Export: %v", err)
+	if err := repo.Export(context.Background(), meta.ID, &export); err != nil {
+		t.Fatalf("Export of %s: %v", meta.ID, err)
 	}
 	var got bytes.Buffer
+	relinked := false
 	tr, tw := tar.NewReader(&export), tar.NewWriter(&got)
 	for {
 		h, err := tr.Next()
@@ -569,7 +580,7 @@ func TestFixtureV1ExportsTheStoredArchive(t *testing.T) {
 			t.Fatal(err)
 		}
 		if h.Name == "data/data/big.hard2" && h.Linkname == "data/data/big.bin" {
-			h.Linkname = "data/data/big.hard"
+			h.Linkname, relinked = "data/data/big.hard", true
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
@@ -580,6 +591,10 @@ func TestFixtureV1ExportsTheStoredArchive(t *testing.T) {
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if !relinked {
+		t.Error("the export holds no data/data/big.hard2 linked to data/data/big.bin, " +
+			"the one link the stored archive changes")
 	}
 	if !bytes.Equal(got.Bytes(), want) {
 		n := 0
@@ -624,6 +639,9 @@ func TestFixtureV1ImportImpliesAMissingDirectory(t *testing.T) {
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if first == nil {
+		t.Fatal("the stored archive holds no member below data/docs/")
 	}
 	i := slices.IndexFunc(v1fixture.Repos(), func(fx v1fixture.Repo) bool { return fx.Dir == v1fixture.DirNoPassword })
 	fx := v1fixture.Repos()[i]

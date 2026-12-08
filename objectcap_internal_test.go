@@ -147,6 +147,18 @@ func TestBackupManifestCheckIsAnUpperBound(t *testing.T) {
 				rootTree, len(data), limit)
 		}
 	}
+	// A manifest that names root, as an imported one may, is measured under
+	// root, five bytes shorter than root_tree.
+	for extra, want := range map[int]bool{5: true, 6: false} {
+		o := &backupOptions{}
+		comment(n + extra)(o)
+		m := backupManifest(src().Meta(), *o)
+		m.Root = strings.Repeat("f", 64)
+		if got := m.checkFits() == nil; got != want {
+			t.Errorf("checkFits under root with a comment %d bytes past the largest = %v, want fits %v",
+				extra, got, want)
+		}
+	}
 	if _, err := r.Backup(ctx, src(), comment(n+1)); err == nil {
 		t.Error("Backup with a comment one byte too long = nil, want a refusal")
 	}
