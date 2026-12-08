@@ -70,7 +70,10 @@ ark snapshots --label ark/path=/srv/app
 | `ark/container.N.name` | Docker volume backups | the name of a container that used the volume; N counts from 0 in the order of the names |
 | `ark/container.N.image`, `.image_id`, `.state`, `.compose_project`, `.compose_service` | Docker volume backups | the same container's image, image ID, state, and Compose project and service; empty values are left out |
 
-You can't set a key that starts with `ark/` yourself. A backup that tries exits 2.
+The `ark/` keys come from sources, not from you: a key that starts with `ark/` can't be set with
+`--label`, and a backup that tries exits 2. A source written against the Go API can store any `ark/`
+key, and so can an import, which keeps the labels of its archive. So an `ark/` label says what the
+source that wrote it chose to say, never more: don't read it as proof of where a snapshot came from.
 
 ## Reference
 

@@ -44,7 +44,7 @@ what it writes anew, per key:
 | `created_at` | kept, stored in UTC |
 | `source_name` | kept |
 | `source_type` | kept |
-| `labels` | kept |
+| `labels` | kept, the keys under `ark/` too: an archive can carry any, as a source can |
 | `excludes` | kept |
 | `tags` | kept |
 | `host` | kept |
