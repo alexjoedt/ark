@@ -480,15 +480,15 @@ func undecodableManifest(id SnapshotID, err error) error {
 // and logged with the forget that removes it: a listing and a policy forget
 // leave it alone, while prune, which sweeps what no manifest names, still
 // fails on it. A backup goes on without a parent and warns, as beside any
-// refused manifest.
-func (r *Repository) readManifests(ctx context.Context, passOver bool) ([]*manifest, error) {
+// refused manifest. A manifest named in strict is never passed over.
+func (r *Repository) readManifests(ctx context.Context, passOver bool, strict ...SnapshotID) ([]*manifest, error) {
 	var manifests []*manifest
 	err := r.backend.List(ctx, SnapshotFile, func(info BlobInfo) error {
 		m, err := r.loadManifest(ctx, SnapshotID(info.Name))
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
-		if passOver && errors.Is(err, errTooLarge) {
+		if passOver && errors.Is(err, errTooLarge) && !slices.Contains(strict, SnapshotID(info.Name)) {
 			r.logger.WarnContext(ctx, "passing over a manifest past its maximum, forget it by id to remove it",
 				"snapshot", info.Name, "error", err)
 			return nil
