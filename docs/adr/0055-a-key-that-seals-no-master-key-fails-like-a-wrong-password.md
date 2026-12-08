@@ -22,8 +22,9 @@ The bounds, from `keys.go`:
   tries only key files named 32 lowercase hex characters, the name a writer gives and the one the
   associated data carries; a name of any other kind is passed over unread, so a key file cannot
   make the name longer or odder and the bound is the 1000 objects.
-- A `key` decompresses to at most 1024 bytes and a frame that declares more is refused before any
-  decoding, so a planted key file takes no longer on the right guess than on a wrong one.
+- A `key` decompresses to at most 1024 bytes and a first frame that declares more is refused
+  before any decoding and any other stops being decoded once it passes that, so a planted key file
+  takes no longer on the right guess than on a wrong one.
 - The parameters are the attacker's, down to time 1 and 8 KiB, so the KDF costs them microseconds
   per guess. What slows the oracle is how often the user opens the repository.
 

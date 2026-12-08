@@ -168,9 +168,10 @@ decompressed content alike:
   file. An import checks it the same way once it reads the archive metadata.
 - A reader reads at most the maximum and one byte of the object, and refuses a larger one with
   `ErrUnsupportedFormat` before it checks the tag. After the tag it refuses content past the maximum
-  with `ErrUnsupportedFormat` too, whatever the window of its frame. A frame that declares a content size above the maximum is
-  refused before any decoding, and one that doesn't is decompressed up to the larger of the
-  maximum and 8 MiB.
+  with `ErrUnsupportedFormat` too, whatever the window of its frame. A first frame that declares a content size above the maximum
+  is refused before any decoding. For a maximum under 8 MiB, any other frame is decompressed only
+  until it passes the maximum, a block at most past it, however many frames follow and whether
+  they declare a size.
 - Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
   The lost-pack marker has none either: a reader asks whether it exists and never reads it.
 - Index objects stay far under their maximum. An object is closed only between packs, so the
@@ -493,8 +494,9 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
   without a password. So is a `key` whose content is above 1024 bytes decompressed, ark writes at
-  most 444: a frame that declares more is refused before any decoding, so a planted frame takes
-  no longer than a wrong guess.
+  most 444: a first frame that declares more is refused before any decoding, and any other is
+  decompressed only until it passes 1024 bytes, so a planted frame takes no longer than a wrong
+  guess.
 - A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
   whose key files all vanished since the listing.
 - When none opens, the error names how many key files were passed over, how many were

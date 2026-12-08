@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -192,6 +193,49 @@ func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 	}
 	if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd128K, over)), maxLockObject); !errors.Is(err, ErrUnsupportedFormat) {
 		t.Errorf("lock over its maximum, window 128 KiB: open returned %v, want ErrUnsupportedFormat", err)
+	}
+}
+
+// TestCappedObjectsStopDecodingAtTheirMaximum: a frame that declares no size,
+// or follows a small one, and expands to 8 MiB of RLE blocks is refused after
+// a block or two, not decoded whole.
+func TestCappedObjectsStopDecodingAtTheirMaximum(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	aead, _ := chacha20poly1305.NewX(key[:])
+	seal := func(payload []byte) []byte {
+		obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
+		obj[0] = formatZstd
+		rand.Read(obj[1:])
+		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
+	}
+	const block = 128 << 10
+	bomb := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38}
+	for i := range 64 {
+		hdr := uint32(block)<<3 | 1<<1
+		if i == 63 {
+			hdr |= 1
+		}
+		bomb = append(bomb, byte(hdr), byte(hdr>>8), byte(hdr>>16), 'x')
+	}
+	small := zstdRawFrame(0x38, []byte("x"))
+	for name, frame := range map[string][]byte{"no size": bomb, "after a small frame": slices.Concat(small, bomb)} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := codec.openCapped(key, "x/x", seal(frame), maxKeyContent)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("%s: open returned %v, want ErrUnsupportedFormat", name, err)
+		}
+		if n := after.TotalAlloc - before.TotalAlloc; n > 4<<20 {
+			t.Errorf("%s: open allocated %d bytes, want it stopped near the maximum", name, n)
+		}
+	}
+	for _, payload := range [][]byte{nil, {0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0}} {
+		if got, err := codec.openCapped(key, "x/x", seal(payload), maxKeyContent); err != nil || len(got) != 0 {
+			t.Errorf("payload %x: open returned %q and %v, want empty content", payload, got, err)
+		}
 	}
 }
 
