@@ -339,11 +339,12 @@ such an object and never reports it as damaged.
   It deletes no other refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
   the reader has no field for, is refused for that, whatever else in it doesn't decode.
 - A manifest past its maximum, stored or decompressed, is the one a reader passes over when it
-  lists: `ark snapshots`, `find` and forget by policy leave it out, warn once for it and keep it,
-  naming the `forget <id>` that removes it. `info`, `check` and `prune` still stop on it,
-  as on any refused manifest: prune can't tell which objects it references. A backup goes on
-  without a parent and warns, as beside any refused manifest. Naming it by id to `ark snapshots`
-  fails with the error instead of listing nothing.
+  lists: `ark snapshots`, `find`, forget by policy, `forget --all`, `mount` and the docker volume
+  listing leave it out, warn once for it and keep it, naming the `forget <id>` that removes it.
+  `info`, `check` and `prune` still stop on it, as on any refused manifest: prune can't tell which
+  objects it references. A backup goes on without a parent and warns, as beside any refused
+  manifest. Naming it by id to the Go API `Snapshots`, with an ID filter, fails with the error
+  instead of listing nothing.
 
 ### Config
 
@@ -505,8 +506,9 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
   without a password. So is a `key` whose content is above 1024 bytes decompressed, ark writes at
   most 444: a first frame that declares more is refused before any decoding, and any other is
-  decompressed only until it passes 1024 bytes, so a planted frame takes no longer than a wrong
-  guess.
+  decompressed only until it passes 1024 bytes. A planted frame still decodes up to its declared
+  window first, at most 8 MiB: measured in process, 2 to 3 ms and an allocation of that size
+  against 0.1 ms and 10 KiB for a wrong guess, invisible beside argon2id at the CLI.
 - A repository with no object in `keys/` fails `Open` with `ErrUnsupportedFormat`. So does one
   whose key files all vanished since the listing.
 - When none opens, the error names how many key files were passed over, how many were

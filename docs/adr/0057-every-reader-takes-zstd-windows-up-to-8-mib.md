@@ -27,6 +27,7 @@ object is held to the object's maximum separately: a frame that decodes to more 
 ## Consequences
 
 The page states one window bound for every object and drops the 512 MiB claim. The decoders of a
-lock and a manifest stop at 8 MiB of output instead of their maximum, so a frame holds at most 8 MiB
-before it is refused. Pinned by `TestCappedObjectsTakeEveryWindowUpTo8MiB` and
+lock, a manifest, `features` and the key stop once their output passes their maximum, a block at
+most past it, instead of at 8 MiB, so a frame is refused as soon as it holds more than its object
+may. Pinned by `TestCappedObjectsTakeEveryWindowUpTo8MiB` and
 `TestCodecRefusesAFrameThatAuthenticatesAndDoesNotDecode`.

@@ -536,8 +536,7 @@ func (r *Repository) parentFiles(
 	return files, true, nil
 }
 
-// damagedNodeError is a parent tree node whose blob does not open or hash to
-// its name.
+// damagedNodeError is a parent tree node whose blob does not open.
 type damagedNodeError struct{ err error }
 
 func (e damagedNodeError) Error() string { return e.err.Error() }
