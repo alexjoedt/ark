@@ -40,7 +40,7 @@ what it writes anew, per key:
 |---|---|
 | `version` | must be written `1`, see [What an import refuses](#what-an-import-refuses) |
 | `id` | kept when it's 32 lowercase hex characters. Any other value becomes the first 32 hex characters of the SHA-256 of its bytes, and an empty or missing one a new random ID |
-| `parent_id` | kept as it is, also when the repository holds no such snapshot. It must be empty or 32 lowercase hex characters |
+| `parent_id` | kept when it's empty or 32 lowercase hex characters, also when the repository holds no such snapshot. Any other value becomes the first 32 hex characters of the SHA-256 of its bytes, the ID an import gives an `id` of that value, so the chain to an imported parent holds |
 | `created_at` | kept, stored in UTC |
 | `source_name` | kept |
 | `source_type` | kept |
@@ -167,7 +167,7 @@ The archive holds every byte of content, every entry, and every field of a tree 
 - the absence of an mtime, see [Times](#times)
 - the chunk boundaries and the tree node names: the import cuts and names them with the importing
   repository's keys and chunker
-- `stats`, `writer`, and an `id` that isn't 32 lowercase hex, see [Metadata](#metadata)
+- `stats`, `writer`, and an `id` or `parent_id` that isn't 32 lowercase hex, see [Metadata](#metadata)
 
 ## What an import refuses
 
@@ -184,7 +184,6 @@ error of none of the classes, in the table `error`. An import that fails stores 
 | metadata that doesn't decode: not one JSON object, a value of another type, a number outside the range its row gives, or data after the JSON value | error |
 | a string that begins with `hex:` in a way its stored form doesn't allow | error |
 | metadata whose manifest would be above the maximum of a stored manifest | error |
-| a `parent_id` that is neither empty nor 32 lowercase hex characters | error |
 | an `id` the repository holds | error |
 | no `metadata.json`, or a second one | error |
 | a tar or gzip stream that doesn't read | error |
