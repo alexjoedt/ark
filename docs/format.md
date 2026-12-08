@@ -131,7 +131,9 @@ The zstd frame follows RFC 8878:
 
 - A writer writes exactly one frame, with no dictionary. A content checksum is optional; a reader
   verifies it when the frame carries one. A writer keeps the window at most 8 MiB, the size RFC
-  8878 asks every decoder to support. ark reads windows up to 512 MiB.
+  8878 asks every decoder to support. A reader takes the same windows for every object, up to 8
+  MiB, and refuses a larger window; only the decompressed content is bounded by the object's
+  [maximum](#maximum-size).
 - A frame whose tag verifies and that doesn't decompress, with a dictionary, a larger window, or
   bytes that aren't a frame, is `ErrUnsupportedFormat`, like an unknown format byte.
 - A `0x02` object whose payload is empty or holds only a skippable frame reads as empty content.
@@ -164,8 +166,9 @@ decompressed content alike:
   manifest it would store, with every field it doesn't know yet at its widest, before it reads a
   file. An import checks it the same way once it reads the archive metadata.
 - A reader reads at most the maximum and one byte of the object, and refuses a larger one with
-  `ErrUnsupportedFormat` before it checks the tag. It stops decompressing past the maximum, after
-  the tag, and refuses that object with `ErrUnsupportedFormat` too.
+  `ErrUnsupportedFormat` before it checks the tag. After the tag it refuses content past the maximum
+  with `ErrUnsupportedFormat` too, whatever the window of its frame, and stops decompressing at the
+  larger of the maximum and 8 MiB.
 - Packs have none: a reader takes a blob by its range, and a pack whole only to check or rebuild.
   The lost-pack marker has none either: a reader asks whether it exists and never reads it.
 - Index objects stay far under their maximum. An object is closed only between packs, so the

@@ -150,6 +150,51 @@ func TestCodecRefusesAFrameThatAuthenticatesAndDoesNotDecode(t *testing.T) {
 	}
 }
 
+// zstdRawFrame is a zstd frame of one raw block with the window descriptor
+// wd, as a streaming encoder without a pledged size writes it.
+func zstdRawFrame(wd byte, content []byte) []byte {
+	hdr := uint32(len(content))<<3 | 1
+	return slices.Concat([]byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, wd},
+		[]byte{byte(hdr), byte(hdr >> 8), byte(hdr >> 16)}, content)
+}
+
+// TestCappedObjectsTakeEveryWindowUpTo8MiB: a lock and a manifest whose frame
+// declares a window of 128 KiB, 2 MiB or 8 MiB open, one with a 16 MiB window
+// is ErrUnsupportedFormat, and so is a frame whose content passes the
+// object's maximum, whatever its window.
+func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	seal := func(payload []byte) []byte {
+		aead, _ := chacha20poly1305.NewX(key[:])
+		obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
+		obj[0] = formatZstd
+		rand.Read(obj[1:])
+		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
+	}
+	const wd128K, wd2M, wd8M, wd16M = 0x38, 0x58, 0x68, 0x70
+	for _, limit := range []int{maxLockObject, maxManifestObject} {
+		for name, wd := range map[string]byte{"128 KiB": wd128K, "2 MiB": wd2M, "8 MiB": wd8M} {
+			content := bytes.Repeat([]byte("x"), 100)
+			got, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, content)), limit)
+			if err != nil || !bytes.Equal(got, content) {
+				t.Errorf("limit %d, window %s: open returned %d bytes and %v, want the content", limit, name, len(got), err)
+			}
+		}
+		if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd16M, []byte("x"))), limit); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("limit %d, window 16 MiB: open returned %v, want ErrUnsupportedFormat", limit, err)
+		}
+	}
+	over := bytes.Repeat([]byte("x"), maxLockObject+1)
+	if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd8M, over)), maxLockObject); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("lock over its maximum, window 8 MiB: open returned %v, want ErrUnsupportedFormat", err)
+	}
+	if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd128K, over)), maxLockObject); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("lock over its maximum, window 128 KiB: open returned %v, want ErrUnsupportedFormat", err)
+	}
+}
+
 // BenchmarkObjectCodec measures seal and open of a 1 MiB chunk, zstd
 // included, for random and for compressible content.
 func BenchmarkObjectCodec(b *testing.B) {
