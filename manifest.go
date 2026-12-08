@@ -405,8 +405,10 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	if errors.Is(err, errSealBroken) {
 		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrCorruptManifest, id, err)
 	}
-	// No build stores a manifest that large, but anyone with storage access
-	// can, key or not: its tag is never read, and a Forget by id removes it.
+	// No build stores a manifest that large. One stored past the maximum is
+	// judged before its tag is read, so anyone with storage access can put it
+	// there; one that decompresses past it is judged after the tag, so only a
+	// holder of the key can. A Forget by id removes either unread.
 	if errors.Is(err, errTooLarge) {
 		return nil, fmt.Errorf("snapshot %s: %w; a forget of this id removes it unread", id, err)
 	}
@@ -463,14 +465,16 @@ func undecodableManifest(id SnapshotID, err error) error {
 }
 
 // readManifests returns all manifests, newest first. A manifest that does not
-// load is an error: a listing must not hide a snapshot, and prune must not
-// treat one it cannot read as absent and sweep its objects. One that is gone
-// by the time it is read was deleted after the listing and is left out.
+// load is an error, except one past its maximum when passOver is set: a
+// listing must not hide a snapshot, and prune must not treat one it cannot
+// read as absent and sweep its objects. One that is gone by the time it is
+// read was deleted after the listing and is left out.
 //
 // With passOver, one past its maximum, stored or decompressed, is left out
-// too and logged with the forget that removes it: a listing and a policy
-// forget leave it alone, while prune, which sweeps what no manifest names,
-// and a backup, which needs the newest, still fail on it.
+// and logged with the forget that removes it: a listing and a policy forget
+// leave it alone, while prune, which sweeps what no manifest names, still
+// fails on it. A backup goes on without a parent and warns, as beside any
+// refused manifest.
 func (r *Repository) readManifests(ctx context.Context, passOver bool) ([]*manifest, error) {
 	var manifests []*manifest
 	err := r.backend.List(ctx, SnapshotFile, func(info BlobInfo) error {

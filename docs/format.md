@@ -339,8 +339,10 @@ such an object and never reports it as damaged.
   the reader has no field for, is refused for that, whatever else in it doesn't decode.
 - A manifest past its maximum, stored or decompressed, is the one a reader passes over when it
   lists: `ark snapshots`, `find` and forget by policy leave it out, warn once for it and keep it,
-  naming the `forget <id>` that removes it. `info`, `check`, `prune` and a backup still stop on it,
-  as on any refused manifest: prune can't tell which objects it references.
+  naming the `forget <id>` that removes it. `info`, `check` and `prune` still stop on it,
+  as on any refused manifest: prune can't tell which objects it references. A backup goes on
+  without a parent and warns, as beside any refused manifest. Naming it by id to `ark snapshots`
+  fails with the error instead of listing nothing.
 
 ### Config
 

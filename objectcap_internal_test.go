@@ -186,6 +186,13 @@ func TestManifestPastItsMaximumIsPassedOverByListingAndPolicyForget(t *testing.T
 			}
 			warned(t, logs, big)
 		})
+		t.Run(v.name+"/snapshots by id", func(t *testing.T) {
+			r, big, _, _ := setup(t)
+			_, err := r.Snapshots(ctx, SnapshotFilter{IDs: []SnapshotID{big}})
+			if !errors.Is(err, errTooLarge) || !strings.Contains(err.Error(), string(big)) {
+				t.Errorf("Snapshots by id = %v, want an error naming %s as past its maximum", err, big)
+			}
+		})
 		t.Run(v.name+"/policy forget", func(t *testing.T) {
 			r, big, good, logs := setup(t)
 			res, err := r.Forget(ctx, ForgetPolicy{KeepLast: 1}, SnapshotFilter{})

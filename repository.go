@@ -424,7 +424,9 @@ func (r *Repository) matchSnapshots(
 		filter.IDs = resolved
 	}
 
-	manifests, err := r.readManifests(ctx, true)
+	// A manifest named by id is not passed over: asking for it by id and
+	// getting nothing back would hide it.
+	manifests, err := r.readManifests(ctx, len(filter.IDs) == 0)
 	if err != nil {
 		return nil, nil, err
 	}
