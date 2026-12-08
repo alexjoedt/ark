@@ -170,9 +170,10 @@ A backup skips unchanged files only when it has a parent, the newest snapshot of
 - the source name changed, for example because the directory moved or `--source` is new
 - the host changed, for example a new hostname or a container that gets one per start
 - you gave a `--parent` with another source name
-- the parent's tree didn't load, for example because a tree pack is damaged
+- the parent's tree didn't load, for example because a tree pack is gone
 
-The last two cases warn and exit 7.
+The last two cases warn and exit 7. A parent whose tree pack is damaged stops the backup with
+exit 5 instead, see [`corrupt` objects](#corrupt-objects).
 
 Set `--source` and `--host` to fixed names if either of them isn't stable. Reading everything
 again costs time but little storage, because the chunks are already in the repository.
@@ -277,8 +278,10 @@ A pack is still there, but part of it no longer decrypts. The storage changed it
 a bad transfer, or someone with write access. Check the storage before you trust it with new
 backups.
 
-A backup doesn't replace the damaged data on its own, because the index still lists the pack. To
-repair the snapshots, turn the damaged pack into a lost one:
+A backup doesn't replace the damaged data on its own, because the index still lists the pack.
+When the damage is in the tree of its parent, the backup stores nothing and exits 5 with
+`parent snapshot <id> has a damaged tree`. To repair the snapshots, turn the damaged pack into a
+lost one:
 
 1. Find the damaged pack. `ark check --read-packs` names every pack whose content no longer
    matches its name. So does the `sha256sum` command in

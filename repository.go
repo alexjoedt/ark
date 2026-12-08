@@ -289,6 +289,10 @@ func (r *Repository) ID() string { return r.id }
 // same data reuses the packs an index object lists already, which is what the
 // backup stored up to its last checkpoint; the rest stays until Prune deletes
 // it.
+//
+// A parent whose tree is damaged fails the backup with [ErrCorruptTree]
+// before it stores anything: a tree node is named by its content, so the new
+// snapshot would share the damaged node.
 func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOption) (*Snapshot, error) {
 	o := &backupOptions{}
 	for _, opt := range opts {

@@ -35,3 +35,6 @@ operation.
 The backup treats every failed lookup of the parent this way, not only a refused manifest: when
 listing the manifests fails at the backend, it also reads every file again, stores the snapshot
 without a parent, warns and exits 7. The warning carries the error, which tells the two apart.
+A parent whose tree is damaged (`ErrCorruptTree`) is the exception: the backup fails with exit 5
+before it stores anything, because a tree node is named by its content and the new snapshot would
+share the damaged node.

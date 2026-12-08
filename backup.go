@@ -52,6 +52,14 @@ func (r *Repository) runBackup(
 	}
 
 	parent, checked, err := r.parentFiles(ctx, session, parentID, meta)
+	// A node is named by its content alone, so a backup beside a damaged one
+	// stores none in its place: it reuses the damaged blob wherever its tree
+	// holds the same node.
+	if errors.Is(err, ErrCorruptTree) {
+		return nil, nil, fmt.Errorf("parent snapshot %s has a damaged tree, which a new snapshot would share, "+
+			"so nothing is stored; find the damaged pack with ark check --read-packs and move it out of the "+
+			"repository, as the troubleshooting steps for corrupt objects describe: %w", parentID, err)
+	}
 	if err != nil {
 		logger.DebugContext(ctx, "failed to load the parent snapshot, reading every file",
 			"parent", parentID, "error", err)

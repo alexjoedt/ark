@@ -149,50 +149,84 @@ func TestInspectShowsTheWarningCount(t *testing.T) {
 	}
 }
 
-// TestBackupBesideAParentWhoseTreeDoesNotLoad: a parent whose tree does not
-// open costs a full read, which the backup warns of, under --quiet too, and
-// exits 7 for, like any failed lookup of the parent.
-func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
+// TestBackupBesideADamagedParentTree: a parent whose tree pack has a flipped
+// byte stops the backup with exit 5 before it stores anything, and the error
+// points to the repair. Once the pack is moved out and check has marked it
+// lost, the parent's tree does not load: the backup warns, under --quiet
+// too, exits 7 and stores the nodes again, so the repository checks clean
+// after a prune.
+func TestBackupBesideADamagedParentTree(t *testing.T) {
 	t.Setenv("ARK_REPOSITORY", "")
-	// Each run gets its own repository, so the second does not depend on
-	// what the first one stored beside the damaged parent.
-	damagedParent := func(t *testing.T) (repo, src string) {
-		repo, src = initRepo(t), t.TempDir()
-		if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("x"), 0o644); err != nil {
+	repo, src := initRepo(t), t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := runCapture(t, "-r", repo, "backup", src); code != 0 {
+		t.Fatalf("backup exit %d: %s", code, out)
+	}
+	treePacks := func() []string {
+		var packs []string
+		err := filepath.WalkDir(filepath.Join(repo, "treepacks"), func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				packs = append(packs, path)
+			}
+			return err
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if code, out := runCapture(t, "-r", repo, "backup", src); code != 0 {
-			t.Fatalf("backup exit %d: %s", code, out)
+		return packs
+	}
+	damaged := treePacks()
+	for _, path := range damaged {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		packs := 0
-		err := filepath.WalkDir(filepath.Join(repo, "treepacks"), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			data[0] ^= 1 // a pack starts with its blob section
-			packs++
-			return os.WriteFile(path, data, 0o644)
-		})
-		if err != nil || packs == 0 {
-			t.Fatalf("flip a byte in %d tree packs: %v", packs, err)
+		data[0] ^= 1 // a pack starts with its blob section
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
 		}
-		return repo, src
 	}
 
-	repo, src := damagedParent(t)
 	code, _, logs := runCaptureAll(t, "-q", "-r", repo, "backup", src)
-	if code != exitcode.Incomplete || strings.Count(logs, "warning: parent snapshot ") != 1 ||
-		!strings.Contains(logs, "did not load, so every file is read again") {
-		t.Fatalf("-q: exit %d, stderr %q", code, logs)
+	if code != exitcode.VerifyFailed || !strings.Contains(logs, "has a damaged tree") ||
+		!strings.Contains(logs, "ark check --read-packs") {
+		t.Fatalf("beside the damaged tree: exit %d, stderr %q", code, logs)
 	}
-	repo, src = damagedParent(t)
-	code, out, logs := runCaptureAll(t, "--json", "-r", repo, "backup", src)
-	var res struct{ Warnings []string }
-	if code != exitcode.Incomplete || json.Unmarshal([]byte(out), &res) != nil || len(res.Warnings) != 1 {
-		t.Fatalf("--json: exit %d, stdout %q, stderr %q", code, out, logs)
+	var list []json.RawMessage
+	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 ||
+		json.Unmarshal([]byte(out), &list) != nil || len(list) != 1 || len(treePacks()) != len(damaged) {
+		t.Fatalf("after the refused backup: snapshots exit %d %q, %d tree packs, want 1 snapshot and %d packs",
+			code, out, len(treePacks()), len(damaged))
+	}
+
+	moved := t.TempDir()
+	for _, path := range damaged {
+		if err := os.Rename(path, filepath.Join(moved, filepath.Base(path))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, out := runCapture(t, "-q", "-r", repo, "check"); code != exitcode.VerifyFailed {
+		t.Fatalf("check with the pack moved out: exit %d, %s", code, out)
+	}
+	code, out, logs := runCaptureAll(t, "-q", "--json", "-r", repo, "backup", src)
+	var res struct {
+		ID       string
+		Warnings []string
+	}
+	if code != exitcode.Incomplete || strings.Count(logs, "warning: parent snapshot ") != 1 ||
+		!strings.Contains(logs, "did not load, so every file is read again") ||
+		json.Unmarshal([]byte(out), &res) != nil || len(res.Warnings) != 1 {
+		t.Fatalf("after the repair: exit %d, stdout %q, stderr %q", code, out, logs)
+	}
+	if code, out := runCapture(t, "-q", "-r", repo, "restore", res.ID, t.TempDir()); code != 0 {
+		t.Errorf("restore after the repair: exit %d, %s", code, out)
+	}
+	if code, out := runCapture(t, "-q", "-r", repo, "prune", "--yes"); code != 0 {
+		t.Fatalf("prune: exit %d, %s", code, out)
+	}
+	if code, out := runCapture(t, "-q", "-r", repo, "check"); code != 0 {
+		t.Errorf("check after the repair: exit %d, %s", code, out)
 	}
 }

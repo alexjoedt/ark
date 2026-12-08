@@ -380,15 +380,13 @@ func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
 				t.Fatalf("SetManifestRoots: %v", err)
 			}
 		}, nil},
-		"flipped byte": {func(t *testing.T, b ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+		"tree pack gone": {func(t *testing.T, b ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
 			top, err := ark.RootTree(context.Background(), repo, id)
 			if err != nil {
 				t.Fatalf("RootTree: %v", err)
 			}
-			obj := readBlob(t, b, repo, ark.TreeFile, top)
-			obj[len(obj)-1] ^= 1
-			writeBlob(t, b, repo, ark.TreeFile, top, obj)
-		}, ark.ErrCorruptTree},
+			deletePackOf(t, b, repo, ark.TreeFile, top)
+		}, ark.ErrMissingTree},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -415,6 +413,57 @@ func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
 				t.Errorf("the warning = %v, want %v", snap.Warnings[0], tc.want)
 			}
 		})
+	}
+}
+
+// TestBackupRefusesADamagedParentTree: a node is named by its content, so a
+// backup beside a parent whose tree pack has a flipped byte would reuse the
+// damaged node. It stores nothing and fails with ErrCorruptTree, naming the
+// parent and the repair. Once the pack is moved out and check has marked it
+// lost, the next backup warns, stores the nodes again and both snapshots
+// restore.
+func TestBackupRefusesADamagedParentTree(t *testing.T) {
+	ctx := context.Background()
+	b := newOpCountingBackend()
+	repo := openRepo(t, b)
+	src := smallFiles("app", 6)
+	first := mustBackup(t, repo, src)
+	top, err := ark.RootTree(ctx, repo, first.ID)
+	if err != nil {
+		t.Fatalf("RootTree: %v", err)
+	}
+	obj := readBlob(t, b, repo, ark.TreeFile, top)
+	obj[len(obj)-1] ^= 1
+	writeBlob(t, b, repo, ark.TreeFile, top, obj)
+
+	b.take()
+	_, err = repo.Backup(ctx, src)
+	if !errors.Is(err, ark.ErrCorruptTree) || !strings.Contains(err.Error(), string(first.ID)) ||
+		!strings.Contains(err.Error(), "ark check --read-packs") {
+		t.Fatalf("Backup beside the damaged parent = %v, want ErrCorruptTree naming %s and the repair", err, first.ID)
+	}
+	for op := range b.take() {
+		if strings.HasPrefix(op, "put ") {
+			t.Errorf("the refused backup stored an object: %s", op)
+		}
+	}
+
+	deletePackOf(t, b, repo, ark.TreeFile, top)
+	mustCheck(t, repo)
+	again := mustBackup(t, repo, src)
+	if len(again.Warnings) != 1 || !errors.Is(again.Warnings[0], ark.ErrMissingTree) {
+		t.Errorf("Backup after the repair: warnings %v, want one wrapping ErrMissingTree", again.Warnings)
+	}
+	assertRestores(t, repo, again, src)
+	assertRestores(t, repo, first, src)
+	if check := mustCheck(t, repo); len(check.Errors) != 0 {
+		t.Errorf("Check after the repair = %+v, want no errors", check)
+	}
+	if _, err := repo.Prune(ctx); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if check := mustCheck(t, repo); len(check.Errors) != 0 || len(check.Warnings) != 0 {
+		t.Errorf("Check after the prune = %+v, want no findings", check)
 	}
 }
 
