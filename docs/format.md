@@ -488,7 +488,10 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   key file comes later in the listing doesn't open the repository. A key file with `none` costs
   no run and doesn't count. A writer stores no key file sealed under a password in a repository
   that holds 20 of them: the name is random, so the new one could be the 21st.
-- The first key file that opens and is bound to the config wins.
+- The first key file that opens and is bound to the config wins. A key file that seals a master
+  key of its own, under the user's password, listed before the genuine one, wins too, and the user
+  then writes under keys it holds. 20 key files listed first that a reader tries lock out the right
+  password, whoever stored them.
 - A key file of `version` 1 is what `v0.4.1` and the builds before it wrote. It has the keys of
   the table below, and its `key` can be sealed in a way that fails here like a wrong password,
   so the number is all that tells it apart. A reader passes it over like any other key file it
@@ -710,7 +713,13 @@ leaves it to an earlier build to read and to add to.
   that never had it from one that lost it, and an object in `config/` isn't protected from
   whoever can delete it. A build that turns on a name in `required` also stores its key files
   as a later kind that a build of version 1 passes over, so that removing `features` leaves the
-  repository closed to an earlier build. A name in the other two lists has no such guard: it is
+  repository closed to an earlier build. It does that only for the password it holds. It must
+  remove or rewrap every version 2 key file, those of other passwords too, since one it leaves
+  opens the repository to a build of version 1 once `features` is gone. New key material that a
+  later key file carries beside the master key of version 1 is derived from that master key with
+  HKDF and stored nowhere else. This build's `key passwd` replaces the key file that opened the
+  repository and no other, so material held in a later key file would go stale under the old
+  password. A name in the other two lists has no such guard: it is
   a safety against a mistake, not against someone with write access to the storage.
 - `Open` reads it with one `Get` after the master key is unsealed. It refuses over `required`
   only, since it can't know what the handle is used for.

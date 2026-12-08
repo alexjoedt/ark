@@ -28,11 +28,19 @@ The bounds, from `keys.go`:
 - The parameters are the attacker's, down to time 1 and 8 KiB, so the KDF costs them microseconds
   per guess. What slows the oracle is how often the user opens the repository.
 
-The preconditions, all at once: the attacker writes to the storage; the genuine key file is out of
-reach, removed or pushed behind 20 planted ones, so every probe is a run that fails in front of
-the user; the attacker sees the client's error or exit code, since the storage sees the same
-requests either way; and the password falls to a few thousand guesses. Whoever can read the
-storage needs none of this: the genuine key file verifies guesses offline, without limit.
+The preconditions, all at once: the attacker writes to the storage; the genuine key file is
+removed or pushed behind 20 planted ones, so every probe is a run that fails in front of the user;
+the attacker sees the client's error or exit code, since the storage sees the same requests either
+way; and the password falls to a few thousand guesses. Whoever can read the storage needs none of
+this: the genuine key file verifies guesses offline, without limit.
+
+The first key file that opens and is bound to the config wins, and the genuine file need not be
+out of reach for that. A planted key file that seals a master key a reader uses under the right
+guess, listed before the genuine one, opens the repository, and the user then writes under the
+attacker's data key, which the attacker holds. The config is plain, so its hash is no secret
+and the binding does not stop it. It needs the guess to be right, one per planted file. And 20
+planted key files named like a writer's, listed before the genuine one, use up the 20 runs, so the
+right password fails: a lockout until someone with access to the storage removes them.
 
 The oracle was real, though. A tag that failed was `ErrWrongPassword`, exit 6. A tag that verified
 over bytes that were no master key was `ErrUnsupportedFormat`, exit 1, with the key file named.
@@ -73,7 +81,9 @@ What stays, and is listed under the accepted risks of `docs/SECURITY.md`:
 
 - A key file that seals a master key a reader does use, under one guess, still answers that
   guess: `Open` succeeds or fails on the config binding. That is one guess per key file and 20 per
-  `Open`, what a commitment would have left too.
+  `Open`, what a commitment would have left too. When the guess is the user's password it wins
+  over the genuine key file if it is listed first, and the user writes under the attacker's keys.
+- 20 key files named like a writer's, listed before the genuine one, lock out the right password.
 - The time `Open` takes differs by microseconds between a tag that verifies and one that does not.
   Timing on the client is out of scope.
 
