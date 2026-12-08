@@ -24,6 +24,11 @@ decompressed alike. The lost-pack marker has no maximum: it is never read, only 
 - A reader reads at most the maximum and one byte, refuses a larger object with
   `ErrUnsupportedFormat` before it checks the tag, as for an oversized `features` object, and stops
   decompressing past the maximum.
+- A manifest past its maximum, stored or decompressed, is the one refused manifest that has a way
+  out: `forget <id>` deletes it unread, and a listing and a forget by policy pass over it with a
+  warning that names that forget. Prune, `info` and a backup still stop on it, because prune can't
+  tell which objects it references. No writer stores one, so only a holder of storage access can
+  put it there.
 
 Rejected:
 
@@ -45,5 +50,6 @@ reads. Packs stay unbounded: a blob is read by its range, a pack whole only by c
 Pinned by `TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum`,
 `TestLostPackMarkerIsNeverRead`, `TestWriterKeepsLocksAndManifestsUnderTheirMaximum`,
 `TestIndexWriterStaysUnderTheMaximum`, `TestBackupManifestCheckIsAnUpperBound`,
-`TestBackupOfAnOversizedManifestFailsBeforeItReadsAFile` and the rows of
+`TestBackupOfAnOversizedManifestFailsBeforeItReadsAFile`,
+`TestManifestPastItsMaximumIsPassedOverByListingAndPolicyForget` and the rows of
 `TestFormatPageStatesEveryRefusal`.

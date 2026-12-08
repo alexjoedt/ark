@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	crand "crypto/rand"
+	"errors"
+	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -131,4 +133,86 @@ func countObjects(t *testing.T, b Backend, typ HandleType) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// A manifest past its maximum, stored or decompressed, is the one refused
+// manifest a listing and a policy forget pass over with a warning. Prune and
+// info stop on it, and a forget by id removes it unread.
+func TestManifestPastItsMaximumIsPassedOverByListingAndPolicyForget(t *testing.T) {
+	ctx := context.Background()
+	variants := []struct {
+		name string
+		put  func(t *testing.T, r *Repository, id SnapshotID, m []byte)
+	}{
+		{"stored", func(t *testing.T, r *Repository, id SnapshotID, _ []byte) {
+			putObject(t, r.backend, Handle{Type: SnapshotFile, Name: string(id)}, make([]byte, maxManifestObject+1))
+		}},
+		{"decompressed", func(t *testing.T, r *Repository, id SnapshotID, m []byte) {
+			sealLarge(t, r, Handle{Type: SnapshotFile, Name: string(id)}, m, maxManifestObject)
+		}},
+	}
+	for _, v := range variants {
+		setup := func(t *testing.T) (r *Repository, big, good SnapshotID, logs *bytes.Buffer) {
+			t.Helper()
+			r, big, m := numbersRepo(t)
+			snap, err := r.Backup(ctx, NewStreamSource("g", strings.NewReader("other")))
+			if err != nil {
+				t.Fatalf("Backup: %v", err)
+			}
+			v.put(t, r, big, m)
+			logs = new(bytes.Buffer)
+			r.logger = slog.New(slog.NewTextHandler(logs, nil))
+			return r, big, snap.ID, logs
+		}
+		warned := func(t *testing.T, logs *bytes.Buffer, big SnapshotID) {
+			t.Helper()
+			if got := logs.String(); !strings.Contains(got, "passing over") || !strings.Contains(got, string(big)) {
+				t.Errorf("logged %q, want a warning naming %s", got, big)
+			}
+		}
+		exists := func(t *testing.T, r *Repository, id SnapshotID) bool {
+			t.Helper()
+			ok, err := r.backend.Exists(ctx, Handle{Type: SnapshotFile, Name: string(id)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ok
+		}
+		t.Run(v.name+"/snapshots", func(t *testing.T) {
+			r, big, good, logs := setup(t)
+			snaps, err := r.Snapshots(ctx, SnapshotFilter{})
+			if err != nil || len(snaps) != 1 || snaps[0].ID != good {
+				t.Fatalf("Snapshots = %d snapshots, %v, want only %s", len(snaps), err, good)
+			}
+			warned(t, logs, big)
+		})
+		t.Run(v.name+"/policy forget", func(t *testing.T) {
+			r, big, good, logs := setup(t)
+			res, err := r.Forget(ctx, ForgetPolicy{KeepLast: 1}, SnapshotFilter{})
+			if err != nil || len(res.Remove) != 0 || len(res.Keep) != 1 || res.Keep[0].ID != good {
+				t.Fatalf("Forget = %+v, %v, want to keep only %s and remove nothing", res, err, good)
+			}
+			warned(t, logs, big)
+			if !exists(t, r, big) {
+				t.Errorf("the policy forget removed %s", big)
+			}
+		})
+		t.Run(v.name+"/prune", func(t *testing.T) {
+			r, big, _, _ := setup(t)
+			if _, err := r.Prune(ctx); !errors.Is(err, errTooLarge) || !strings.Contains(err.Error(), string(big)) {
+				t.Errorf("Prune = %v, want an error naming %s as past its maximum", err, big)
+			}
+		})
+		t.Run(v.name+"/forget by id", func(t *testing.T) {
+			r, big, good, _ := setup(t)
+			res, err := r.Forget(ctx, ForgetPolicy{}, SnapshotFilter{IDs: []SnapshotID{big}})
+			if err != nil || len(res.Remove) != 1 || res.Remove[0].ID != big {
+				t.Fatalf("Forget by id = %+v, %v, want %s removed", res, err, big)
+			}
+			if exists(t, r, big) || !exists(t, r, good) {
+				t.Errorf("after the forget %s exists = %v, %s exists = %v, want false and true",
+					big, exists(t, r, big), good, exists(t, r, good))
+			}
+		})
+	}
 }

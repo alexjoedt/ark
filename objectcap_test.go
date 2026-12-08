@@ -98,7 +98,7 @@ func TestOversizedSingleObjectsAreRefusedReadingAtMostTheMaximum(t *testing.T) {
 			return backupString(ctx, r, "content")
 		}},
 		{ark.SnapshotFile, strings.Repeat("ab", 16), 1 << 20, func(ctx context.Context, r *ark.Repository) error {
-			_, err := r.Snapshots(ctx, ark.SnapshotFilter{})
+			_, err := r.Prune(ctx)
 			return err
 		}},
 		{ark.DataIndexFile, strings.Repeat("ab", 32), 64 << 20, func(ctx context.Context, r *ark.Repository) error {

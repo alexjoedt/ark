@@ -466,11 +466,21 @@ func undecodableManifest(id SnapshotID, err error) error {
 // load is an error: a listing must not hide a snapshot, and prune must not
 // treat one it cannot read as absent and sweep its objects. One that is gone
 // by the time it is read was deleted after the listing and is left out.
-func (r *Repository) readManifests(ctx context.Context) ([]*manifest, error) {
+//
+// With passOver, one past its maximum, stored or decompressed, is left out
+// too and logged with the forget that removes it: a listing and a policy
+// forget leave it alone, while prune, which sweeps what no manifest names,
+// and a backup, which needs the newest, still fail on it.
+func (r *Repository) readManifests(ctx context.Context, passOver bool) ([]*manifest, error) {
 	var manifests []*manifest
 	err := r.backend.List(ctx, SnapshotFile, func(info BlobInfo) error {
 		m, err := r.loadManifest(ctx, SnapshotID(info.Name))
 		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if passOver && errors.Is(err, errTooLarge) {
+			r.logger.WarnContext(ctx, "passing over a manifest past its maximum, forget it by id to remove it",
+				"snapshot", info.Name, "error", err)
 			return nil
 		}
 		if err != nil {
@@ -593,7 +603,7 @@ func walkSnapshot(
 // The manifests are the only record of what a source last backed up; there is
 // no pointer object that can drift from them.
 func (r *Repository) latestSnapshotID(ctx context.Context, series seriesKey) (SnapshotID, error) {
-	manifests, err := r.readManifests(ctx)
+	manifests, err := r.readManifests(ctx, false)
 	if err != nil {
 		return "", err
 	}

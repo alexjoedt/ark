@@ -333,10 +333,14 @@ such an object and never reports it as damaged.
   `key passwd`. `ark backup` runs too, since it can do without a parent: it finds none, reads
   every file again, stores the snapshot without a `parent_id` and warns once, naming the refused
   manifest, so that it exits 7. `ark forget <id>` still
-  deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's stored
-  above its maximum, unread, as it deletes one whose tag doesn't verify. It deletes no other
-  refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
+  deletes one that doesn't decode, whose name isn't 32 lowercase hex characters, or that's past
+  its maximum, stored or decompressed, unread, as it deletes one whose tag doesn't verify.
+  It deletes no other refused manifest. A manifest whose `version` is absent or anything but `1`, or that has a key
   the reader has no field for, is refused for that, whatever else in it doesn't decode.
+- A manifest past its maximum, stored or decompressed, is the one a reader passes over when it
+  lists: `ark snapshots`, `find` and forget by policy leave it out, warn once for it and keep it,
+  naming the `forget <id>` that removes it. `info`, `check`, `prune` and a backup still stop on it,
+  as on any refused manifest: prune can't tell which objects it references.
 
 ### Config
 

@@ -186,8 +186,8 @@ func (c *objectCodec) openWith(dec *zstd.Decoder, key *[32]byte, aad string, obj
 	if limit > 0 {
 		var h zstd.Header
 		if h.Decode(payload) == nil && h.HasFCS && h.FrameContentSize > uint64(limit) {
-			return nil, fmt.Errorf("%w: zstd frame declares %d bytes, over the maximum of %d",
-				ErrUnsupportedFormat, h.FrameContentSize, limit)
+			return nil, fmt.Errorf("%w: zstd frame declares %d bytes, %w of %d",
+				ErrUnsupportedFormat, h.FrameContentSize, errTooLarge, limit)
 		}
 	}
 	if limit > 0 && limit < maxZstdWindow {
@@ -198,8 +198,8 @@ func (c *objectCodec) openWith(dec *zstd.Decoder, key *[32]byte, aad string, obj
 		return nil, fmt.Errorf("%w: zstd frame does not decode: %w", ErrUnsupportedFormat, err)
 	}
 	if limit > 0 && len(data) > limit {
-		return nil, fmt.Errorf("%w: object decompresses to %d bytes, over its maximum of %d",
-			ErrUnsupportedFormat, len(data), limit)
+		return nil, fmt.Errorf("%w: object decompresses to %d bytes, %w of %d",
+			ErrUnsupportedFormat, len(data), errTooLarge, limit)
 	}
 	return data, nil
 }
@@ -220,8 +220,8 @@ func decodeUpTo(payload []byte, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("%w: zstd frame does not decode: %w", ErrUnsupportedFormat, err)
 	}
 	if len(data) > limit {
-		return nil, fmt.Errorf("%w: object decompresses to over its maximum of %d bytes",
-			ErrUnsupportedFormat, limit)
+		return nil, fmt.Errorf("%w: decompressed object is %w of %d bytes",
+			ErrUnsupportedFormat, errTooLarge, limit)
 	}
 	return data, nil
 }

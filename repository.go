@@ -424,7 +424,7 @@ func (r *Repository) matchSnapshots(
 		filter.IDs = resolved
 	}
 
-	manifests, err := r.readManifests(ctx)
+	manifests, err := r.readManifests(ctx, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -727,7 +727,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 			return nil, fmt.Errorf("gc: remove temporary files: %w", err)
 		}
 	}
-	manifests, err := r.readManifests(ctx)
+	manifests, err := r.readManifests(ctx, false)
 	if err != nil {
 		return nil, fmt.Errorf("gc: failed to list manifests: %w", err)
 	}
