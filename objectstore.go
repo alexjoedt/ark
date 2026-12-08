@@ -642,7 +642,12 @@ func oneRange(entries []packEntry, limit uint64) (n int, stop uint64) {
 func (s *objectStore) fromWholePack(ctx context.Context, pack string, e packEntry) ([]byte, error) {
 	whole, ok := s.packs.get(pack)
 	if !ok && s.packs.byRange(pack, e.length) {
-		return s.space.readBlob(ctx, s.backend, pack, e)
+		data, err := s.space.readBlob(ctx, s.backend, pack, e)
+		if errors.Is(err, s.space.corruptErr) {
+			// As below: a garbled answer looks like damage, ask once more.
+			data, err = s.space.readBlob(ctx, s.backend, pack, e)
+		}
+		return data, err
 	}
 	for retried := false; ; retried = true {
 		if !ok {

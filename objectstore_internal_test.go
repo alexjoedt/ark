@@ -385,6 +385,60 @@ func TestWholePackReadThatComesBackShortIsAskedAgain(t *testing.T) {
 	}
 }
 
+// garbleBackend flips a byte in the answers of the next garble range reads.
+type garbleBackend struct {
+	*indexBackend
+	garble int
+}
+
+func (b *garbleBackend) GetRange(ctx context.Context, h Handle, offset, length int64) ([]byte, error) {
+	data, err := b.indexBackend.GetRange(ctx, h, offset, length)
+	if err == nil && b.garble > 0 {
+		b.garble--
+		data[0] ^= 1
+	}
+	return data, err
+}
+
+// TestTreeRangeReadThatComesBackGarbledIsAskedAgain: a range read of a tree
+// pack the walk pushed out is asked for once more, as a whole-pack read is,
+// before the blob counts as damaged.
+func TestTreeRangeReadThatComesBackGarbledIsAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := newMasterKey("repo")
+	b := &garbleBackend{indexBackend: newIndexBackend(newStubBackend())}
+
+	session := testSession(b, codec, key)
+	data := []byte("tree node")
+	name := session.trees.name(data)
+	if _, err := session.trees.putNamed(ctx, name, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for garble, want := range []error{nil, nil, ErrCorruptTree} {
+		_, trees := (&Repository{backend: b, codec: codec, key: key, logger: quietLogger}).stores()
+		pack, _, err := trees.locate(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trees.packs.credit[pack] = 1 << 20 // pushed out: read by range
+		b.reset()
+		b.garble = garble
+		if _, err := trees.Get(ctx, name); !errors.Is(err, want) || (want == nil && err != nil) {
+			t.Errorf("Get with %d garbled range reads = %v, want %v", garble, err, want)
+		}
+		if _, gets, total := b.calls(TreePackFile); gets != 0 || total != min(garble+1, 2) {
+			t.Errorf("%d garbled: %d Gets and %d range reads of the tree pack, want 0 and %d",
+				garble, gets, total, min(garble+1, 2))
+		}
+	}
+}
+
 // TestTreePackPushedOutOfTheCacheIsReadByRangeForAWhile: walks whose tree
 // packs do not fit the cache must neither fetch a pack whole for every node
 // they read nor, once it was pushed out, ask for every node on its own for

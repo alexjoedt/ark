@@ -104,7 +104,7 @@ that ark records. A label value you set must be valid UTF-8, see [Labels](labels
   isn't checked, so you can continue a series from another machine this way.
 - A parent with another source name can't be used. The backup warns, reads every file, records
   no parent, and exits 7. `--parent` therefore can't bridge a rename. A parent whose directory
-  nodes don't load is passed over the same way. One whose nodes are damaged stops the backup
+  nodes don't load is passed over the same way. One whose tree pack is damaged stops the backup
   with exit 5, see [`corrupt` objects](troubleshooting.md#corrupt-objects).
 
 ### The host

@@ -170,10 +170,12 @@ A backup skips unchanged files only when it has a parent, the newest snapshot of
 - the source name changed, for example because the directory moved or `--source` is new
 - the host changed, for example a new hostname or a container that gets one per start
 - you gave a `--parent` with another source name
-- the parent's tree didn't load, for example because a tree pack is gone
+- the parent's tree didn't load, for example because a tree pack is gone or a node has a form
+  this build doesn't read
 
 The last two cases warn and exit 7. A parent whose tree pack is damaged stops the backup with
-exit 5 instead, see [`corrupt` objects](#corrupt-objects).
+exit 5 instead, see [`corrupt` objects](#corrupt-objects). That holds for a damaged node anywhere
+in the parent's tree, also under a path the source no longer has.
 
 Set `--source` and `--host` to fixed names if either of them isn't stable. Reading everything
 again costs time but little storage, because the chunks are already in the repository.
@@ -280,7 +282,9 @@ backups.
 
 A backup doesn't replace the damaged data on its own, because the index still lists the pack.
 When the damage is in the tree of its parent, the backup stores nothing and exits 5 with
-`parent snapshot <id> has a damaged tree`. To repair the snapshots, turn the damaged pack into a
+`parent snapshot <id> has a damaged tree`. A backup reads no other snapshot's tree, so without a
+parent, or beside one that doesn't reach the damaged node, it can store a snapshot that shares a
+damaged tree node and still exit 0 or 7. To repair the snapshots, turn the damaged pack into a
 lost one:
 
 1. Find the damaged pack. `ark check --read-packs` names every pack whose content no longer

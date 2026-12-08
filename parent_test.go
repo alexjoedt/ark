@@ -365,6 +365,17 @@ func TestBackupBesideAParentWhoseTreeDoesNotLoad(t *testing.T) {
 				t.Fatalf("RetypeEntry: %v", err)
 			}
 		}, ark.ErrUnsupportedFormat},
+		"byte after the last entry": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
+			ctx := context.Background()
+			top, err := ark.RootTree(ctx, repo, id)
+			if err != nil {
+				t.Fatalf("RootTree: %v", err)
+			}
+			data := append(openObject(t, repo, ark.TreeFile, top), 0)
+			if err := ark.ReplaceRootTree(ctx, repo, id, data); err != nil {
+				t.Fatalf("ReplaceRootTree: %v", err)
+			}
+		}, ark.ErrCorruptTree},
 		"root not hex": {func(t *testing.T, _ ark.Backend, repo *ark.Repository, id ark.SnapshotID) {
 			ctx := context.Background()
 			root, rootTree, err := ark.ManifestRoots(ctx, repo, id)

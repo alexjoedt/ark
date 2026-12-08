@@ -54,8 +54,9 @@ func (r *Repository) runBackup(
 	parent, checked, err := r.parentFiles(ctx, session, parentID, meta)
 	// A node is named by its content alone, so a backup beside a damaged one
 	// stores none in its place: it reuses the damaged blob wherever its tree
-	// holds the same node.
-	if errors.Is(err, ErrCorruptTree) {
+	// holds the same node. A node that opens but decodes badly is no blob the
+	// new tree can share, so it only costs the parent.
+	if errors.As(err, new(damagedNodeError)) {
 		return nil, nil, fmt.Errorf("parent snapshot %s has a damaged tree, which a new snapshot would share, "+
 			"so nothing is stored; find the damaged pack with ark check --read-packs and move it out of the "+
 			"repository, as the troubleshooting steps for corrupt objects describe: %w", parentID, err)
@@ -485,7 +486,20 @@ func (r *Repository) parentFiles(
 	// and do not stay in the store for the length of the run.
 	walk := *session.trees
 	walk.packs = newPackCache()
-	load := func(hash string) (*treeNode, error) { return loadTreeNode(ctx, &walk, hash) }
+	load := func(hash string) (*treeNode, error) {
+		data, err := walk.Get(ctx, hash)
+		if errors.Is(err, ErrCorruptTree) {
+			return nil, damagedNodeError{fmt.Errorf("tree: failed to load node %s: %w", hash, err)}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("tree: failed to load node %s: %w", hash, err)
+		}
+		node, err := decodeTreeNode(data)
+		if err != nil {
+			return nil, fmt.Errorf("tree: node %s: %w", hash, err)
+		}
+		return node, nil
+	}
 	root, _, err := snapshotRoot(load, m)
 	if err != nil {
 		return nil, false, err
@@ -521,6 +535,13 @@ func (r *Repository) parentFiles(
 	}
 	return files, true, nil
 }
+
+// damagedNodeError is a parent tree node whose blob does not open or hash to
+// its name.
+type damagedNodeError struct{ err error }
+
+func (e damagedNodeError) Error() string { return e.err.Error() }
+func (e damagedNodeError) Unwrap() error { return e.err }
 
 // otherSourceError is the refusal of a parent of another source type or name.
 type otherSourceError struct {
