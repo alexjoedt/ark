@@ -367,7 +367,11 @@ func TestKeyContentCapIs1024Bytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		putObject(t, b, h, data)
-		if _, err := Open(ctx, b, NoPassword()); !errors.Is(err, want) || (want == nil) != (err == nil) {
+		r, err := Open(ctx, b, NoPassword())
+		if err == nil {
+			r.Close()
+		}
+		if !errors.Is(err, want) {
 			t.Errorf("Open with a key of %d bytes = %v, want %v", n, err, want)
 		}
 	}

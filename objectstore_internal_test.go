@@ -217,23 +217,17 @@ func zstdRawFrame(wd byte, content []byte) []byte {
 		[]byte{byte(hdr), byte(hdr >> 8), byte(hdr >> 16)}, content)
 }
 
-// TestCappedObjectsTakeEveryWindowUpTo8MiB: a lock, a manifest, an index
-// object, a config and a key whose frame declares a window of 128 KiB, 2 MiB
+// TestCappedObjectsTakeEveryWindowUpTo8MiB: a lock (and a config, which shares its
+// limit), a manifest, an index object and a key whose frame declares a window of 128 KiB, 2 MiB
 // or 8 MiB open, one with a 16 MiB window is ErrUnsupportedFormat, and so is a
 // frame whose content passes the object's maximum, whatever its window.
 func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 	codec := newObjectCodec()
 	defer codec.Close()
 	key := (*[32]byte)(&newMasterKey("repo").DataKey)
-	seal := func(payload []byte) []byte {
-		aead, _ := chacha20poly1305.NewX(key[:])
-		obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
-		obj[0] = formatZstd
-		rand.Read(obj[1:])
-		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
-	}
+	seal := func(payload []byte) []byte { return sealZstd(t, key, payload) }
 	const wd128K, wd2M, wd8M, wd16M = 0x38, 0x58, 0x68, 0x70
-	for _, limit := range []int{maxLockObject, maxManifestObject, maxIndexObject, maxPlainObject, maxKeyContent} {
+	for _, limit := range []int{maxLockObject, maxManifestObject, maxIndexObject, maxKeyContent} {
 		for name, wd := range map[string]byte{"128 KiB": wd128K, "2 MiB": wd2M, "8 MiB": wd8M} {
 			content := bytes.Repeat([]byte("x"), 100)
 			got, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, content)), limit)
@@ -244,14 +238,28 @@ func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 		if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd16M, []byte("x"))), limit); !errors.Is(err, ErrUnsupportedFormat) {
 			t.Errorf("limit %d, window 16 MiB: open returned %v, want ErrUnsupportedFormat", limit, err)
 		}
+		over := bytes.Repeat([]byte("x"), limit+1)
+		for name, wd := range map[string]byte{"128 KiB": wd128K, "8 MiB": wd8M} {
+			if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, over)), limit); !errors.Is(err, ErrUnsupportedFormat) {
+				t.Errorf("limit %d, over its maximum, window %s: open returned %v, want ErrUnsupportedFormat", limit, name, err)
+			}
+		}
 	}
-	over := bytes.Repeat([]byte("x"), maxLockObject+1)
-	if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd8M, over)), maxLockObject); !errors.Is(err, ErrUnsupportedFormat) {
-		t.Errorf("lock over its maximum, window 8 MiB: open returned %v, want ErrUnsupportedFormat", err)
+}
+
+// sealZstd seals payload under key as a zstd object named "x/x".
+func sealZstd(t *testing.T, key *[32]byte, payload []byte) []byte {
+	t.Helper()
+	aead, err := chacha20poly1305.NewX(key[:])
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd128K, over)), maxLockObject); !errors.Is(err, ErrUnsupportedFormat) {
-		t.Errorf("lock over its maximum, window 128 KiB: open returned %v, want ErrUnsupportedFormat", err)
+	obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
+	obj[0] = formatZstd
+	if _, err := rand.Read(obj[1:]); err != nil {
+		t.Fatal(err)
 	}
+	return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
 }
 
 // TestBlobsAndPackTablesTakeEveryWindowUpTo8MiB: open, the reader of a blob
@@ -261,13 +269,7 @@ func TestBlobsAndPackTablesTakeEveryWindowUpTo8MiB(t *testing.T) {
 	codec := newObjectCodec()
 	defer codec.Close()
 	key := (*[32]byte)(&newMasterKey("repo").DataKey)
-	seal := func(payload []byte) []byte {
-		aead, _ := chacha20poly1305.NewX(key[:])
-		obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
-		obj[0] = formatZstd
-		rand.Read(obj[1:])
-		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
-	}
+	seal := func(payload []byte) []byte { return sealZstd(t, key, payload) }
 	content := bytes.Repeat([]byte("x"), 100)
 	for name, wd := range map[string]byte{"128 KiB": 0x38, "2 MiB": 0x58, "8 MiB": 0x68} {
 		got, err := codec.open(key, "x/x", seal(zstdRawFrame(wd, content)))
