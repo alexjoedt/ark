@@ -329,6 +329,50 @@ func TestKeyOfALargeFrameFailsLikeAWrongPassword(t *testing.T) {
 	}
 }
 
+// TestKeyContentCapIs1024Bytes: a master key padded with whitespace to exactly
+// 1024 bytes opens, one of 1025 bytes is refused by the cap, not by the parse,
+// and Open answers it as a wrong password.
+func TestKeyContentCapIs1024Bytes(t *testing.T) {
+	ctx := context.Background()
+	b := newStubBackend()
+	if err := Init(ctx, b, NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(ctx, b, NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handle{Type: KeyFile, Name: repo.keyName}
+	blob, err := json.Marshal(repo.key)
+	repo.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kf, err := readKeyFile(ctx, b, h.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec := newObjectCodec()
+	defer codec.Close()
+	var wrap [32]byte
+	for n, want := range map[int]error{1024: nil, 1025: ErrWrongPassword} {
+		content := append(slices.Clone(blob), strings.Repeat(" ", n-len(blob))...)
+		sealed := codec.seal(&wrap, objectAAD(h), content)
+		if sealed[0] != formatZstd || len(sealed)*2 > maxKeyHex {
+			t.Fatalf("content of %d bytes sealed under 0x%02x to %d bytes, want a zstd frame within maxKeyHex", n, sealed[0], len(sealed))
+		}
+		kf.Key = hex.EncodeToString(sealed)
+		data, err := json.Marshal(kf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		putObject(t, b, h, data)
+		if _, err := Open(ctx, b, NoPassword()); !errors.Is(err, want) || (want == nil) != (err == nil) {
+			t.Errorf("Open with a key of %d bytes = %v, want %v", n, err, want)
+		}
+	}
+}
+
 // TestWidestKeyOfAWriterIs970Characters pins the key cap of the header to the
 // widest key a writer stores: the master key with a nine-digit fraction in
 // created, sealed raw. readKeyFile takes a key of 970 characters and refuses

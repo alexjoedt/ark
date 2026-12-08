@@ -217,10 +217,10 @@ func zstdRawFrame(wd byte, content []byte) []byte {
 		[]byte{byte(hdr), byte(hdr >> 8), byte(hdr >> 16)}, content)
 }
 
-// TestCappedObjectsTakeEveryWindowUpTo8MiB: a lock and a manifest whose frame
-// declares a window of 128 KiB, 2 MiB or 8 MiB open, one with a 16 MiB window
-// is ErrUnsupportedFormat, and so is a frame whose content passes the
-// object's maximum, whatever its window.
+// TestCappedObjectsTakeEveryWindowUpTo8MiB: a lock, a manifest, an index
+// object, a config and a key whose frame declares a window of 128 KiB, 2 MiB
+// or 8 MiB open, one with a 16 MiB window is ErrUnsupportedFormat, and so is a
+// frame whose content passes the object's maximum, whatever its window.
 func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 	codec := newObjectCodec()
 	defer codec.Close()
@@ -233,7 +233,7 @@ func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
 	}
 	const wd128K, wd2M, wd8M, wd16M = 0x38, 0x58, 0x68, 0x70
-	for _, limit := range []int{maxLockObject, maxManifestObject} {
+	for _, limit := range []int{maxLockObject, maxManifestObject, maxIndexObject, maxPlainObject, maxKeyContent} {
 		for name, wd := range map[string]byte{"128 KiB": wd128K, "2 MiB": wd2M, "8 MiB": wd8M} {
 			content := bytes.Repeat([]byte("x"), 100)
 			got, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd, content)), limit)
@@ -251,6 +251,32 @@ func TestCappedObjectsTakeEveryWindowUpTo8MiB(t *testing.T) {
 	}
 	if _, err := codec.openCapped(key, "x/x", seal(zstdRawFrame(wd128K, over)), maxLockObject); !errors.Is(err, ErrUnsupportedFormat) {
 		t.Errorf("lock over its maximum, window 128 KiB: open returned %v, want ErrUnsupportedFormat", err)
+	}
+}
+
+// TestBlobsAndPackTablesTakeEveryWindowUpTo8MiB: open, the reader of a blob
+// and of a pack table, takes a frame whose window is 128 KiB, 2 MiB or 8 MiB
+// and refuses one of 16 MiB as ErrUnsupportedFormat.
+func TestBlobsAndPackTablesTakeEveryWindowUpTo8MiB(t *testing.T) {
+	codec := newObjectCodec()
+	defer codec.Close()
+	key := (*[32]byte)(&newMasterKey("repo").DataKey)
+	seal := func(payload []byte) []byte {
+		aead, _ := chacha20poly1305.NewX(key[:])
+		obj := make([]byte, 1+chacha20poly1305.NonceSizeX)
+		obj[0] = formatZstd
+		rand.Read(obj[1:])
+		return aead.Seal(obj, obj[1:], payload, sealAAD(formatZstd, "x/x"))
+	}
+	content := bytes.Repeat([]byte("x"), 100)
+	for name, wd := range map[string]byte{"128 KiB": 0x38, "2 MiB": 0x58, "8 MiB": 0x68} {
+		got, err := codec.open(key, "x/x", seal(zstdRawFrame(wd, content)))
+		if err != nil || !bytes.Equal(got, content) {
+			t.Errorf("window %s: open returned %d bytes and %v, want the content", name, len(got), err)
+		}
+	}
+	if _, err := codec.open(key, "x/x", seal(zstdRawFrame(0x70, content))); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("window 16 MiB: open returned %v, want ErrUnsupportedFormat", err)
 	}
 }
 
