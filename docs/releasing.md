@@ -6,15 +6,16 @@ archives built from the `cmd/ark` tag.
 
 ## Versioning
 
-ark is on the v0 line. What may change between releases, and what is promised from `v1.1.0` on, is
-in [Versioning and compatibility](versioning.md).
+Repository format version 1 is frozen since `v0.5.0`; the Go API and the CLI may change until
+`v1.1.0`. What may change between releases, and what is promised, is in
+[Versioning and compatibility](versioning.md).
 
 For the maintainer:
 
 - Minor tags are cut by hand when a release is due. No change requires one.
 - `repoFormatVersion` (config.go) is bumped only when no move in
   [How version 1 grows](format.md#how-version-1-grows) can carry the change: a bump is a new
-  repository for every user. From `v1.1.0` on, a change that an older build would misread goes
+  repository for every user. Since `v0.5.0`, a change that an older build would misread goes
   behind a name in `required` of the `features` object, and that build refuses the repository. A
   key added to a stored object keeps the number, and every older build refuses that object.
 - `v1.0.0` can never be tagged again, because the proxy keeps the old content.

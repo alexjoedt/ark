@@ -6,7 +6,7 @@ Date: 2026-11-15
 ## Context
 
 Users ask which snapshots hold a file and where it sat. Embedders such as a cluster service want
-the same search without the CLI, and the root package's API is frozen since v1.1.0. Open were
+the same search without the CLI, and the root package's API freezes with v1.1.0. Open were
 where the search lives, its signature, what makes an entry a match, the order and grouping of the
 results, how errors behave and what a search over many snapshots costs.
 

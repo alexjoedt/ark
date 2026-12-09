@@ -47,8 +47,8 @@ object format byte, a file type, a JSON key, or an object that doesn't decode.
 
 - For another format version, read the repository with the build that wrote it, or create a new
   repository and back up again. ark doesn't migrate repositories.
-- If the message names a key file of version 1, `v0.4.1` or an earlier build created the
-  repository.
+- If the message names a key file of version 1, `v0.4.1` or an earlier build, or the retracted
+  `v1.0.0` or `v1.0.1`, created the repository.
   Your password isn't the problem. Read the repository with that build, or create a new
   repository and back up again.
 - If the message names a key file that doesn't decode and may be damaged, the file was cut,
@@ -89,8 +89,8 @@ The message ends with `or a key file is damaged`: a key file with a changed byte
 like a wrong password, and ark can't tell the two apart. If the password is right for certain, put
 the files under `keys/` back from a copy of the repository.
 
-A release up to `v0.4.1` can print this message for a repository that another release up to
-`v0.4.1` created, whatever the password. See [Versioning and compatibility](versioning.md).
+A release up to `v0.4.1`, or the retracted `v1.0.0` or `v1.0.1`, can print this message for a
+repository that another of these releases created, whatever the password. See [Versioning and compatibility](versioning.md).
 
 ### `conflicts with`
 
