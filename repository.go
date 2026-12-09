@@ -767,10 +767,10 @@ func (r *Repository) RebuildIndex(ctx context.Context, _ ...RebuildIndexOption) 
 	return r.runRebuildIndex(ctx)
 }
 
-// exportConfig holds configuration for a Export call.
+// exportConfig holds configuration for an Export call.
 type exportConfig struct{}
 
-// ExportOption configures a Export call. No option exists yet: the type is there so
+// ExportOption configures an Export call. No option exists yet: the type is there so
 // that one can be added without changing the signature of Export.
 type ExportOption func(*exportConfig)
 
@@ -791,10 +791,10 @@ func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Wri
 	return r.runExport(ctx, id, w)
 }
 
-// importConfig holds configuration for a Import call.
+// importConfig holds configuration for an Import call.
 type importConfig struct{}
 
-// ImportOption configures a Import call. No option exists yet: the type is there so
+// ImportOption configures an Import call. No option exists yet: the type is there so
 // that one can be added without changing the signature of Import.
 type ImportOption func(*importConfig)
 
