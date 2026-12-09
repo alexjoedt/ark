@@ -662,7 +662,7 @@ func WithUnlockForce() UnlockOption { return func(c *unlockConfig) { c.force = t
 // It removes the locks of others, so it reads the features object first and
 // removes nothing when the repository requires a feature this build does not
 // know, to remove, to write or at all.
-func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, error) {
+func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int64, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {
 		o(cfg)
@@ -695,8 +695,8 @@ func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, err
 	}
 	for i, name := range names {
 		if err := r.backend.Delete(ctx, Handle{Type: LockFile, Name: name}); err != nil {
-			return i, fmt.Errorf("lock: failed to remove %s: %w", name, err)
+			return int64(i), fmt.Errorf("lock: failed to remove %s: %w", name, err)
 		}
 	}
-	return len(names), nil
+	return int64(len(names)), nil
 }

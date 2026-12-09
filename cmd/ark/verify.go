@@ -14,7 +14,7 @@ import (
 // verifyJSON is the shape of ark verify --json, frozen for 1.x.
 type verifyJSON struct {
 	SnapshotID    ark.SnapshotID `json:"snapshot_id"`
-	ChunksChecked int            `json:"chunks_checked"`
+	ChunksChecked int64          `json:"chunks_checked"`
 	MissingChunks []string       `json:"missing_chunks"`
 	CorruptChunks []string       `json:"corrupt_chunks"`
 	BrokenEntries []string       `json:"broken_entries"`

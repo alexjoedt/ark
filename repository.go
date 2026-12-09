@@ -897,7 +897,7 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	if err = cmp.Or(err, refused); err != nil {
 		return nil, err
 	}
-	result := &CheckResult{SnapshotsChecked: len(ids)}
+	result := &CheckResult{SnapshotsChecked: int64(len(ids))}
 	for _, name := range unreadable {
 		result.Warnings = append(
 			result.Warnings,

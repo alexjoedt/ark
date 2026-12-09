@@ -298,13 +298,13 @@ type PruneResult struct {
 	// BlobsRemoved counts the chunks and tree nodes the index listed in the
 	// packs that were deleted, less those copied into new packs. A pack no
 	// index listed adds its bytes only.
-	BlobsRemoved int
+	BlobsRemoved int64
 	// BytesFreed is the stored size of the deleted packs less BytesRepacked.
 	BytesFreed int64
 	// PacksDeleted counts the packs that were deleted: those without a
 	// referenced object, those no index listed, and those whose referenced
 	// objects were copied into new packs.
-	PacksDeleted int
+	PacksDeleted int64
 	// BytesRepacked is the sealed size of the objects copied into new packs.
 	BytesRepacked int64
 	// BytesUnused is the sealed size of what stays in the repository without
@@ -318,7 +318,7 @@ type PruneResult struct {
 // VerifyResult is returned by Verify.
 type VerifyResult struct {
 	SnapshotID    SnapshotID
-	ChunksChecked int
+	ChunksChecked int64
 	MissingChunks []string
 	CorruptChunks []string
 	// BrokenEntries names every hardlink of the tree that a restore cannot
@@ -331,7 +331,7 @@ type VerifyResult struct {
 
 // CheckResult is returned by Check, which walks all snapshots.
 type CheckResult struct {
-	SnapshotsChecked int
+	SnapshotsChecked int64
 	// Errors are findings that break a snapshot or a later backup: a
 	// manifest, tree or chunk that is missing or does not open, a pack the
 	// index lists that is not stored, a pack whose own table disagrees with
@@ -352,8 +352,8 @@ type CheckResult struct {
 // RebuildIndexResult is returned by RebuildIndex.
 type RebuildIndexResult struct {
 	// PacksIndexed and BlobsIndexed count what the new index lists.
-	PacksIndexed int
-	BlobsIndexed int
+	PacksIndexed int64
+	BlobsIndexed int64
 	// UnreadablePacks names the stored packs whose own table does not open,
 	// data and tree packs alike. The new index lists in them what the old
 	// one did, without the blobs a pack that opens holds as well, and
