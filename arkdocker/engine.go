@@ -203,16 +203,6 @@ func (e *Engine) RestoreVolume(
 	return result, nil
 }
 
-// ListVolumes returns all Docker volumes visible to the daemon.
-func (e *Engine) ListVolumes(ctx context.Context) ([]VolumeInfo, error) {
-	return e.docker.ListVolumes(ctx)
-}
-
-// GetVolume returns metadata for the named Docker volume.
-func (e *Engine) GetVolume(ctx context.Context, name string) (*VolumeInfo, error) {
-	return e.docker.GetVolume(ctx, name)
-}
-
 // DryRunVolumeResult describes what a restore would do without executing it.
 type DryRunVolumeResult struct {
 	TargetVolume       string
@@ -243,7 +233,7 @@ func (e *Engine) DryRunVolume(
 		Warnings:     []string{},
 	}
 
-	if _, err := e.docker.GetVolume(ctx, targetVolume); err == nil {
+	if _, err := e.docker.Volume(ctx, targetVolume); err == nil {
 		result.WillEraseData = true
 		result.Warnings = append(result.Warnings,
 			fmt.Sprintf("target volume %q exists — all data will be erased", targetVolume))

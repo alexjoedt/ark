@@ -37,8 +37,8 @@ func (c *Client) ListVolumes(ctx context.Context) ([]VolumeInfo, error) {
 	return result, nil
 }
 
-// GetVolume returns metadata for the named volume.
-func (c *Client) GetVolume(ctx context.Context, name string) (*VolumeInfo, error) {
+// Volume returns metadata for the named volume.
+func (c *Client) Volume(ctx context.Context, name string) (*VolumeInfo, error) {
 	resp, err := c.cli.VolumeInspect(ctx, name, dockerclient.VolumeInspectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("arkdocker: failed to inspect volume %s: %w", name, err)
