@@ -162,32 +162,51 @@ type Backend struct {
 }
 
 // New connects to the SFTP server described by cfg and returns a ready Backend.
-// The caller closes it with [Backend.Close].
-func New(cfg Config) (*Backend, error) { return connect(cfg, keepaliveInterval) }
+// Ending ctx during the dial or the handshake abandons it with an error that
+// matches ctx.Err(); Config.Timeout bounds both when ctx never ends. The
+// Backend does not keep ctx. The caller closes it with [Backend.Close].
+func New(ctx context.Context, cfg Config) (*Backend, error) {
+	return connect(ctx, cfg, keepaliveInterval)
+}
 
 // connect is New with the keepalive interval of its choice.
-func connect(cfg Config, interval time.Duration) (*Backend, error) {
+func connect(ctx context.Context, cfg Config, interval time.Duration) (*Backend, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cfg = resolve(cfg, loadSSHConfig())
 
 	sshCfg, chain, err := buildSSHConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	// The agent socket is only needed for the handshake, which ssh.Dial
-	// completes before it returns.
+	// The agent socket is only needed for the handshake, which
+	// ssh.NewClientConn completes before it returns.
 	defer chain.close()
 
-	// ssh.Dial, with the bytes that arrive counted for the keepalive.
+	// ssh.Dial, with the bytes that arrive counted for the keepalive and a
+	// context that ends the dial and the handshake.
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	tcp, err := net.DialTimeout("tcp", addr, sshCfg.Timeout)
+	dialer := net.Dialer{Timeout: sshCfg.Timeout}
+	tcp, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("arksftp: dial %s (%s): %w", addr, chain.describe(), err)
+		return nil, dialError(ctx, addr, chain, err)
 	}
+	// NewClientConn takes no context: closing the connection ends it.
+	stop := context.AfterFunc(ctx, func() { _ = tcp.Close() })
+	_ = tcp.SetDeadline(time.Now().Add(sshCfg.Timeout))
 	link := &countConn{Conn: tcp}
 	sshConn, chans, reqs, err := ssh.NewClientConn(link, addr, sshCfg)
 	if err != nil {
-		return nil, fmt.Errorf("arksftp: dial %s (%s): %w", addr, chain.describe(), err)
+		stop()
+		_ = tcp.Close()
+		return nil, dialError(ctx, addr, chain, err)
 	}
+	if !stop() {
+		_ = sshConn.Close()
+		return nil, dialError(ctx, addr, chain, ctx.Err())
+	}
+	_ = tcp.SetDeadline(time.Time{})
 	conn := ssh.NewClient(sshConn, chans, reqs)
 
 	// Concurrent writes let a single Put stream ahead instead of waiting for
@@ -210,6 +229,15 @@ func connect(cfg Config, interval time.Duration) (*Backend, error) {
 		}, link.n.Load, tick.C)
 	}()
 	return b, nil
+}
+
+// dialError wraps a failed dial or handshake. A context that ended is the
+// cause, whatever error the closed connection reported.
+func dialError(ctx context.Context, addr string, chain *authChain, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		err = ctxErr
+	}
+	return fmt.Errorf("arksftp: dial %s (%s): %w", addr, chain.describe(), err)
 }
 
 // countConn counts the bytes that arrive on a connection.

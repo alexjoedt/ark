@@ -63,7 +63,7 @@ func Open(ctx context.Context, s string) (ark.Backend, error) {
 		if err != nil {
 			return nil, err
 		}
-		return arksftp.New(cfg)
+		return arksftp.New(ctx, cfg)
 	default:
 		return nil, unsupportedScheme(scheme)
 	}

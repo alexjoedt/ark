@@ -15,7 +15,7 @@ if err := os.MkdirAll("/srv/ark", 0o700); err != nil {
 }
 b, err := arklocal.New("/srv/ark")
 
-b, err := arksftp.New(arksftp.Config{Host: "nas", User: "backup", Path: "/srv/ark"})
+b, err := arksftp.New(ctx, arksftp.Config{Host: "nas", User: "backup", Path: "/srv/ark"})
 
 b := arkmem.New()
 ```

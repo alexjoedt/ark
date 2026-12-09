@@ -294,7 +294,7 @@ func TestAuthReportsWhichMethodsWereTried(t *testing.T) {
 	addr := serveSSH(t, hostKey, rec.config(nil)) // rejects everything
 
 	host, port := splitAddr(t, addr)
-	_, err := New(Config{
+	_, err := New(t.Context(), Config{
 		Host:           host,
 		Port:           port,
 		User:           "ark",

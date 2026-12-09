@@ -760,7 +760,7 @@ func connectTo(t *testing.T, s *sshServer, keepalive time.Duration) *Backend {
 	t.Helper()
 	isolate(t)
 	host, port := splitAddr(t, s.addr)
-	b, err := connect(Config{
+	b, err := connect(t.Context(), Config{
 		Host: host, Port: port, User: "ark", Path: t.TempDir(),
 		IdentityFile: writeIdentity(t), InsecureIgnoreHostKey: true,
 	}, keepalive)
