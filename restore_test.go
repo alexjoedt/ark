@@ -2,6 +2,7 @@ package ark_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -517,5 +518,90 @@ func TestRestoreReadsEveryTreePackOnce(t *testing.T) {
 		if n != 1 {
 			t.Errorf("tree pack %s read %d times, want once", pack, n)
 		}
+	}
+}
+
+// closeCountingSink counts the Open and Close calls a restore makes.
+type closeCountingSink struct {
+	cancellingSink
+	openErr error
+	opens   int
+	closes  int
+}
+
+func (s *closeCountingSink) Open(ctx context.Context, meta ark.SourceMeta) error {
+	s.opens++
+	if s.openErr != nil {
+		return s.openErr
+	}
+	return s.recordingSink.Open(ctx, meta)
+}
+
+func (s *closeCountingSink) Close() error {
+	s.closes++
+	return nil
+}
+
+// TestRestoreCallsCloseOnlyAfterASuccessfulOpen pins the Sink contract: Close
+// runs exactly once after an Open that returned nil, whatever happens next,
+// and never after an Open that failed.
+func TestRestoreCallsCloseOnlyAfterASuccessfulOpen(t *testing.T) {
+	repo := chunkyRepo(t, newCountingBackend())
+	snap, err := repo.Backup(context.Background(), bigFiles(t))
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		sink       func(cancel context.CancelFunc) *closeCountingSink
+		wantErr    bool
+		wantCloses int
+	}{
+		{
+			name: "open fails",
+			sink: func(context.CancelFunc) *closeCountingSink {
+				return &closeCountingSink{openErr: errors.New("sink refused the snapshot")}
+			},
+			wantErr: true,
+		},
+		{
+			name:       "after the last receive",
+			sink:       func(context.CancelFunc) *closeCountingSink { return &closeCountingSink{} },
+			wantCloses: 1,
+		},
+		{
+			name: "after a failed receive",
+			sink: func(context.CancelFunc) *closeCountingSink {
+				return &closeCountingSink{failOn: "a/two.bin"}
+			},
+			wantErr:    true,
+			wantCloses: 1,
+		},
+		{
+			name: "after a cancelled restore",
+			sink: func(cancel context.CancelFunc) *closeCountingSink {
+				return &closeCountingSink{cancelOn: "a/two.bin", cancel: cancel}
+			},
+			wantErr:    true,
+			wantCloses: 1,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			sink := c.sink(cancel)
+			_, err := repo.Restore(ctx, snap.ID, sink, ark.WithRestoreCache(0))
+			if (err != nil) != c.wantErr {
+				t.Fatalf("Restore error = %v, want error: %v", err, c.wantErr)
+			}
+			if sink.opens != 1 {
+				t.Errorf("Open called %d times, want 1", sink.opens)
+			}
+			if sink.closes != c.wantCloses {
+				t.Errorf("Close called %d times, want %d", sink.closes, c.wantCloses)
+			}
+		})
 	}
 }

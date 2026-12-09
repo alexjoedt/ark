@@ -185,7 +185,9 @@ type RewalkSource interface {
 //     incompatible source types by returning an error (wrap
 //     ErrIncompatibleSourceType where appropriate).
 //  2. Receive — called once per entry, in walk order.
-//  3. Close   — called once after the last Receive (or on abort).
+//  3. Close   — called once after a successful Open: after the last Receive,
+//     after a failed Receive and after a cancelled restore. Never called
+//     when Open returns an error.
 //
 // The core reconstructs each file's byte stream from the CAS and calls
 // Receive once per entry, parents before children. A FileTypeHardlink entry
@@ -205,7 +207,6 @@ type RewalkSource interface {
 //     content it cannot create, such as a device node without the privilege
 //     to make one; the restore goes on and reports the entry in
 //     RestoreResult.Skipped
-//   - call Close exactly once after the last Receive
 type Sink interface {
 	Open(ctx context.Context, meta SourceMeta) error
 	Receive(ctx context.Context, entry FileInfo, r io.Reader) error

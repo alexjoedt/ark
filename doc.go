@@ -97,7 +97,8 @@
 // type it cannot restore with ErrIncompatibleSourceType; then Receive once per
 // entry in walk order, parents before children, a hardlink after its target,
 // r nil for everything but a regular file, which Receive reads to the end;
-// then Close exactly once, also after a failed Receive or a cancelled restore.
+// then Close once, also after a failed Receive or a cancelled restore, but
+// only when Open returned nil.
 // A fifo and a device node arrive with their type, DevMajor and DevMinor for
 // a device, and r nil. A sink that cannot create one, such as a device node
 // without the privilege to make it or a fifo on a filesystem without fifos,
