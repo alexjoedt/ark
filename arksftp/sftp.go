@@ -74,7 +74,10 @@ type Config struct {
 	// connection to man-in-the-middle attacks and is meant for tests and
 	// throwaway environments only.
 	InsecureIgnoreHostKey bool
-	// Timeout bounds the TCP and SSH handshake. Defaults to 30s when zero.
+	// Timeout bounds the TCP connect and, from then on, everything up to a
+	// ready SFTP session: key exchange, authentication (an agent that waits
+	// for a touch included) and the subsystem request. Defaults to 30s when
+	// zero.
 	Timeout time.Duration
 }
 
@@ -163,7 +166,8 @@ type Backend struct {
 
 // New connects to the SFTP server described by cfg and returns a ready Backend.
 // Ending ctx during the dial or the handshake abandons it with an error that
-// matches ctx.Err(); Config.Timeout bounds both when ctx never ends. The
+// matches ctx.Err(), as does ending it while the SFTP subsystem opens;
+// Config.Timeout bounds both when ctx never ends. The
 // Backend does not keep ctx. The caller closes it with [Backend.Close].
 func New(ctx context.Context, cfg Config) (*Backend, error) {
 	return connect(ctx, cfg, keepaliveInterval)
@@ -172,7 +176,7 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 // connect is New with the keepalive interval of its choice.
 func connect(ctx context.Context, cfg Config, interval time.Duration) (*Backend, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("arksftp: dial: %w", err)
 	}
 	cfg = resolve(cfg, loadSSHConfig())
 
@@ -192,7 +196,8 @@ func connect(ctx context.Context, cfg Config, interval time.Duration) (*Backend,
 	if err != nil {
 		return nil, dialError(ctx, addr, chain, err)
 	}
-	// NewClientConn takes no context: closing the connection ends it.
+	// NewClientConn takes no context: closing the connection ends it, and the
+	// same goes for the sftp subsystem request below.
 	stop := context.AfterFunc(ctx, func() { _ = tcp.Close() })
 	_ = tcp.SetDeadline(time.Now().Add(sshCfg.Timeout))
 	link := &countConn{Conn: tcp}
@@ -202,20 +207,20 @@ func connect(ctx context.Context, cfg Config, interval time.Duration) (*Backend,
 		_ = tcp.Close()
 		return nil, dialError(ctx, addr, chain, err)
 	}
-	if !stop() {
-		_ = sshConn.Close()
-		return nil, dialError(ctx, addr, chain, ctx.Err())
-	}
-	_ = tcp.SetDeadline(time.Time{})
 	conn := ssh.NewClient(sshConn, chans, reqs)
 
 	// Concurrent writes let a single Put stream ahead instead of waiting for
 	// one round trip per packet. Safe here because Put owns its temp file.
 	client, err := sftp.NewClient(conn, sftp.UseConcurrentWrites(true))
+	if !stop() || ctx.Err() != nil {
+		_ = conn.Close()
+		return nil, dialError(ctx, addr, chain, ctx.Err())
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("arksftp: open sftp subsystem: %w", err)
 	}
+	_ = tcp.SetDeadline(time.Time{})
 
 	b := newBackend(client, conn, cfg)
 	go func() {

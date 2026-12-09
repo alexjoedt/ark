@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // silentListener accepts connections and never writes, the stall of a server
@@ -19,6 +22,8 @@ func silentListener(t *testing.T) (cfg Config, accepted *atomic.Int32) {
 		t.Fatal(err)
 	}
 	accepted = new(atomic.Int32)
+	var mu sync.Mutex
+	var conns []net.Conn
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -26,10 +31,19 @@ func silentListener(t *testing.T) (cfg Config, accepted *atomic.Int32) {
 				return
 			}
 			accepted.Add(1)
-			t.Cleanup(func() { _ = c.Close() })
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
 		}
 	}()
-	t.Cleanup(func() { _ = ln.Close() })
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
 	host, port := splitAddr(t, ln.Addr().String())
 	return Config{
 		Host: host, Port: port, User: "ark", Path: t.TempDir(),
@@ -100,5 +114,49 @@ func TestABackendOutlivesTheContextOfNew(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if empty, err := b.Empty(t.Context()); err != nil || !empty {
 		t.Fatalf("Empty after the context of New ended = %v, %v, want true, nil", empty, err)
+	}
+}
+
+// TestNewReturnsWhenTheContextEndsDuringTheSubsystemRequest has a server that
+// finishes the handshake and then never answers the session channel.
+func TestNewReturnsWhenTheContextEndsDuringTheSubsystemRequest(t *testing.T) {
+	isolate(t)
+	scfg := acceptAnyKey()
+	scfg.AddHostKey(newSigner(t))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		sc, chans, reqs, err := ssh.NewServerConn(c, scfg)
+		if err != nil {
+			return
+		}
+		defer sc.Close()
+		go ssh.DiscardRequests(reqs)
+		for range chans {
+		}
+	}()
+	host, port := splitAddr(t, ln.Addr().String())
+	cfg := Config{
+		Host: host, Port: port, User: "ark", Path: t.TempDir(),
+		IdentityFile: writeIdentity(t), InsecureIgnoreHostKey: true,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel)
+
+	start := time.Now()
+	_, err = New(ctx, cfg)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("New = %v, want an error matching context.Canceled", err)
+	}
+	if d := time.Since(start); d > cancelWait {
+		t.Fatalf("New returned after %v, want within %v", d, cancelWait)
 	}
 }
