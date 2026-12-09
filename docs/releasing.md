@@ -48,9 +48,16 @@ git tag -a v0.1.0 -m "ark v0.1.0" && git push origin v0.1.0
 ```
 
 The `release` workflow (`.github/workflows/release.yml`) takes it from there. It checks that the tag
-is the tip of `main`, runs `scripts/release.sh --push 0.1.0` for the two nested tags, then builds
-and publishes the archives from the `cmd/ark` tag. If a step fails, fix the cause and re-run the
-job: tags that exist are skipped.
+is the tip of `main`, waits for a green Go run on the tagged commit, runs
+`scripts/release.sh --push 0.1.0` for the two nested tags, then builds and publishes the archives
+from the `cmd/ark` tag. If a step fails, fix the cause and re-run the job: tags that exist are
+skipped.
+
+The wait is up to 20 min (`scripts/wait-for-go-run.sh`, every 30 s): the first finished `go.yml`
+push run on the commit with every job green lets the release go on, and a re-run that turns green
+counts. When every run has finished red, or none is green after 20 min, the job fails naming the
+runs and no tag for `arkdocker` or `cmd/ark` is made. Fix the cause or re-run the failed Go jobs,
+then re-run the `release` job. A job that finds no Go run at all says so.
 
 Majors from 2 on are refused, since the module paths carry no `/vN` suffix.
 
