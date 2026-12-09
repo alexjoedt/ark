@@ -19,10 +19,11 @@ import (
 	"testing"
 	"time"
 
+	dockerclient "github.com/moby/moby/client"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/arklocal"
-	dockerclient "github.com/moby/moby/client"
 )
 
 // envCLIChild makes the test binary run the CLI with its own arguments and

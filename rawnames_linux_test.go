@@ -9,11 +9,12 @@ import (
 	"slices"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfind"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkmem"
-	"golang.org/x/sys/unix"
 )
 
 // Names that differ only in bytes that are not valid UTF-8. Before the binary

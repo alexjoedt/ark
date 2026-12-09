@@ -44,11 +44,12 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkmem"
 	"github.com/alexjoedt/ark/chunker"
-	"golang.org/x/sys/unix"
 )
 
 // marker is planted in everything a backup records.

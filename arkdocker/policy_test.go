@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexjoedt/ark"
 	"github.com/moby/moby/api/types/container"
+
+	"github.com/alexjoedt/ark"
 )
 
 // unreachableEngine talks to a daemon that is not there, so any test that

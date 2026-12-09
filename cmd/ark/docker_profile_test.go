@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/urfave/cli/v3"
+
+	"github.com/alexjoedt/ark/arkprofile"
 )
 
 // TestDockerProfileWithoutDaemon covers what -P resolves before the daemon

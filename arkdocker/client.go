@@ -7,8 +7,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/alexjoedt/ark/arkprofile"
 	dockerclient "github.com/moby/moby/client"
+
+	"github.com/alexjoedt/ark/arkprofile"
 )
 
 // Client answers volume and container queries and runs the helper containers

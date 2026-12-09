@@ -469,7 +469,7 @@ func (b *bench) once(ctx context.Context, w io.Writer, t tool, round int) (res r
 	if _, _, err := generate(ctx, b.data, b.sp, b.seed); err != nil {
 		return res, fmt.Errorf("run: %w", err)
 	}
-	syscall.Sync()
+	syscall.Sync() //nolint:errcheck,gosec // returns an error on darwin only
 	repo, disk := t.repo()
 	if disk != "" {
 		defer func() {
@@ -513,7 +513,7 @@ func (b *bench) once(ctx context.Context, w io.Writer, t tool, round int) (res r
 			if err := mutate(ctx, b.data, b.seed, b.sp.logSizes); err != nil {
 				return res, fmt.Errorf("run: %w", err)
 			}
-			syscall.Sync()
+			syscall.Sync() //nolint:errcheck,gosec // returns an error on darwin only
 		}
 		args := global("backup", b.data)
 		switch {
@@ -622,7 +622,7 @@ func (b *bench) exec(
 	}
 	start := time.Now()
 	err = cmd.Run()
-	syscall.Sync()
+	syscall.Sync() //nolint:errcheck,gosec // returns an error on darwin only
 	d := time.Since(start)
 	if err != nil {
 		return 0, nil, fmt.Errorf("run: %s %s: %w, see %s", t.name, step, err, log.Name())

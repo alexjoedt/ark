@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-func init() { trackWrites = true }
+func init() { trackWrites = true } //nolint:gochecknoinits // switches on the write tracking syncFS needs, darwin only
 
 // syncFS asks the drive to flush its cache for the root, after Sync fsynced
 // everything Put and Delete touched. macOS has no syncfs and sync(2) does not

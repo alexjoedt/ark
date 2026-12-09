@@ -9,11 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/arktest"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	dockerclient "github.com/moby/moby/client"
+
+	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arktest"
 )
 
 // testClient connects to the local daemon or skips the test.

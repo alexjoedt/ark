@@ -9,13 +9,14 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/urfave/cli/v3"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arksftp"
 	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/chunker"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
-	"github.com/urfave/cli/v3"
 )
 
 func initCommand() *cli.Command {

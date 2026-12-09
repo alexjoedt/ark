@@ -4,12 +4,13 @@ import (
 	"context"
 	"time"
 
+	"github.com/urfave/cli/v3"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfind"
 	"github.com/alexjoedt/ark/arkglob"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
-	"github.com/urfave/cli/v3"
 )
 
 func findCommand() *cli.Command {

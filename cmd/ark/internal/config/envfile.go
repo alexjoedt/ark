@@ -7,9 +7,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/joho/godotenv"
+
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
-	"github.com/joho/godotenv"
 )
 
 // LoadEnvFile reads a .env-style file and sets each entry as an environment

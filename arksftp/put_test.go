@@ -17,8 +17,9 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/alexjoedt/ark"
 	"github.com/pkg/sftp"
+
+	"github.com/alexjoedt/ark"
 )
 
 // pipeBackend serves t.TempDir() from an in-process SFTP server. The server

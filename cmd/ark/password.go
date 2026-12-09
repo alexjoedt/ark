@@ -9,13 +9,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/urfave/cli/v3"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
-	"github.com/urfave/cli/v3"
-	"golang.org/x/sys/unix"
-	"golang.org/x/term"
 )
 
 // passwordSource names the flags and the variables one password is read from.

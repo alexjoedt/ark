@@ -11,8 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/alexjoedt/ark"
 	"github.com/pkg/sftp"
+
+	"github.com/alexjoedt/ark"
 )
 
 // v3Backend serves the in-memory handlers at /repo like a server without

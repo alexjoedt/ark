@@ -25,14 +25,15 @@ import (
 	"syscall"
 	"time"
 
-	ark "github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/arkuri"
-	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
-	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	gofs "github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/urfave/cli/v3"
 	"golang.org/x/sys/unix"
+
+	ark "github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arkuri"
+	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
+	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 )
 
 // mountCacheTimeout is how long the kernel may cache entries and attributes:

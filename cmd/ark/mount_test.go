@@ -18,12 +18,13 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
-	"github.com/hanwen/go-fuse/v2/fuse"
-	"golang.org/x/sys/unix"
 )
 
 func TestFillAttrBlocksFollowSize(t *testing.T) {

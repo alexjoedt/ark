@@ -4,8 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/urfave/cli/v3"
+
+	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 )
 
 // removedFlags lists the flags v1 dropped, by command path ("" is the

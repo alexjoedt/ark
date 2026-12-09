@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
-	ark "github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/arkdocker"
-	"github.com/alexjoedt/ark/arkuri"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	dockerclient "github.com/moby/moby/client"
+
+	ark "github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arkdocker"
+	"github.com/alexjoedt/ark/arkuri"
 )
 
 // The sftp runs of the volume tests live here, not in arkdocker: arkuri pulls

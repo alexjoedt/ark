@@ -17,14 +17,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/config"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	"github.com/alexjoedt/ark/cmd/ark/internal/version"
-	"github.com/urfave/cli/v3"
-	"golang.org/x/term"
 )
 
 func main() {
