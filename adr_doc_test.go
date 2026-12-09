@@ -37,7 +37,7 @@ func TestADRIndexMatchesFiles(t *testing.T) {
 	}
 	type row struct{ number, title, status, date string }
 	rows := map[string]row{}
-	for _, line := range strings.Split(string(readme), "\n") {
+	for line := range strings.SplitSeq(string(readme), "\n") {
 		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| Number ") {
 			continue
 		}
@@ -142,7 +142,7 @@ func TestADRIndexMatchesFiles(t *testing.T) {
 		}
 	}
 	for name, list := range superseders {
-		for _, n := range strings.Split(list, ", ") {
+		for n := range strings.SplitSeq(list, ", ") {
 			if _, ok := numbers[n]; !ok {
 				t.Errorf("%s: superseded by %s, which does not exist", name, n)
 			}
@@ -164,7 +164,8 @@ func repoFiles(t *testing.T) map[string]bool {
 			return err
 		}
 		if d.IsDir() {
-			if name := d.Name(); path != "." && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules") {
+			if name := d.Name(); path != "." &&
+				(strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil

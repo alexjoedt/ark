@@ -26,7 +26,7 @@ const pinnedFixtureSum = "195f41f214a78ad61bfac26533ea93432948d5473b589492c62200
 func fencedBlocks(doc []byte) []byte {
 	var out []byte
 	in := false
-	for _, line := range strings.Split(string(doc), "\n") {
+	for line := range strings.SplitSeq(string(doc), "\n") {
 		if strings.HasPrefix(line, "```") {
 			in = !in
 			continue
@@ -45,7 +45,7 @@ func TestFixturesArePinnedByOneSum(t *testing.T) {
 		t.Fatal(err)
 	}
 	var paths []string
-	for _, p := range bytes.Split(out, []byte{0}) {
+	for p := range bytes.SplitSeq(out, []byte{0}) {
 		if len(p) > 0 {
 			paths = append(paths, string(p))
 		}
@@ -72,6 +72,10 @@ func TestFixturesArePinnedByOneSum(t *testing.T) {
 		put(b)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != pinnedFixtureSum {
-		t.Errorf("fixture sum = %s, want %s: a stored fixture or a code block of vectors.md changed, which changes format 1", got, pinnedFixtureSum)
+		t.Errorf(
+			"fixture sum = %s, want %s: a stored fixture or a code block of vectors.md changed, which changes format 1",
+			got,
+			pinnedFixtureSum,
+		)
 	}
 }

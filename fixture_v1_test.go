@@ -405,7 +405,15 @@ func TestFixtureV1StoredObjects(t *testing.T) {
 		if len(keys) != 1 {
 			t.Fatalf("%d key files, want 1", len(keys))
 		}
-		if kf := readObject(t, b, ark.KeyFile, keys[0]); !bytes.HasPrefix(kf, []byte(`{"version":2,"kdf":"`+fx.KDF+`",`)) {
+		if kf := readObject(
+			t,
+			b,
+			ark.KeyFile,
+			keys[0],
+		); !bytes.HasPrefix(
+			kf,
+			[]byte(`{"version":2,"kdf":"`+fx.KDF+`",`),
+		) {
 			t.Errorf("key file %s, want version 2 and kdf %s", kf, fx.KDF)
 		}
 

@@ -497,7 +497,7 @@ func TestListingRevealsCountsAndSizes(t *testing.T) {
 
 	want := map[ark.HandleType]int{
 		ark.ConfigFile: 1, ark.KeyFile: 1, ark.SnapshotFile: 1, ark.LockFile: 0,
-		ark.BlobFile: 0, ark.TreeFile: 0,
+		ark.BlobFile: 0, ark.TreeFile: 0, ark.LostPackFile: 0,
 		ark.DataPackFile: 1, ark.TreePackFile: 1, ark.DataIndexFile: 1, ark.TreeIndexFile: 1,
 	}
 	sizes := make(map[ark.HandleType]int64)

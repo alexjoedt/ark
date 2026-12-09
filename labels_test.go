@@ -61,8 +61,8 @@ func TestBackupRejectsInvalidLabels(t *testing.T) {
 			repo := openRepo(t, b)
 			b.take()
 			src := labeledSource{
-				stubSource: stubSource{name: "docs", content: "one"},
-				labels:     map[string]string{"docker_host": "unix:///run/docker.sock"},
+				name: "docs", content: "one",
+				labels: map[string]string{"docker_host": "unix:///run/docker.sock"},
 			}
 			snap, err := repo.Backup(ctx, src, ark.WithLabels(tt.labels))
 			if tt.ok {
@@ -95,8 +95,8 @@ func TestBackupLabelsAreStoredAndFiltered(t *testing.T) {
 	ctx := context.Background()
 	repo := openRepo(t, arkmem.New())
 	src := labeledSource{
-		stubSource: stubSource{name: "docs", content: "one"},
-		labels:     map[string]string{"src": "s"},
+		name: "docs", content: "one",
+		labels: map[string]string{"src": "s"},
 	}
 	labeled, err := repo.Backup(ctx, src, ark.WithLabels(map[string]string{"app": "my-app"}))
 	if err != nil {

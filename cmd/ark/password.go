@@ -91,7 +91,11 @@ func (s passwordSource) resolve(cmd *cli.Command, pp arkprofile.Profile) (insecu
 	case pp.PasswordFile != "":
 		from = passwordOrigin{label: "the profile's password-file", layer: "profile", value: "file " + pp.PasswordFile}
 	case pp.PasswordEnv != "":
-		from = passwordOrigin{label: "the profile's password-env", layer: "profile", value: "variable " + pp.PasswordEnv}
+		from = passwordOrigin{
+			label: "the profile's password-env",
+			layer: "profile",
+			value: "variable " + pp.PasswordEnv,
+		}
 	case envFile != "" && envCmd != "":
 		return insecure, from, exitcode.Usagef("%s conflicts with %s", s.fileEnv, s.commandEnv)
 	case envFile != "":
@@ -107,7 +111,12 @@ func (s passwordSource) resolve(cmd *cli.Command, pp arkprofile.Profile) (insecu
 // read resolves the password from the source resolve picks, else a prompt
 // on the terminal. No password from the flag, the profile or the variable
 // conflicts with every password source. confirm prompts twice.
-func (s passwordSource) read(ctx context.Context, cmd *cli.Command, confirm bool, prof *arkprofile.Profile) (ark.Password, error) {
+func (s passwordSource) read(
+	ctx context.Context,
+	cmd *cli.Command,
+	confirm bool,
+	prof *arkprofile.Profile,
+) (ark.Password, error) {
 	var pp arkprofile.Profile
 	if prof != nil {
 		pp = *prof

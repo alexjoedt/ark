@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func archiveDatedAt(t *testing.T, at time.Time) string {
 	tw := tar.NewWriter(&rewritten)
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -107,7 +108,13 @@ func TestImportWarnsAboutAFutureSnapshot(t *testing.T) {
 
 func TestImportOfAPastSnapshotDoesNotWarn(t *testing.T) {
 	t.Setenv("ARK_REPOSITORY", "")
-	code, _, logs := runCaptureAll(t, "-r", initRepo(t), "import", archiveDatedAt(t, time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC)))
+	code, _, logs := runCaptureAll(
+		t,
+		"-r",
+		initRepo(t),
+		"import",
+		archiveDatedAt(t, time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC)),
+	)
 	if code != 0 || strings.Contains(logs, "dated in the future") {
 		t.Fatalf("exit %d, stderr %q", code, logs)
 	}

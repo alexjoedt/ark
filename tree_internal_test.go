@@ -22,7 +22,7 @@ import (
 func treeFixture() []fileEntry {
 	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	entry := func(path string, typ FileType) fileEntry {
-		e := fileEntry{FileInfo: FileInfo{Path: path, Type: typ, Mode: 0o644, ModTime: mtime}}
+		e := fileEntry{Path: path, Type: typ, Mode: 0o644, ModTime: mtime}
 		if typ == FileTypeRegular {
 			e.Size = int64(len(path))
 			e.Chunks = []chunkRef{{ID: keyedName([]byte("fixture"), []byte(path)), Length: int64(len(path))}}

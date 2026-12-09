@@ -11,8 +11,8 @@ import (
 )
 
 // onTerminal runs the CLI with stdin, stdout and stderr on a terminal of its
-// own and returns its exit code and everything it wrote there.
-func onTerminal(t *testing.T, args ...string) (int, string) {
+// own and returns everything it wrote there.
+func onTerminal(t *testing.T, args ...string) string {
 	t.Helper()
 	master, tty := openPty(t)
 	cmd := cliChild(t, args...)
@@ -37,7 +37,8 @@ func onTerminal(t *testing.T, args ...string) (int, string) {
 			break
 		}
 	}
-	return waitCode(t, cmd.Wait()), seen.String()
+	waitCode(t, cmd.Wait())
+	return seen.String()
 }
 
 // Text a repository carries reaches a terminal escaped, on stdout and on
@@ -66,7 +67,7 @@ func TestTerminalEscapesSnapshotText(t *testing.T) {
 		{"forget", "--dry-run", snap.ID},
 		{"inspect", evil},
 	} {
-		_, got := onTerminal(t, append([]string{"-r", repo}, args...)...)
+		got := onTerminal(t, append([]string{"-r", repo}, args...)...)
 		if strings.Contains(got, "\x1b]") || strings.Contains(got, "\x1b[2J") || strings.Contains(got, "\a") {
 			t.Errorf("%v: raw control characters on the terminal: %q", args, got)
 		}

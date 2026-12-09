@@ -34,6 +34,23 @@ jobs:
       - name: Vet
         run: go vet github.com/alexjoedt/ark/...
 
+      # The same three runs as task lint, at a pinned version: a linter a newer
+      # release adds would turn the build red without a change here.
+      - name: Install golangci-lint
+        if: matrix.os == 'ubuntu-latest'
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14.0
+          install-only: true
+
+      - name: Lint
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          for dir in . arkdocker cmd/ark; do
+            (cd "$dir" && golangci-lint run)
+          done
+
       # go.work hides a go.mod that cannot build on its own, so the root is
       # built and tidy-checked outside it. arkdocker and cmd/ark require the
       # root at its last tag, which lacks the packages added since, so they can

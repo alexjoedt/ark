@@ -457,7 +457,10 @@ func TestOpenNamesARepositoryOfAnEarlierBuild(t *testing.T) {
 		_, err := ark.Open(context.Background(), b, ark.NewPassword("v0.4.1"))
 		if !errors.Is(err, ark.ErrUnsupportedFormat) ||
 			!strings.Contains(err.Error(), "written by v0.4.1 or earlier or by the retracted v1.0.x") {
-			t.Errorf("Open = %v, want ark.ErrUnsupportedFormat naming v0.4.1, an earlier build and the retracted v1.0.x", err)
+			t.Errorf(
+				"Open = %v, want ark.ErrUnsupportedFormat naming v0.4.1, an earlier build and the retracted v1.0.x",
+				err,
+			)
 		}
 	}
 	t.Run("alone", open)

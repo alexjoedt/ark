@@ -409,9 +409,14 @@ func readKeyFile(ctx context.Context, b Backend, name string) (*keyFile, error) 
 			ErrUnsupportedFormat, name, err)
 	}
 	if kf.Version == 1 {
-		return nil, earlierKeyFileError{fmt.Errorf(
-			"%w: key file %s has version 1, written by v0.4.1 or earlier or by the retracted v1.0.x; this build reads version %d",
-			ErrUnsupportedFormat, name, keyFileVersion)}
+		return nil, earlierKeyFileError{
+			fmt.Errorf(
+				"%w: key file %s has version 1, written by v0.4.1 or earlier or by the retracted v1.0.x; this build reads version %d",
+				ErrUnsupportedFormat,
+				name,
+				keyFileVersion,
+			),
+		}
 	}
 	if kf.Version != keyFileVersion {
 		return nil, fmt.Errorf("%w: key file %s has version %d, this build reads version %d",

@@ -119,7 +119,7 @@ func TestFormatPageNamesEveryJSONKey(t *testing.T) {
 
 // TestJSONObjectsStoreTimesInUTC pins the writer rule of docs/format.md: every
 // time in a stored JSON object is written in UTC, whatever the local zone. It
-// runs in a child with TZ set, since writing time.Local races with any
+// runs in a child with TZ set, since writing [time.Local] races with any
 // goroutine that reads it.
 func TestJSONObjectsStoreTimesInUTC(t *testing.T) {
 	const zone = "Asia/Kolkata"

@@ -61,12 +61,12 @@ type storedChunk struct {
 func newChunkWriter(ctx context.Context, store *objectStore, workers int) *chunkWriter {
 	ctx, cancel := context.WithCancel(ctx)
 	return &chunkWriter{
-		firstError: firstError{cancel: cancel},
-		store:      store,
-		ctx:        ctx,
-		sem:        make(chan struct{}, max(workers, 1)),
-		seen:       make(map[string]struct{}),
-		stored:     make(map[string]storedChunk),
+		cancel: cancel,
+		store:  store,
+		ctx:    ctx,
+		sem:    make(chan struct{}, max(workers, 1)),
+		seen:   make(map[string]struct{}),
+		stored: make(map[string]storedChunk),
 	}
 }
 

@@ -139,8 +139,15 @@ func TestRepositoryOfAnEarlierBuildIsNamedAsSuch(t *testing.T) {
 	t.Setenv("ARK_PASSWORD", "v0.4.1")
 	code, _, logs := runCaptureAll(t, "-r", dir, "snapshots")
 	if code != 1 || !strings.Contains(logs, "unsupported repository format") ||
-		!strings.Contains(logs, "written by v0.4.1 or earlier or by the retracted v1.0.x") || strings.Contains(logs, "password") {
-		t.Errorf("exit %d, stderr %q, want exit 1 naming the format of v0.4.1, an earlier build and the retracted v1.0.x", code, logs)
+		!strings.Contains(
+			logs,
+			"written by v0.4.1 or earlier or by the retracted v1.0.x",
+		) || strings.Contains(logs, "password") {
+		t.Errorf(
+			"exit %d, stderr %q, want exit 1 naming the format of v0.4.1, an earlier build and the retracted v1.0.x",
+			code,
+			logs,
+		)
 	}
 }
 

@@ -154,7 +154,11 @@ func (d *volumeDocker) run(t *testing.T, volume, script string, readOnly bool) s
 	if _, err := d.cli.ContainerStart(ctx, resp.ID, dockerclient.ContainerStartOptions{}); err != nil {
 		t.Fatalf("start container: %v", err)
 	}
-	wait := d.cli.ContainerWait(ctx, resp.ID, dockerclient.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+	wait := d.cli.ContainerWait(
+		ctx,
+		resp.ID,
+		dockerclient.ContainerWaitOptions{Condition: container.WaitConditionNotRunning},
+	)
 	var code int64
 	select {
 	case err := <-wait.Error:
@@ -164,7 +168,11 @@ func (d *volumeDocker) run(t *testing.T, volume, script string, readOnly bool) s
 	case status := <-wait.Result:
 		code = status.StatusCode
 	}
-	logs, err := d.cli.ContainerLogs(ctx, resp.ID, dockerclient.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
+	logs, err := d.cli.ContainerLogs(
+		ctx,
+		resp.ID,
+		dockerclient.ContainerLogsOptions{ShowStdout: true, ShowStderr: true},
+	)
 	if err != nil {
 		t.Fatalf("logs: %v", err)
 	}
@@ -219,7 +227,7 @@ func (d *volumeDocker) inspect(t *testing.T, id string) container.InspectRespons
 
 // watchStopped polls the container until stop is called and reports
 // whether it was ever seen not running.
-func (d *volumeDocker) watchStopped(t *testing.T, id string) (sawStopped *atomic.Bool, stop func()) {
+func (d *volumeDocker) watchStopped(id string) (sawStopped *atomic.Bool, stop func()) {
 	sawStopped = new(atomic.Bool)
 	done := make(chan struct{})
 	finished := make(chan struct{})
@@ -254,7 +262,7 @@ func volumeRoundTrip(t *testing.T, d *volumeDocker, e *arkdocker.Engine) {
 	}
 
 	user := d.sleeper(t, vol)
-	sawStopped, stopWatching := d.watchStopped(t, user)
+	sawStopped, stopWatching := d.watchStopped(user)
 	snap, err := e.BackupVolume(ctx, vol)
 	stopWatching()
 	if err != nil {
@@ -267,7 +275,13 @@ func volumeRoundTrip(t *testing.T, d *volumeDocker, e *arkdocker.Engine) {
 		t.Errorf("the container is %q after the backup, want running", got)
 	}
 	if snap.SourceName != vol || snap.SourceType != arkdocker.SourceTypeDockerVolume {
-		t.Errorf("snapshot source is %s/%s, want %s/%s", snap.SourceType, snap.SourceName, arkdocker.SourceTypeDockerVolume, vol)
+		t.Errorf(
+			"snapshot source is %s/%s, want %s/%s",
+			snap.SourceType,
+			snap.SourceName,
+			arkdocker.SourceTypeDockerVolume,
+			vol,
+		)
 	}
 
 	ctr := d.inspect(t, user)
@@ -297,7 +311,7 @@ func volumeRoundTrip(t *testing.T, d *volumeDocker, e *arkdocker.Engine) {
 	// Restore over a volume in use: contents replaced, container back.
 	d.run(t, vol, "echo stale > /data/stale.txt && rm /data/soft", false)
 	user = d.sleeper(t, vol)
-	sawStopped, stopWatching = d.watchStopped(t, user)
+	sawStopped, stopWatching = d.watchStopped(user)
 	_, err = e.RestoreVolume(ctx, snap.ID, vol)
 	stopWatching()
 	if err != nil {

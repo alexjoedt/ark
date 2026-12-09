@@ -126,7 +126,7 @@ func startCPUProfile(path string) (func() error, error) {
 	if path == "" {
 		return func() error { return nil }, nil
 	}
-	f, err := os.Create(path)
+	f, err := os.Create(path) //nolint:gosec // G703: the path is the caller's own ARK_CPUPROFILE
 	if err != nil {
 		return nil, fmt.Errorf("create cpu profile: %w", err)
 	}
@@ -175,7 +175,7 @@ func startMemProfile(path string) (func() error, error) {
 	if path == "" {
 		return func() error { return nil }, nil
 	}
-	f, err := os.Create(path)
+	f, err := os.Create(path) //nolint:gosec // G703: the path is the caller's own ARK_MEMPROFILE
 	if err != nil {
 		return nil, fmt.Errorf("create heap profile: %w", err)
 	}

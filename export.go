@@ -235,7 +235,7 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 
 	for {
 		header, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -274,14 +274,14 @@ func (r *Repository) runImport(ctx context.Context, reader io.Reader, session *p
 			}
 
 		case strings.HasPrefix(header.Name, exportDataPrefix):
-			fe := fileEntry{FileInfo: FileInfo{
+			fe := fileEntry{
 				Path:    strings.TrimPrefix(header.Name, exportDataPrefix),
 				Mode:    header.FileInfo().Mode(),
 				UID:     header.Uid,
 				GID:     header.Gid,
 				ModTime: header.ModTime,
 				Xattrs:  xattrsFromPAX(header.PAXRecords),
-			}}
+			}
 			switch header.Typeflag {
 			case tar.TypeReg, tar.TypeCont, tar.TypeGNUSparse:
 				// A contiguous file is a regular file to every system without

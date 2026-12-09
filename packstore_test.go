@@ -481,7 +481,11 @@ func TestPruneAbortsWhenTheIndexHidesALiveBlob(t *testing.T) {
 			// The skipped index object hides what it listed from a backup's
 			// lookups too: the prune stores the lost-pack marker and nothing else.
 			got := b.take()
-			if want := map[ark.HandleType]int{ark.DataIndexFile: 1}[typ]; got["put lostpacks"] != want {
+			want := 0
+			if typ == ark.DataIndexFile {
+				want = 1
+			}
+			if got["put lostpacks"] != want {
 				t.Errorf("the aborted prune stored the lost-pack marker %d times, want %d", got["put lostpacks"], want)
 			}
 			delete(got, "put lostpacks")

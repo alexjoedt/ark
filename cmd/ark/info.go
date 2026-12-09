@@ -21,7 +21,10 @@ func infoCommand() *cli.Command {
    no snapshot uses and how many of them a prune frees, from a prune dry run: it
    reads every tree and index and takes the exclusive lock.`,
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "exact", Usage: "add the unused bytes and what a prune frees (prune dry run, exclusive lock)"},
+			&cli.BoolFlag{
+				Name:  "exact",
+				Usage: "add the unused bytes and what a prune frees (prune dry run, exclusive lock)",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			repo, err := openRepo(ctx, cmd)
