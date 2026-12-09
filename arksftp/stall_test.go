@@ -17,9 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexjoedt/ark"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/alexjoedt/ark"
 )
 
 // cancelWait is how long a call may take to return after its context ended.

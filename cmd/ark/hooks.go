@@ -5,9 +5,10 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/urfave/cli/v3"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
-	"github.com/urfave/cli/v3"
 )
 
 // activeProgress is the renderer of the operation now running. The library

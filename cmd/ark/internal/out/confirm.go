@@ -10,8 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"golang.org/x/sys/unix"
+
+	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 )
 
 // ErrDeclined is returned by Confirm when the user answers no.

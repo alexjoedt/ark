@@ -10,9 +10,12 @@ repository, as a Go library with a CLI on top. A Go program can plug in its own 
 **Documentation: <https://alexjoedt.github.io/ark/>**
 
 > [!WARNING]
-> ark is under active development. Breaking changes are expected: the Go API, the CLI and the
-> on-disk repository format can change between releases without a migration path. Don't rely on it
-> as your only backup yet.
+> ark is under active development. The Go API and the CLI can still change between releases until
+> `v1.1.0`. The on-disk repository format is stable: version 1 is frozen since `v0.5.0`. A
+> repository that `v0.4.1` or an earlier build, or the retracted `v1.0.0` or `v1.0.1`, created
+> doesn't open with `v0.5.0` or later, see
+> [Versioning](https://alexjoedt.github.io/ark/versioning). Don't rely on ark as your only backup
+> yet.
 
 ark backs up anything you can walk as a tree of files: a directory, a Docker volume, a database dump,
 an API export. Content is split with FastCDC, stored once, compressed with zstd and encrypted.
@@ -99,6 +102,7 @@ Four modules in one workspace: the root, `arkdocker/`, `cmd/ark/` and the untagg
 
 ```bash
 task test    # go test across the workspace, then go mod verify
+task modules # build and tidy-check the root module outside the workspace, as CI does
 task vet
 task lint    # golangci-lint in each tagged module
 task build   # builds bin/ark

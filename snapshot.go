@@ -70,7 +70,7 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 //
 // Every counter is an int64, as a manifest stores it. The counters were ints,
 // which hold no count above 2147483647 where int has 32 bits.
-type SnapshotStats struct {
+type SnapshotStats struct { //nolint:recvcheck // value MarshalJSON, pointer UnmarshalJSON: exported API
 	FileCount          int64         `json:"total_files"`
 	DirCount           int64         `json:"total_dirs"`
 	Skipped            int64         `json:"skipped"`

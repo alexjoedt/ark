@@ -58,7 +58,7 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
   of version 1 writes no such field, keeps one that a later build stored byte for byte, gives
   it no meaning and passes it to no sink, export, listing or mount (ADR 0037). No xattr name is
   reserved: an xattr named `ark/x` is stored, restored and exported like any other.
-- From this follows what a release line can promise: a 1.x release from v1.1.0 on writes nothing
+- From this follows what a release line can promise: a release from v0.5.0 on writes nothing
   that an earlier one refuses, unless the user turns it on.
 
 - Not `required` alone, because every later feature of a whole repository would then cost
@@ -66,7 +66,7 @@ optional key, `writer`. The format gets no place for keys a reader ignores.
 - Not an object of ignorable keys in the manifest or the lock, because "ignorable" is a claim
   only the later build can make: an older build that forgets, prunes or copies the object acts
   without the key (ADR 0034). Labels are already carried by every build, and the extra field
-  of a tree entry is read and kept by every build from v1.1.0 on.
+  of a tree entry is read and kept by every build from v0.5.0 on.
 - Not an extended attribute as the ignorable place for an entry, as this ADR first said,
   because a build of version 1 sets every stored attribute on the file it restores and writes
   it into every export: what a later build keeps for itself would land on the user's files.
@@ -92,7 +92,7 @@ table in `docs/format.md` under "Which lock an operation takes" lists ark's.
 
 The retracted v1.0.0 and v1.0.1 know neither key and refuse both. They refuse a
 repository as soon as a later build has stored a snapshot in it, and every archive a later build
-exported. The promise starts with v1.1.0.
+exported. The promise starts with v0.5.0, when format 1 was frozen.
 
 An older build cannot remove a stale lock in a repository that requires a feature to write or to
 remove. The build that turned the feature on can. A lock that the older build does not read, which

@@ -13,10 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkmem"
-	"golang.org/x/sys/unix"
 )
 
 // roundTrip backs up root into a fresh in-memory repository and restores the

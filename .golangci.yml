@@ -24,7 +24,7 @@ formatters:
       # with the given prefixes are grouped after 3rd-party packages.
       # Default: []
       local-prefixes:
-        - github.com/alexjoedt/forge
+        - github.com/alexjoedt/ark
 
     golines:
       # Target maximum line length.
@@ -352,6 +352,9 @@ linters:
       max-func-lines: 0
 
     nolintlint:
+      # A directive for a conversion or an error result only one platform has
+      # is unused on the other.
+      allow-unused: true
       # Exclude following linters from requiring an explanation.
       # Default: []
       allow-no-explanation: [ funlen, gocognit, golines ]

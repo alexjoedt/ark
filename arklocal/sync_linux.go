@@ -10,7 +10,7 @@ import (
 
 // syncfs and sync are the system calls behind syncFS; tests swap them.
 var (
-	syncfs  = func(fd int) error { return unix.Syncfs(fd) }
+	syncfs  = unix.Syncfs
 	syncAll = unix.Sync
 )
 

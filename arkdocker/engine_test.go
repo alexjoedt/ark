@@ -11,13 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	dockerclient "github.com/moby/moby/client"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
-	dockerclient "github.com/moby/moby/client"
 )
 
 func testRepo(t *testing.T, b ark.Backend) *ark.Repository {

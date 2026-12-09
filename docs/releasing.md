@@ -6,15 +6,16 @@ archives built from the `cmd/ark` tag.
 
 ## Versioning
 
-ark is on the v0 line. What may change between releases, and what is promised from `v1.1.0` on, is
-in [Versioning and compatibility](versioning.md).
+Repository format version 1 is frozen since `v0.5.0`; the Go API and the CLI may change until
+`v1.1.0`. What may change between releases, and what is promised, is in
+[Versioning and compatibility](versioning.md).
 
 For the maintainer:
 
 - Minor tags are cut by hand when a release is due. No change requires one.
 - `repoFormatVersion` (config.go) is bumped only when no move in
   [How version 1 grows](format.md#how-version-1-grows) can carry the change: a bump is a new
-  repository for every user. From `v1.1.0` on, a change that an older build would misread goes
+  repository for every user. Since `v0.5.0`, a change that an older build would misread goes
   behind a name in `required` of the `features` object, and that build refuses the repository. A
   key added to a stored object keeps the number, and every older build refuses that object.
 - `v1.0.0` can never be tagged again, because the proxy keeps the old content.
@@ -48,9 +49,18 @@ git tag -a v0.1.0 -m "ark v0.1.0" && git push origin v0.1.0
 ```
 
 The `release` workflow (`.github/workflows/release.yml`) takes it from there. It checks that the tag
-is the tip of `main`, runs `scripts/release.sh --push 0.1.0` for the two nested tags, then builds
-and publishes the archives from the `cmd/ark` tag. If a step fails, fix the cause and re-run the
-job: tags that exist are skipped.
+is the tip of `main`, waits for a green Go run on the tagged commit, runs
+`scripts/release.sh --push 0.1.0` for the two nested tags, then builds and publishes the archives
+from the `cmd/ark` tag. If a step fails, fix the cause and re-run the job: tags that exist are
+skipped.
+
+The wait is up to 20 min (`scripts/wait-for-go-run.sh`, every 30 s): the first finished `go.yml`
+push run on the commit with every job green lets the release go on, and a re-run that turns green
+counts. The push of the release tag starts a Go run of its own, so for the first 3 min a red or
+missing run does not fail the job. After that, when every run has finished red, the job fails naming
+the runs, and when none is listed it says so; a run that is still going or red after 20 min fails it
+too. No tag for `arkdocker` or `cmd/ark` is made then. Fix the cause or re-run the failed Go jobs,
+then re-run the `release` job. A failed `gh` call is retried at the next poll.
 
 Majors from 2 on are refused, since the module paths carry no `/vN` suffix.
 
@@ -63,6 +73,11 @@ goreleaser OSS cannot strip the `cmd/ark/` prefix from a tag. The release theref
 root tag of the same version (`GORELEASER_CURRENT_TAG=vX.Y.Z`) with `--skip=validate`, because that
 tag does not point at HEAD. The GitHub release lands on `vX.Y.Z`, and `ark version` prints `X.Y.Z`.
 A version with a prerelease suffix such as `0.1.0-rc.1` becomes a GitHub prerelease.
+
+Each archive holds `ark`, `LICENSE` and `README.md`. The release notes start with the upgrade note
+in `cmd/ark/release-header.md` (a v0.4.1 repository does not open), followed by the commit list
+without `docs`, `test` and `chore` commits. To put the same note on an older release, prepend that
+file to its body with `gh release edit`.
 
 ### Without CI
 

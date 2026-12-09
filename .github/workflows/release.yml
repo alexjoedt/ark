@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency: release
 
@@ -27,6 +28,13 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not the tip of main, delete it and tag the tip"
             exit 1
           fi
+      # Tags pushed by this job start no workflow, so a release without a green Go
+      # run has to be refused here, before any tag exists. The Go workflow of
+      # the tagged commit is often still running, so the step waits for it.
+      - name: Wait for a green Go run on the tagged commit
+        run: scripts/wait-for-go-run.sh "$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Set up Go
         uses: actions/setup-go@v7
         with:

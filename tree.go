@@ -423,14 +423,14 @@ func treeChildren(entries []fileEntry) map[string][]fileEntry {
 			}
 			present[dir] = struct{}{}
 			up := normParent(dir)
-			dirChildren[up] = append(dirChildren[up], fileEntry{FileInfo: FileInfo{
+			dirChildren[up] = append(dirChildren[up], fileEntry{
 				Path:    dir,
 				Type:    FileTypeDirectory,
 				Mode:    0o755,
 				UID:     e.UID,
 				GID:     e.GID,
 				ModTime: e.ModTime,
-			}})
+			})
 		}
 	}
 	return dirChildren

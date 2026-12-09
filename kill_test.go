@@ -23,11 +23,12 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/chunker"
-	"golang.org/x/sys/unix"
 )
 
 // The kill harness runs backup, forget and prune against an arklocal

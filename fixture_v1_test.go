@@ -28,8 +28,8 @@ import (
 // The stored repositories of format version 1 (scripts/v1fixture), one with a
 // password and one without. A build that fails these tests can no longer read
 // what version 1 wrote, or names other chunks or tree nodes for the same
-// input. The fixture may be stored again to make them pass only before v1.1.0
-// is tagged: never after the tag. Pack and index bytes are not compared, nor
+// input. The fixture is never stored again since v0.5.0: a failure here means
+// the format changed. Pack and index bytes are not compared, nor
 // are snapshot bytes beyond the writer suffix and the hex excludes of a
 // manifest, nor key file bytes beyond the version and kdf prefix;
 // golden_internal_test.go pins the JSON a writer emits.
@@ -405,7 +405,15 @@ func TestFixtureV1StoredObjects(t *testing.T) {
 		if len(keys) != 1 {
 			t.Fatalf("%d key files, want 1", len(keys))
 		}
-		if kf := readObject(t, b, ark.KeyFile, keys[0]); !bytes.HasPrefix(kf, []byte(`{"version":2,"kdf":"`+fx.KDF+`",`)) {
+		if kf := readObject(
+			t,
+			b,
+			ark.KeyFile,
+			keys[0],
+		); !bytes.HasPrefix(
+			kf,
+			[]byte(`{"version":2,"kdf":"`+fx.KDF+`",`),
+		) {
 			t.Errorf("key file %s, want version 2 and kdf %s", kf, fx.KDF)
 		}
 

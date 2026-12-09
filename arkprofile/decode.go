@@ -12,8 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexjoedt/ark/arkuri"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/alexjoedt/ark/arkuri"
 )
 
 // Decode reads one YAML document from r into v, a pointer to a [Profile] or

@@ -33,10 +33,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/internal/rangeread"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/internal/rangeread"
 )
 
 // tmpPrefix marks in-flight objects written by Put. List skips them, as it

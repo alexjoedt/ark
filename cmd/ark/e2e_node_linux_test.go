@@ -241,7 +241,10 @@ func (devicesSource) Walk(_ context.Context, fn ark.WalkFunc) error {
 	if err != nil {
 		return err
 	}
-	if err := fn(ark.FileInfo{Path: "null", Mode: 0o666, Type: ark.FileTypeCharDevice, DevMajor: 1, DevMinor: 3}, nil); err != nil {
+	if err := fn(
+		ark.FileInfo{Path: "null", Mode: 0o666, Type: ark.FileTypeCharDevice, DevMajor: 1, DevMinor: 3},
+		nil,
+	); err != nil {
 		return err
 	}
 	return fn(ark.FileInfo{Path: "loop", Mode: 0o660, Type: ark.FileTypeBlockDevice, DevMajor: 7}, nil)

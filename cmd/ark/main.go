@@ -17,14 +17,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/config"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 	"github.com/alexjoedt/ark/cmd/ark/internal/version"
-	"github.com/urfave/cli/v3"
-	"golang.org/x/term"
 )
 
 func main() {
@@ -126,7 +127,7 @@ func startCPUProfile(path string) (func() error, error) {
 	if path == "" {
 		return func() error { return nil }, nil
 	}
-	f, err := os.Create(path)
+	f, err := os.Create(path) //nolint:gosec // G703: the path is the caller's own ARK_CPUPROFILE
 	if err != nil {
 		return nil, fmt.Errorf("create cpu profile: %w", err)
 	}
@@ -175,7 +176,7 @@ func startMemProfile(path string) (func() error, error) {
 	if path == "" {
 		return func() error { return nil }, nil
 	}
-	f, err := os.Create(path)
+	f, err := os.Create(path) //nolint:gosec // G703: the path is the caller's own ARK_MEMPROFILE
 	if err != nil {
 		return nil, fmt.Errorf("create heap profile: %w", err)
 	}

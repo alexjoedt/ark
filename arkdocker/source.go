@@ -12,8 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	ark "github.com/alexjoedt/ark"
 	"github.com/distribution/reference"
+
+	ark "github.com/alexjoedt/ark"
 )
 
 // SourceTypeDockerVolume is the source type of a Docker volume snapshot. The

@@ -1,0 +1,5 @@
+# The v1 fixtures and the format vectors are pinned byte for byte (fixture_pin_test.go).
+/testdata/repo-v1/** -text
+/testdata/repo-v1-nopassword/** -text
+/testdata/archive-v1.tar -text
+/docs/format/vectors.md -text

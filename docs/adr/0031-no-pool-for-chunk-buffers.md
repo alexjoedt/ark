@@ -35,8 +35,8 @@ buys half of its GC gain with a larger live heap. On an in-memory benchmark of 4
 Chunk buffers stay unpooled. Every chunk gets its own buffer, and the consumer owns `Data`.
 
 - Not the power-of-two pool, although it met the rule: it saves about 2 s of CPU in 423 s (0.5%)
-  and no wall time, and costs 7% peak memory, an exported `Chunker.SetAlloc` that the API freeze
-  of `v1.1.0` would keep for the release line, and an ownership rule in the write path where a
+  and no wall time, and costs 7% peak memory, an exported `Chunker.SetAlloc` that an API freeze
+  would keep for the release line, and an ownership rule in the write path where a
   buffer released before its pack is sealed corrupts a backup without an error.
 - Not the 4 MiB pool: +45% peak memory.
 - Not a process-wide pool for many concurrent backups in one process: not built, not measured.

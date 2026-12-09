@@ -21,9 +21,9 @@ The `config` object carries `version`.
   writes in another form, a build of version 1 reaches that message. The config isn't
   authenticated at that point; the number only picks the error. Any other `version` is judged
   once a key file has bound the config, as [What a reader refuses](#what-a-reader-refuses) says.
-- Version 1 is the first stable format and is frozen with `v1.1.0`. From that release on, every
-  1.x release reads what an earlier one wrote, and writes nothing that an earlier one refuses
-  unless the user turns it on.
+- Version 1 is the first stable format. `v0.5.0` is the first release that writes it, and it is
+  frozen since: every later release reads what an earlier one from `v0.5.0` on wrote, and writes
+  nothing that an earlier one refuses unless the user turns it on.
 - A later release changes version 1 only in ways an earlier build refuses, never reads, or
   carries without giving it a meaning, see [How version 1 grows](#how-version-1-grows). Anything
   else is another format version.
@@ -496,11 +496,11 @@ at most 65536 bytes of one; ark writes well under 1 KiB.
   key of its own, under the user's password, listed before the genuine one, wins too, and the user
   then writes under keys it holds. 20 key files listed first that a reader tries lock out the right
   password, whoever stored them.
-- A key file of `version` 1 is what `v0.4.1` and the builds before it wrote. It has the keys of
-  the table below, and its `key` can be sealed in a way that fails here like a wrong password,
-  so the number is all that tells it apart. A reader passes it over like any other key file it
-  refuses, and when it refuses every key file of the repository, the error names the earlier
-  build.
+- A key file of `version` 1 is what `v0.4.1` and the builds before it wrote, and the retracted
+  `v1.0.0` and `v1.0.1`. It has the keys of the table below, and its `key` can be sealed in a way
+  that fails here like a wrong password, so the number is all that tells it apart. A reader
+  passes it over like any other key file it refuses, and when it refuses every key file of the
+  repository, the error names the earlier build.
 - A `key` that isn't hex, or that decodes to fewer than the 41 bytes of a
   [sealed object](#sealed-objects), is no reason to pass the key file over. It is tried, and it
   doesn't open, like a `key` whose tag doesn't verify: `ErrWrongPassword`, also in a repository
@@ -1137,28 +1137,28 @@ operation runs.
 ### What a later build may change
 
 Nothing stored tells one build the timings of another, and a later release may work on a
-repository beside a `v1.1.0` build. Such a release keeps five rules:
+repository beside a `v0.5.0` build. Such a release keeps five rules:
 
-- The stale age only goes up. A `v1.1.0` holder goes on until its lock has gone 22m30s without a
+- The stale age only goes up. A `v0.5.0` holder goes on until its lock has gone 22m30s without a
   write, so no later build counts a lock as stale before its `time` is 30m0s old.
-- The self-timeout only goes down. A `v1.1.0` build counts a lock as stale once its `time` is
+- The self-timeout only goes down. A `v0.5.0` build counts a lock as stale once its `time` is
   30m0s old, so a later holder aborts once its lock has gone 22m30s without a write, or sooner,
   as [Refreshing](#refreshing) says.
 - The margin is never relaxed. Between two builds it is the stale age of the one less the
   self-timeout of the other, so the two rules above keep it at 7m30s or more in every pair,
-  beside a `v1.1.0` build too. The smallest margin among the builds that share a repository sets
+  beside a `v0.5.0` build too. The smallest margin among the builds that share a repository sets
   what the clocks of the hosts may differ by.
 - An operation's lock only gets stricter. One that takes the shared lock may take the exclusive
   lock in a later build, and one that takes none may take one, never the other way round: a
-  `v1.1.0` operation relies on what the classes under
+  `v0.5.0` operation relies on what the classes under
   [Which lock an operation takes](#which-lock-an-operation-takes) keep away from it. A new
   operation takes the lock that those reasons ask of what it writes and deletes.
-- The settle delay only goes up. A `v1.1.0` build lists again 200ms after it wrote its lock, and
+- The settle delay only goes up. A `v0.5.0` build lists again 200ms after it wrote its lock, and
   that wait is what lets a lock another host wrote a moment before show in the listing. A later
-  build that waits less can list before a lock of a `v1.1.0` build shows, and take a conflicting
+  build that waits less can list before a lock of a `v0.5.0` build shows, and take a conflicting
   lock beside it.
 
-A lock with a key that a `v1.1.0` build doesn't know loosens none of this for that build. It
+A lock with a key that a `v0.5.0` build doesn't know loosens none of this for that build. It
 stops the build for as long as the lock is there, see
 [How version 1 grows](#how-version-1-grows).
 
@@ -1282,13 +1282,13 @@ doesn't require that: a table opens from the tail of its pack (see [Packs](#pack
 
 A format version 2 would still read version 1 but store only into new repositories, so every
 user who goes on backing up would move to one.
-Version 1 therefore grows in place, and only by the moves below. Each is something a `v1.1.0`
+Version 1 therefore grows in place, and only by the moves below. Each is something a `v0.5.0`
 build refuses with `ErrUnsupportedFormat`, never reads, or carries without giving it a meaning,
 so an earlier build never misreads, repairs, or deletes what a later one stored.
 
 A release doesn't make these moves on its own. It stores what an earlier release refuses only
-once the user has turned on what needs it, and until then every 1.x release works on the
-repository beside every other.
+once the user has turned on what needs it, and until then every release from `v0.5.0` on works on
+the repository beside every other.
 
 | Move | What an earlier build does |
 |---|---|

@@ -19,10 +19,11 @@ import (
 	"testing"
 	"time"
 
+	dockerclient "github.com/moby/moby/client"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/arklocal"
-	dockerclient "github.com/moby/moby/client"
 )
 
 // envCLIChild makes the test binary run the CLI with its own arguments and
@@ -38,8 +39,12 @@ func TestMain(m *testing.M) {
 		os.Exit(run(os.Args))
 	}
 	os.Setenv("ARK_INSECURE_NO_PASSWORD", "1")
-	os.Unsetenv("ARK_CPUPROFILE")
-	os.Unsetenv("ARK_MEMPROFILE")
+	for _, k := range []string{
+		"ARK_CPUPROFILE", "ARK_MEMPROFILE", "ARK_PASSWORD", "ARK_PASSWORD_FILE",
+		"ARK_PASSWORD_COMMAND", "ARK_NEW_PASSWORD", "ARK_REPOSITORY",
+	} {
+		os.Unsetenv(k)
+	}
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {
 		panic(err)
@@ -139,8 +144,15 @@ func TestRepositoryOfAnEarlierBuildIsNamedAsSuch(t *testing.T) {
 	t.Setenv("ARK_PASSWORD", "v0.4.1")
 	code, _, logs := runCaptureAll(t, "-r", dir, "snapshots")
 	if code != 1 || !strings.Contains(logs, "unsupported repository format") ||
-		!strings.Contains(logs, "v0.4.1 or an earlier build") || strings.Contains(logs, "password") {
-		t.Errorf("exit %d, stderr %q, want exit 1 naming the format of v0.4.1 or an earlier build", code, logs)
+		!strings.Contains(
+			logs,
+			"written by v0.4.1 or earlier or by the retracted v1.0.x",
+		) || strings.Contains(logs, "password") {
+		t.Errorf(
+			"exit %d, stderr %q, want exit 1 naming the format of v0.4.1, an earlier build and the retracted v1.0.x",
+			code,
+			logs,
+		)
 	}
 }
 

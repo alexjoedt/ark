@@ -677,7 +677,7 @@ func newFileReaders(
 	ctx context.Context, cancel context.CancelFunc, w *chunkWriter, cfg chunker.Config, workers int,
 	done func(path string, read fileRead),
 ) *fileReaders {
-	fr := &fileReaders{firstError: firstError{cancel: cancel}, ctx: ctx, jobs: make(chan fileJob)}
+	fr := &fileReaders{cancel: cancel, ctx: ctx, jobs: make(chan fileJob)}
 	for range max(workers, 1) {
 		fr.wg.Go(func() {
 			cr := chunker.New(nil, cfg)

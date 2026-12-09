@@ -6,9 +6,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/urfave/cli/v3"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
-	"github.com/urfave/cli/v3"
 )
 
 // lockJSON is the lock shape of ark unlock --json, frozen for 1.x.

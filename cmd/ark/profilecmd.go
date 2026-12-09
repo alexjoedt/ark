@@ -13,10 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/urfave/cli/v3"
+
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
-	"github.com/urfave/cli/v3"
 )
 
 func profileCommand() *cli.Command {

@@ -34,6 +34,36 @@ jobs:
       - name: Vet
         run: go vet github.com/alexjoedt/ark/...
 
+      # The same three runs as task lint, at a pinned version: a linter a newer
+      # release adds would turn the build red without a change here. Built from
+      # source with the Go setup-go installed, since the release binary may be
+      # built with an older Go than go.mod targets and then refuses to lint.
+      - name: Install golangci-lint
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Lint
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          for dir in . arkdocker cmd/ark; do
+            (cd "$dir" && golangci-lint run)
+          done
+
+      # go.work hides a go.mod that cannot build on its own, so the root is
+      # built and tidy-checked outside it. arkdocker and cmd/ark require the
+      # root at its last tag, which lacks the packages added since, so they can
+      # only be checked at a release tag's bump commit, where scripts/release.sh
+      # tidies them outside the workspace.
+      - name: Build the root module outside the workspace
+        run: |
+          GOWORK=off go build ./...
+          GOWORK=off go mod tidy -diff
+        env:
+          CGO_ENABLED: "0"
+
       # The sftp conformance run needs a real server. The authorized key has to
       # exist before sshd starts, which a services: block cannot arrange, so the
       # container runs as a step. Without ARK_SFTP_TEST_URI the run skips, which
