@@ -51,7 +51,6 @@ tasks:
   test:
     desc: Test every module in the workspace, then verify the module cache
     cmds:
-      - task: modules
       - go test --cover {{.PKGS}}
       - go mod verify
 
