@@ -35,13 +35,14 @@ jobs:
         run: go vet github.com/alexjoedt/ark/...
 
       # The same three runs as task lint, at a pinned version: a linter a newer
-      # release adds would turn the build red without a change here.
+      # release adds would turn the build red without a change here. Built from
+      # source with the Go setup-go installed, since the release binary may be
+      # built with an older Go than go.mod targets and then refuses to lint.
       - name: Install golangci-lint
         if: matrix.os == 'ubuntu-latest'
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.14.0
-          install-only: true
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Lint
         if: matrix.os == 'ubuntu-latest'
