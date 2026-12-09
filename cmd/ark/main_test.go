@@ -38,8 +38,12 @@ func TestMain(m *testing.M) {
 		os.Exit(run(os.Args))
 	}
 	os.Setenv("ARK_INSECURE_NO_PASSWORD", "1")
-	os.Unsetenv("ARK_CPUPROFILE")
-	os.Unsetenv("ARK_MEMPROFILE")
+	for _, k := range []string{
+		"ARK_CPUPROFILE", "ARK_MEMPROFILE", "ARK_PASSWORD", "ARK_PASSWORD_FILE",
+		"ARK_PASSWORD_COMMAND", "ARK_NEW_PASSWORD", "ARK_REPOSITORY",
+	} {
+		os.Unsetenv(k)
+	}
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {
 		panic(err)

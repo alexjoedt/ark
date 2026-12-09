@@ -97,7 +97,10 @@ func TestOddSourceNamesAreTwoSeries(t *testing.T) {
 			t.Errorf("a pipe gets the raw bytes, %q among them: exit %d, %q", text, code, out)
 		}
 	}
-	out = onTerminal(t, "snapshots")
+	out, code = onTerminal(t, "snapshots")
+	if code != 0 {
+		t.Errorf("snapshots on a terminal: exit %d, %q", code, out)
+	}
 	for _, text := range []string{`d\xe9`, `d\xe8`, `h\xf6st`, "hex:64e9"} {
 		if !strings.Contains(out, text) {
 			t.Errorf("no %s on the terminal: %q", text, out)

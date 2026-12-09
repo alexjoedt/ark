@@ -11,8 +11,8 @@ import (
 )
 
 // onTerminal runs the CLI with stdin, stdout and stderr on a terminal of its
-// own and returns everything it wrote there.
-func onTerminal(t *testing.T, args ...string) string {
+// own and returns what it wrote there and its exit code.
+func onTerminal(t *testing.T, args ...string) (string, int) {
 	t.Helper()
 	master, tty := openPty(t)
 	cmd := cliChild(t, args...)
@@ -37,8 +37,8 @@ func onTerminal(t *testing.T, args ...string) string {
 			break
 		}
 	}
-	waitCode(t, cmd.Wait())
-	return seen.String()
+	code := waitCode(t, cmd.Wait())
+	return seen.String(), code
 }
 
 // Text a repository carries reaches a terminal escaped, on stdout and on
@@ -61,13 +61,20 @@ func TestTerminalEscapesSnapshotText(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, args := range [][]string{
-		{"snapshots"},
-		{"inspect", snap.ID},
-		{"forget", "--dry-run", snap.ID},
-		{"inspect", evil},
+	for _, c := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"snapshots"}, 0},
+		{[]string{"inspect", snap.ID}, 0},
+		{[]string{"forget", "--dry-run", snap.ID}, 0},
+		{[]string{"inspect", evil}, -1},
 	} {
-		got := onTerminal(t, append([]string{"-r", repo}, args...)...)
+		args := c.args
+		got, code := onTerminal(t, append([]string{"-r", repo}, args...)...)
+		if c.code == 0 && code != 0 || c.code != 0 && code == 0 {
+			t.Errorf("%v: exit %d, output %q", args, code, got)
+		}
 		if strings.Contains(got, "\x1b]") || strings.Contains(got, "\x1b[2J") || strings.Contains(got, "\a") {
 			t.Errorf("%v: raw control characters on the terminal: %q", args, got)
 		}
