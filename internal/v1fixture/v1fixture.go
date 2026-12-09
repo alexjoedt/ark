@@ -6,7 +6,8 @@
 // any host and without privileges.
 //
 // Nothing here may change: since v0.5.0 the fixture is never stored again,
-// and a change here is a change of the format.
+// and a change here is a change of the format. A cmd/ark test imports it too,
+// which docs/releasing.md allows.
 package v1fixture
 
 import (

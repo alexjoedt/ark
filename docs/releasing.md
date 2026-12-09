@@ -34,6 +34,12 @@ it: they sit on a detached HEAD, kept alive by the tags. The requires on `main` 
 previous release until a normal PR bumps them (`go mod edit -require` plus `task tidy`), which the
 workspace makes optional.
 
+`cmd/ark` imports internal packages of the root (`internal/debugnode` for `ark debug node`,
+`internal/v1fixture` in a test). That holds only because its tag requires the root at the same
+`vX.Y.Z` and is a main module, so no other build picks a different root for it. A change to such a
+package must keep `cmd/ark` at the same commit building. `arkdocker` is imported by other modules,
+which may pick a newer root, so it imports no internal package of the root.
+
 `scripts/release.sh` does all of it: tag the root, detach, bump and tidy `arkdocker` outside the
 workspace, commit, tag, then the same for `cmd/ark`, and return to `main`. Each tidy resolves the
 previous tag from the remote, so a real run needs `--push`: it pushes each tag before the next
