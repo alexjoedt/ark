@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	dockerclient "github.com/moby/moby/client"
-
-	"github.com/alexjoedt/ark/internal/dockerhost"
 )
 
 // Client answers volume and container queries and runs the helper containers
@@ -64,10 +63,18 @@ func CheckDockerHost(dockerHost string) error {
 	if addr == "" {
 		addr = os.Getenv("DOCKER_HOST")
 	}
-	if dockerhost.IsSSH(addr) {
+	if isSSH(addr) {
 		return fmt.Errorf("arkdocker: docker host %s: ssh:// is not supported, use unix://, npipe:// or tcp://", addr)
 	}
 	return nil
+}
+
+// isSSH reports whether the daemon address uses ssh://, case and surrounding
+// space ignored. arkprofile keeps its own copy: the two modules share no
+// internal package.
+func isSSH(addr string) bool {
+	addr = strings.TrimSpace(addr)
+	return len(addr) >= 6 && strings.EqualFold(addr[:6], "ssh://")
 }
 
 // Ping verifies connectivity to the Docker daemon.

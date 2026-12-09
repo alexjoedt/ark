@@ -1,5 +1,5 @@
-// Package dockerhost holds the one test for a Docker daemon address that
-// arkdocker and arkprofile share.
+// Package dockerhost holds the test for a Docker daemon address that arkprofile
+// uses; arkdocker, a separate module, keeps its own copy.
 package dockerhost
 
 import "strings"
