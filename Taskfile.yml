@@ -42,9 +42,16 @@ tasks:
     cmds:
       - for dir in . arkdocker cmd/ark examples; do go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -C "$dir" ./... || exit 1; done
 
+  modules:
+    desc: Build and tidy-check the root module outside go.work, as CI does
+    cmds:
+      - GOWORK=off go build ./...
+      - GOWORK=off go mod tidy -diff
+
   test:
     desc: Test every module in the workspace, then verify the module cache
     cmds:
+      - task: modules
       - go test --cover {{.PKGS}}
       - go mod verify
 
