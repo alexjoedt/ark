@@ -16,9 +16,10 @@ import (
 // Init and putKeyFile draw at random or read from the clock is pinned by its
 // form, everything else byte for byte from fixed inputs.
 //
-// The stored fixture pins what a reader takes, this what a writer gives. After
-// v1.1.0 is tagged a change here is a change of the format: an earlier 1.x
-// release reads what this build writes, and it refuses a key it does not know.
+// The stored fixture pins what a reader takes, this what a writer gives. Format 1
+// is frozen since v0.5.0, so a change here is a change of the format: an
+// earlier build of v0.5.0 or later reads what this build writes, and it
+// refuses a key it does not know.
 func TestWriterJSONIsPinned(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 11, 1, 9, 30, 15, 123456789, time.FixedZone("", 3600))

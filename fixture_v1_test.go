@@ -28,8 +28,8 @@ import (
 // The stored repositories of format version 1 (scripts/v1fixture), one with a
 // password and one without. A build that fails these tests can no longer read
 // what version 1 wrote, or names other chunks or tree nodes for the same
-// input. The fixture may be stored again to make them pass only before v1.1.0
-// is tagged: never after the tag. Pack and index bytes are not compared, nor
+// input. The fixture is never stored again since v0.5.0: a failure here means
+// the format changed. Pack and index bytes are not compared, nor
 // are snapshot bytes beyond the writer suffix and the hex excludes of a
 // manifest, nor key file bytes beyond the version and kdf prefix;
 // golden_internal_test.go pins the JSON a writer emits.

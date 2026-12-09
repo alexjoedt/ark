@@ -25,8 +25,8 @@
 // The repositories are written once and committed; the tests that read them
 // and write them again pin the chunk and tree-node names version 1 stores.
 // Keys, salts, nonces and IDs are random, so a second run stores another
-// fixture. They may be stored again only before v1.1.0 is tagged, and then
-// with every format change of the release in: never after the tag. A build
+// fixture. They are never stored again since v0.5.0, the release that froze
+// format 1; the generator stays to document how they came about. A build
 // that can no longer read them, or that writes other names for the same
 // input, breaks every repository out there.
 //
@@ -88,7 +88,7 @@ func run(ctx context.Context, args []string) error {
 	for _, out := range outs {
 		switch _, err := os.Lstat(out); {
 		case err == nil:
-			return fmt.Errorf("%s exists: the fixture is written once, remove it only before v1.1.0 is tagged", out)
+			return fmt.Errorf("%s exists: the fixture is written once and never stored again since v0.5.0", out)
 		case !errors.Is(err, os.ErrNotExist):
 			return fmt.Errorf("stat %s: %w", out, err)
 		}
@@ -117,7 +117,7 @@ func writeArchive(ctx context.Context, root string) error {
 	out := filepath.Join(root, v1fixture.Archive)
 	switch _, err := os.Lstat(out); {
 	case err == nil:
-		return fmt.Errorf("%s exists: the archive is written once, remove it only before v1.1.0 is tagged", out)
+		return fmt.Errorf("%s exists: the archive is written once and never stored again since v0.5.0", out)
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("stat %s: %w", out, err)
 	}

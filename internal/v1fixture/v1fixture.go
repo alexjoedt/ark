@@ -5,9 +5,8 @@
 // owner and inode is fixed here, so the same input can be backed up again on
 // any host and without privileges.
 //
-// Nothing here may change once the fixture is stored and v1.1.0 is tagged: a
-// change is a new fixture, and after the tag the fixture is never stored
-// again.
+// Nothing here may change: since v0.5.0 the fixture is never stored again,
+// and a change here is a change of the format.
 package v1fixture
 
 import (
