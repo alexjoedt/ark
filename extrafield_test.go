@@ -15,6 +15,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkmem"
+	"github.com/alexjoedt/ark/internal/debugnode"
 	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
@@ -125,7 +126,7 @@ func handsOut(t *testing.T, fi any, mark string) bool {
 }
 
 // extraShown reports whether the nodes of a snapshot, the root node included,
-// hold an extra field as DebugNode prints it, and fails for a FileInfo of the
+// hold an extra field as debugnode.Dump prints it, and fails for a FileInfo of the
 // file system that carries mark.
 func extraShown(t *testing.T, fsys *ark.SnapshotFS, mark string) bool {
 	t.Helper()
@@ -144,7 +145,7 @@ func extraShown(t *testing.T, fsys *ark.SnapshotFS, mark string) bool {
 		if !d.IsDir() {
 			return nil
 		}
-		node, err := fsys.DebugNode(dir)
+		node, err := debugnode.Dump(fsys, dir)
 		stored = stored || bytes.Contains(node, []byte(`"extra": [`))
 		return err
 	})
@@ -181,13 +182,13 @@ func TestOnlyALaterBuildStoresAnExtraField(t *testing.T) {
 	if !extraShown(t, snapshotFS(t, repo, withField.ID), mark) {
 		t.Fatal("the backup of a later build stored no extra field")
 	}
-	node, err := snapshotFS(t, repo, withField.ID).DebugNode(".")
+	node, err := debugnode.Dump(snapshotFS(t, repo, withField.ID), ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"key": "k"`, `"key": ""`, `"value": "bGF0ZXJidWlsZG1hcms="`} {
 		if strings.Count(string(node), want) == 0 {
-			t.Errorf("DebugNode shows no %s:\n%s", want, node)
+			t.Errorf("debugnode.Dump shows no %s:\n%s", want, node)
 		}
 	}
 
@@ -221,13 +222,13 @@ func TestOnlyALaterBuildStoresAnExtraField(t *testing.T) {
 		t.Errorf("the second backup opened the file (%d opens, %d unchanged), want it taken from the parent",
 			*src.opened, plain.Stats.FilesUnchanged)
 	}
-	node, err = snapshotFS(t, repo, plain.ID).DebugNode(".")
+	node, err = debugnode.Dump(snapshotFS(t, repo, plain.ID), ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"key": "k"`, `"key": ""`, `"value": "bGF0ZXJidWlsZG1hcms="`} {
 		if n := strings.Count(string(node), want); n != 1 {
-			t.Errorf("DebugNode of the next backup shows %d of %s, want the file's only:\n%s", n, want, node)
+			t.Errorf("debugnode.Dump of the next backup shows %d of %s, want the file's only:\n%s", n, want, node)
 		}
 	}
 	if res, err := repo.Check(ctx, ark.WithCheckReadPacks()); err != nil || len(res.Errors)+len(res.Warnings) != 0 {
@@ -245,7 +246,7 @@ func TestOnlyALaterBuildStoresAnExtraField(t *testing.T) {
 	if dirOnly.Stats.FilesUnchanged != 1 {
 		t.Errorf("the later build took %d files unread, want 1", dirOnly.Stats.FilesUnchanged)
 	}
-	node, err = snapshotFS(t, repo, dirOnly.ID).DebugNode(".")
+	node, err = debugnode.Dump(snapshotFS(t, repo, dirOnly.ID), ".")
 	if err != nil {
 		t.Fatal(err)
 	}

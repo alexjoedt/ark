@@ -10,18 +10,27 @@ import (
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/alexjoedt/ark/internal/debugnode"
 )
 
-// DebugNode returns the stored tree node of the directory dir ("." for the
-// snapshot root) decoded as indented JSON, for people who inspect a
-// repository. For the root of a snapshot that stores its root directory the
-// object also holds that entry, the one entry of the root node, as "root".
-// dir is a slash-separated path of stored names; unlike the io/fs methods it
-// may hold bytes that are not UTF-8. A name, link target, xattr name or extra
-// key that is not valid UTF-8 keeps its bytes in a sibling *_raw field as
-// base64. It is the one reader that shows the extra field of an entry. The
-// shape may change in any release.
-func (s *SnapshotFS) DebugNode(dir string) ([]byte, error) {
+//nolint:gochecknoinits // the seam keeps the node dump out of the exported API
+func init() {
+	debugnode.Dump = func(fsys fs.FS, dir string) ([]byte, error) {
+		s, ok := fsys.(*SnapshotFS)
+		if !ok {
+			err := fmt.Errorf("%T is not a snapshot: %w", fsys, fs.ErrInvalid)
+			return nil, &fs.PathError{Op: "read node", Path: dir, Err: err}
+		}
+		return s.debugNode(dir)
+	}
+}
+
+// debugNode is debugnode.Dump for s. For the root of a snapshot that stores
+// its root directory the object also holds that entry, the one entry of the
+// root node, as "root". Unlike the io/fs methods dir may hold bytes that are
+// not UTF-8.
+func (s *SnapshotFS) debugNode(dir string) ([]byte, error) {
 	fail := func(err error) ([]byte, error) {
 		return nil, &fs.PathError{Op: "read node", Path: dir, Err: err}
 	}

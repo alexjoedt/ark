@@ -14,6 +14,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkmem"
+	"github.com/alexjoedt/ark/internal/debugnode"
 )
 
 // rootInfo is a root directory with what a 16-bit id, a second-resolution
@@ -139,9 +140,9 @@ func TestReaderShowsTheStoredRoot(t *testing.T) {
 		t.Errorf("ReadDir: %d entries, %v, want d and g", len(list), err)
 	}
 
-	node, err := fsys.DebugNode(".")
+	node, err := debugnode.Dump(fsys, ".")
 	if err != nil {
-		t.Fatalf("DebugNode: %v", err)
+		t.Fatalf("debugnode.Dump: %v", err)
 	}
 	var debug struct {
 		Root struct {
@@ -153,7 +154,7 @@ func TestReaderShowsTheStoredRoot(t *testing.T) {
 		Entries []struct{ Name string }
 	}
 	if err := json.Unmarshal(node, &debug); err != nil {
-		t.Fatalf("DebugNode: %v", err)
+		t.Fatalf("debugnode.Dump: %v", err)
 	}
 	r := debug.Root
 	if r.Name != "root" || r.Mode != "02750" || r.UID != 100000 || r.GID != 70000 ||
@@ -163,7 +164,7 @@ func TestReaderShowsTheStoredRoot(t *testing.T) {
 	if len(debug.Entries) != 2 {
 		t.Errorf("debug node lists %d entries, want 2", len(debug.Entries))
 	}
-	if sub, err := fsys.DebugNode("d"); err != nil || strings.Contains(string(sub), `"root"`) {
+	if sub, err := debugnode.Dump(fsys, "d"); err != nil || strings.Contains(string(sub), `"root"`) {
 		t.Errorf("the node of d shows a root: %s, %v", sub, err)
 	}
 }

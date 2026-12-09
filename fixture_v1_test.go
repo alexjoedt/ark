@@ -22,6 +22,7 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
+	"github.com/alexjoedt/ark/internal/debugnode"
 	"github.com/alexjoedt/ark/internal/v1fixture"
 )
 
@@ -226,7 +227,7 @@ func restored(want v1fixture.File, byPath map[string]v1fixture.File) v1fixture.F
 }
 
 // storedExtra is the extra pairs in the nodes of a snapshot, the root node
-// included, by the path of their entry, as DebugNode prints them.
+// included, by the path of their entry, as debugnode.Dump prints them.
 func storedExtra(t *testing.T, fsys *ark.SnapshotFS) map[string]map[string][]byte {
 	t.Helper()
 	type entry struct {
@@ -258,7 +259,7 @@ func storedExtra(t *testing.T, fsys *ark.SnapshotFS) map[string]map[string][]byt
 		if err != nil || !d.IsDir() {
 			return err
 		}
-		out, err := fsys.DebugNode(dir)
+		out, err := debugnode.Dump(fsys, dir)
 		if err != nil {
 			return err
 		}

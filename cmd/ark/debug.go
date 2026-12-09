@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
+	"github.com/alexjoedt/ark/internal/debugnode"
 )
 
 func debugCommand() *cli.Command {
@@ -60,7 +61,7 @@ func debugNodeCommand() *cli.Command {
 			if err != nil {
 				return fmt.Errorf("debug node %s: %w", id, err)
 			}
-			b, err := fsys.DebugNode(dir)
+			b, err := debugnode.Dump(fsys, dir)
 			if err != nil {
 				return fmt.Errorf("debug node %s: %w", id, err)
 			}
