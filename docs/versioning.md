@@ -28,8 +28,17 @@ The first stable release will be `v1.1.0`. From then on:
 | `--json` output | only gains fields |
 | `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
 
-The API promise covers the exported API of `ark`, `arkfs`, `arkglob`, `arklocal`, `arksftp`,
-`arkuri`, `arkmem`, `arktest`, `chunker`, and `arkdocker`.
+The API promise covers the exported API of `ark`, `arkdocker`, `arkfind`, `arkfs`, `arkglob`,
+`arklocal`, `arkmem`, `arkprofile`, `arksftp`, `arktest` and `arkuri`. Packages under `internal/`,
+`cmd/`, `examples/` and `scripts/` aren't importable or aren't part of the library, and aren't
+covered.
+
+Interfaces that callers implement (`Backend`, `Source`, `Sink`) never gain methods. They grow
+through optional interfaces that the library finds with a type assertion.
+
+Struct literals of ark types should be keyed, because a minor release may add fields.
+
+`ark debug` and its output are outside the promise.
 
 ## Repository format
 
