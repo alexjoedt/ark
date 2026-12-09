@@ -233,13 +233,20 @@ func (e *Engine) DryRunVolume(
 		Warnings:     []string{},
 	}
 
-	if _, err := e.docker.Volume(ctx, targetVolume); err == nil {
+	exists, err := e.docker.VolumeExists(ctx, targetVolume)
+	if err != nil {
+		return nil, fmt.Errorf("arkdocker: failed to check target volume %q: %w", targetVolume, err)
+	}
+	if exists {
 		result.WillEraseData = true
 		result.Warnings = append(result.Warnings,
 			fmt.Sprintf("target volume %q exists — all data will be erased", targetVolume))
 
 		containers, err := e.docker.FindContainersUsingVolume(ctx, targetVolume)
-		if err == nil && len(containers) > 0 {
+		if err != nil {
+			return nil, fmt.Errorf("arkdocker: failed to find containers using %q: %w", targetVolume, err)
+		}
+		if len(containers) > 0 {
 			for _, c := range containers {
 				result.ContainersAffected = append(result.ContainersAffected, c.Name)
 			}
