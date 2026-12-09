@@ -874,7 +874,7 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 		result.Warnings = append(
 			result.Warnings,
 			fmt.Sprintf(
-				"lock %s does not open and is ignored, Unlock with WithForce removes it unless a feature this build does not know refuses that",
+				"lock %s does not open and is ignored, Unlock with WithUnlockForce removes it unless a feature this build does not know refuses that",
 				name,
 			),
 		)

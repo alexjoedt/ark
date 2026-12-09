@@ -29,7 +29,7 @@ not read is unsupported.
 
 - Such a lock stops every operation that takes a lock, at once also under a lock wait, and
   `Locks`. It is never stale, because its `time` is not read. `Unlock` leaves it; only `Unlock`
-  with `WithForce`, `ark unlock --force`, removes it, with every other lock.
+  with `WithUnlockForce`, `ark unlock --force`, removes it, with every other lock.
 - Such a manifest stops every operation that reads it. A `Forget` that names its id without a
   policy still deletes it unread, which is how it leaves the repository. A manifest refused for
   another reason, an unknown key or version, is not deleted that way. The version is judged first

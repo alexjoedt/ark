@@ -819,7 +819,7 @@ func testAFeatureRequired(t *testing.T, key string, refused access) {
 		{"RebuildIndex", accessRemove, func() error { _, err := repo.RebuildIndex(ctx); return err }},
 		{"ChangePassword", accessWrite, func() error { return repo.ChangePassword(ctx, NewPassword("pw")) }},
 		{"Unlock", accessRemove, func() error { _, err := repo.Unlock(ctx); return err }},
-		{"Unlock force", accessRemove, func() error { _, err := repo.Unlock(ctx, WithForce()); return err }},
+		{"Unlock force", accessRemove, func() error { _, err := repo.Unlock(ctx, WithUnlockForce()); return err }},
 	}
 
 	listed := map[string]bool{"Close": true}

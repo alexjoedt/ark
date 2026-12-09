@@ -394,7 +394,7 @@ func (r *Repository) tryAcquire(
 	for _, name := range unreadable {
 		r.logger.WarnContext(
 			ctx,
-			"ignoring a lock that does not open, Unlock with WithForce removes it unless a feature this build does not know refuses that",
+			"ignoring a lock that does not open, Unlock with WithUnlockForce removes it unless a feature this build does not know refuses that",
 			"lock",
 			name,
 		)
@@ -649,13 +649,13 @@ type unlockConfig struct{ force bool }
 // UnlockOption configures an Unlock call.
 type UnlockOption func(*unlockConfig)
 
-// WithForce makes Unlock remove every lock, not only the stale ones. It breaks
+// WithUnlockForce makes Unlock remove every lock, not only the stale ones. It breaks
 // locks that running operations still hold, so the caller has to know that no
 // such operation exists.
-func WithForce() UnlockOption { return func(c *unlockConfig) { c.force = true } }
+func WithUnlockForce() UnlockOption { return func(c *unlockConfig) { c.force = true } }
 
 // Unlock removes stale locks and returns how many it removed.
-// Pass WithForce to remove every lock by its listed name without reading it,
+// Pass WithUnlockForce to remove every lock by its listed name without reading it,
 // so one that fails to read goes too. Without it a lock this build does not
 // read stays, like a held one, and is no error here: Locks returns it.
 //

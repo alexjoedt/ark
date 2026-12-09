@@ -260,7 +260,7 @@ func TestEveryFlippedKeyFileByteFailsOpen(t *testing.T) {
 // TestTamperedLockIsIgnoredUntilForced: a lock that does not open blocks
 // nothing, since whoever can change it can also delete it. It is never read
 // as a lock, every acquire warns about it, and Unlock removes it only
-// WithForce.
+// WithUnlockForce.
 func TestTamperedLockIsIgnoredUntilForced(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
@@ -295,11 +295,11 @@ func TestTamperedLockIsIgnoredUntilForced(t *testing.T) {
 	if n, err := repo.Unlock(ctx); err != nil || n != 0 {
 		t.Errorf("Unlock = %d, %v, want 0 removed", n, err)
 	}
-	if n, err := repo.Unlock(ctx, ark.WithForce()); err != nil || n != 1 {
-		t.Errorf("Unlock WithForce = %d, %v, want 1 removed", n, err)
+	if n, err := repo.Unlock(ctx, ark.WithUnlockForce()); err != nil || n != 1 {
+		t.Errorf("Unlock WithUnlockForce = %d, %v, want 1 removed", n, err)
 	}
 	if names := objectNames(t, b, ark.LockFile); len(names) != 0 {
-		t.Errorf("locks left after Unlock WithForce: %v", names)
+		t.Errorf("locks left after Unlock WithUnlockForce: %v", names)
 	}
 }
 

@@ -369,7 +369,7 @@ func unlockKilled(ctx context.Context, t *testing.T, b ark.Backend, point string
 		t.Fatalf("%s: Open to unlock: %v", point, err)
 	}
 	defer func() { _ = repo.Close() }()
-	if _, err := repo.Unlock(ctx, ark.WithForce()); err != nil {
+	if _, err := repo.Unlock(ctx, ark.WithUnlockForce()); err != nil {
 		t.Fatalf("%s: Unlock: %v", point, err)
 	}
 }

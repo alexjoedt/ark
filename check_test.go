@@ -517,7 +517,7 @@ func TestRebuildIndexRestoresALostIndex(t *testing.T) {
 	if _, err := repo.RebuildIndex(ctx); !errors.Is(err, ark.ErrRepoLocked) {
 		t.Errorf("RebuildIndex beside a shared lock = %v, want ErrRepoLocked", err)
 	}
-	if _, err := repo.Unlock(ctx, ark.WithForce()); err != nil {
+	if _, err := repo.Unlock(ctx, ark.WithUnlockForce()); err != nil {
 		t.Fatalf("Unlock: %v", err)
 	}
 

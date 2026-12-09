@@ -468,7 +468,7 @@ func TestManifestIDIsTheObjectName(t *testing.T) {
 
 // TestLockWithAnUnknownKeyStopsTheOperation: a lock this build cannot read in
 // full may guard something it does not know of, so it is not passed over like
-// a lock that does not open. Unlock WithForce is the way out, as for those.
+// a lock that does not open. Unlock WithUnlockForce is the way out, as for those.
 func TestLockWithAnUnknownKeyStopsTheOperation(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
@@ -489,8 +489,8 @@ func TestLockWithAnUnknownKeyStopsTheOperation(t *testing.T) {
 	if n, err := repo.Unlock(ctx); n != 0 || err != nil {
 		t.Errorf("Unlock removed %d locks and returned %v, want it to leave the lock", n, err)
 	}
-	if n, err := repo.Unlock(ctx, ark.WithForce()); n != 1 || err != nil {
-		t.Fatalf("Unlock WithForce removed %d locks and returned %v, want 1", n, err)
+	if n, err := repo.Unlock(ctx, ark.WithUnlockForce()); n != 1 || err != nil {
+		t.Fatalf("Unlock WithUnlockForce removed %d locks and returned %v, want 1", n, err)
 	}
 	if _, err := repo.Restore(ctx, id, discardSink{}); err != nil {
 		t.Errorf("Restore after the unlock: %v", err)
