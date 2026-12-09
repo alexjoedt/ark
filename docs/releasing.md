@@ -55,9 +55,11 @@ skipped.
 
 The wait is up to 20 min (`scripts/wait-for-go-run.sh`, every 30 s): the first finished `go.yml`
 push run on the commit with every job green lets the release go on, and a re-run that turns green
-counts. When every run has finished red, or none is green after 20 min, the job fails naming the
-runs and no tag for `arkdocker` or `cmd/ark` is made. Fix the cause or re-run the failed Go jobs,
-then re-run the `release` job. A job that finds no Go run at all says so.
+counts. The push of the release tag starts a Go run of its own, so for the first 3 min a red or
+missing run does not fail the job. After that, when every run has finished red, the job fails naming
+the runs, and when none is listed it says so; a run that is still going or red after 20 min fails it
+too. No tag for `arkdocker` or `cmd/ark` is made then. Fix the cause or re-run the failed Go jobs,
+then re-run the `release` job. A failed `gh` call is retried at the next poll.
 
 Majors from 2 on are refused, since the module paths carry no `/vN` suffix.
 
