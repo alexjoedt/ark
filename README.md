@@ -12,7 +12,8 @@ repository, as a Go library with a CLI on top. A Go program can plug in its own 
 > [!WARNING]
 > ark is under active development. The Go API and the CLI can still change between releases until
 > `v1.1.0`. The on-disk repository format is stable: version 1 is frozen since `v0.5.0`. A
-> repository that `v0.4.1` or an earlier build created doesn't open with `v0.5.0` or later, see
+> repository that `v0.4.1` or an earlier build, or the retracted `v1.0.0` or `v1.0.1`, created
+> doesn't open with `v0.5.0` or later, see
 > [Versioning](https://alexjoedt.github.io/ark/versioning). Don't rely on ark as your only backup
 > yet.
 

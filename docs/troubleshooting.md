@@ -90,7 +90,8 @@ like a wrong password, and ark can't tell the two apart. If the password is righ
 the files under `keys/` back from a copy of the repository.
 
 A release up to `v0.4.1`, or the retracted `v1.0.0` or `v1.0.1`, can print this message for a
-repository that another of these releases created, whatever the password. See [Versioning and compatibility](versioning.md).
+repository that another of these releases created, whatever the password. See
+[Versioning and compatibility](versioning.md).
 
 ### `conflicts with`
 

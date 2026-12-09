@@ -218,6 +218,6 @@ repository also holds one shared lock, as a backup leaves it when its process di
 lost-pack marker. Every pack is stored: the marker stands for no loss.
 
 The fixture is stored, not generated: its keys, salts, nonces, and IDs are random. It's never
-stored again, since format version 1 is frozen, so a reader that restores the three snapshots as ark does
-reads what a build of format version 1 writes. `ark restore` and `ark debug node` show what the
+stored again, since format version 1 is frozen, so a reader that restores the three snapshots as ark
+does reads what a build of format version 1 writes. `ark restore` and `ark debug node` show what the
 fixture holds.

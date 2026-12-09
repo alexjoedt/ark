@@ -34,9 +34,9 @@ The API promise covers the exported API of `ark`, `arkfs`, `arkglob`, `arklocal`
 ## Repository format
 
 Repository format version 1 is frozen since `v0.5.0`, the first release that writes it. See
-[Repository format](format.md). Every release from `v0.5.0` on reads what any earlier one wrote,
-and writes nothing that an earlier one refuses unless you turn it on; an older release refuses what
-it doesn't know with `ErrUnsupportedFormat`.
+[Repository format](format.md). Every release from `v0.5.0` on reads what any earlier release from
+`v0.5.0` on wrote, and writes nothing that an earlier one refuses unless you turn it on; an older
+release refuses what it doesn't know with `ErrUnsupportedFormat`.
 
 Releases from `v0.5.0` on can therefore share a repository. A later release that offers something
 an older one can't read writes it only once you turn it on. From then on, the older release
@@ -63,8 +63,8 @@ Dependency versions, including the Docker SDK, aren't covered.
 
 There are no migrations. Restore a repository of an earlier build with the build that wrote it. To
 go on backing up with `v0.5.0` or later, run `ark init` on a new location and back up again.
-Between two builds up to `v0.4.1`, the error can be `wrong password or no key file matches`
-although the password is right.
+Between two of the builds above that write key file 1, the error can be
+`wrong password or no key file matches` although the password is right.
 
 ## Why not v1.0.0
 
