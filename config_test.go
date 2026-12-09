@@ -11,7 +11,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // readConfig returns the raw config object of b.
@@ -124,19 +124,19 @@ func TestInitTwiceIsRefused(t *testing.T) {
 func TestInitWithChunkerConfig(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
-	want := chunker.Config{MinSize: 1 << 19, AvgSize: 1 << 21, MaxSize: 1 << 23}
+	want := ark.ChunkerConfig{Min: 1 << 19, Avg: 1 << 21, Max: 1 << 23}
 
 	if err := ark.Init(ctx, b, ark.NoPassword(), ark.WithChunkerConfig(want)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 
 	var cfg struct {
-		Chunker map[string]int `json:"chunker"`
+		Chunker map[string]int64 `json:"chunker"`
 	}
 	if err := json.Unmarshal(readConfig(t, b), &cfg); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if cfg.Chunker["min"] != want.MinSize || cfg.Chunker["avg"] != want.AvgSize || cfg.Chunker["max"] != want.MaxSize {
+	if cfg.Chunker["min"] != want.Min || cfg.Chunker["avg"] != want.Avg || cfg.Chunker["max"] != want.Max {
 		t.Errorf("chunker = %v, want %+v", cfg.Chunker, want)
 	}
 }
@@ -148,7 +148,7 @@ func TestInitFillsZeroChunkerFields(t *testing.T) {
 		ctx,
 		b,
 		ark.NoPassword(),
-		ark.WithChunkerConfig(chunker.Config{AvgSize: 1 << 21}),
+		ark.WithChunkerConfig(ark.ChunkerConfig{Avg: 1 << 21}),
 	); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -170,12 +170,12 @@ func TestInitFillsZeroChunkerFields(t *testing.T) {
 
 func TestInitRejectsInvalidChunkerConfig(t *testing.T) {
 	ctx := context.Background()
-	cases := map[string]chunker.Config{
-		"min above avg":          {MinSize: 1 << 22, AvgSize: 1 << 20, MaxSize: 1 << 24},
-		"avg above max":          {MinSize: 1 << 18, AvgSize: 1 << 24, MaxSize: 1 << 20},
-		"negative min":           {MinSize: -1, AvgSize: 1 << 20, MaxSize: 1 << 22},
-		"avg not a power of two": {MinSize: 1 << 18, AvgSize: 3 << 19, MaxSize: 1 << 22},
-		"max above 64 MiB":       {MinSize: 1 << 18, AvgSize: 1 << 20, MaxSize: 64<<20 + 1},
+	cases := map[string]ark.ChunkerConfig{
+		"min above avg":          {Min: 1 << 22, Avg: 1 << 20, Max: 1 << 24},
+		"avg above max":          {Min: 1 << 18, Avg: 1 << 24, Max: 1 << 20},
+		"negative min":           {Min: -1, Avg: 1 << 20, Max: 1 << 22},
+		"avg not a power of two": {Min: 1 << 18, Avg: 3 << 19, Max: 1 << 22},
+		"max above 64 MiB":       {Min: 1 << 18, Avg: 1 << 20, Max: 64<<20 + 1},
 	}
 	for name, cfg := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -197,7 +197,7 @@ func TestInitRejectsInvalidChunkerConfig(t *testing.T) {
 func TestInitAcceptsAChunkerMaxOf64MiB(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
-	cfg := chunker.Config{MinSize: 1 << 18, AvgSize: 1 << 20, MaxSize: 64 << 20}
+	cfg := ark.ChunkerConfig{Min: 1 << 18, Avg: 1 << 20, Max: 64 << 20}
 	if err := ark.Init(ctx, b, ark.NoPassword(), ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

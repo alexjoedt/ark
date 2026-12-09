@@ -130,7 +130,7 @@ jobs:
       # of the amd64 runner executes the 386 test binaries. About 1 min.
       - name: Test as a 32-bit build
         if: matrix.os == 'ubuntu-latest'
-        run: GOARCH=386 go test . ./chunker
+        run: GOARCH=386 go test . ./internal/chunker
 
       # Every fuzz target for a fixed 20 s: go test takes one -fuzz target per
       # package and run, so the step lists them. The seeds already ran in Test;

@@ -14,7 +14,6 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/chunker"
 )
 
 // concSource yields dirs and files in a fixed order. With concurrent set it is
@@ -81,7 +80,7 @@ func openConcRepo(t *testing.T, workers int) *ark.Repository {
 	t.Helper()
 	ctx := context.Background()
 	b := arkmem.New()
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: 16 << 10}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: 16 << 10}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

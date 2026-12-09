@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // openConfig holds the options of an Open call. It is the caller's runtime

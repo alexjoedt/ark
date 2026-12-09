@@ -49,7 +49,6 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/chunker"
 )
 
 // marker is planted in everything a backup records.
@@ -143,7 +142,7 @@ func TestBackendHoldsNoPlaintext(t *testing.T) {
 			}
 
 			b := arkmem.New()
-			cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: scenarioMaxChunk}
+			cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: scenarioMaxChunk}
 			if err := ark.Init(ctx, b, tt.pw, ark.WithChunkerConfig(cfg)); err != nil {
 				t.Fatalf("Init: %v", err)
 			}
@@ -478,7 +477,7 @@ func TestListingRevealsCountsAndSizes(t *testing.T) {
 		}
 	}
 	b := arkmem.New()
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: scenarioMaxChunk}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: scenarioMaxChunk}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

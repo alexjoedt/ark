@@ -14,7 +14,6 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/chunker"
 )
 
 // multiSource yields its directories and then its files, in order. The
@@ -195,7 +194,7 @@ func payload(seed int64) string {
 func chunkyRepo(t *testing.T, b ark.Backend, opts ...ark.Option) *ark.Repository {
 	t.Helper()
 	ctx := context.Background()
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: 16 << 10}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: 16 << 10}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -230,7 +229,7 @@ func TestRestoreDoesNotFetchThatWholeSnapshotUpFront(t *testing.T) {
 
 	// Four workers and a 64 KiB budget over 16 KiB chunks: the restore may
 	// hold a handful of chunks ahead of the sink, never the snapshot.
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: 16 << 10}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: 16 << 10}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -320,7 +319,7 @@ func TestRestoreKeepsItsFetchesWithinTheConcurrencyBound(t *testing.T) {
 	ctx := context.Background()
 	b := newCountingBackend()
 
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: 16 << 10}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: 16 << 10}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

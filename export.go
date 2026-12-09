@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // The export archive is part of the v1 promise: an uncompressed tar stream,

@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // chunkWriter stores chunks in the background with a bounded number being

@@ -5,7 +5,7 @@ Date: 2026-11-21
 
 ## Context
 
-The chunker allocates a fresh buffer for every chunk (`emit` in `chunker/chunker.go`) and hands
+The chunker allocates a fresh buffer for every chunk (`emit` in `internal/chunker/chunker.go`) and hands
 it to the consumer, which compresses, seals and packs it. A heap profile of an initial backup of
 the bench dataset (`go run ./scripts/bench gen`, 200122 files, 10.19 GiB) on a local repository,
 taken with `ARK_MEMPROFILE`, put this buffer at 30% of all allocated bytes, the largest single

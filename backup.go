@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 

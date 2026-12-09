@@ -28,7 +28,6 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkuri"
-	"github.com/alexjoedt/ark/chunker"
 )
 
 // The kill harness runs backup, forget and prune against an arklocal
@@ -452,7 +451,7 @@ func openKillRepo(ctx context.Context, t *testing.T, ref string) (string, ark.Ba
 	if err != nil {
 		t.Fatalf("open %s: %v", ref, err)
 	}
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: scenarioMaxChunk}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: scenarioMaxChunk}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		_ = b.Close()
 		t.Fatalf("Init %s: %v", ref, err)
