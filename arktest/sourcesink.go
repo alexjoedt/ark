@@ -17,10 +17,10 @@ import (
 	"github.com/alexjoedt/ark"
 )
 
-// Entry is one filesystem entry the source and sink suite writes and reads
+// entry is one filesystem entry the source and sink suite writes and reads
 // back. It is the suite's own shape, close to ark.FileInfo but carrying the
 // content instead of a reader.
-type Entry struct {
+type entry struct {
 	Path     string
 	Type     ark.FileType
 	Mode     os.FileMode
@@ -69,7 +69,7 @@ func RunSourceSinkTests(
 
 	// The sink is opened under the pair's own type; a sink that only accepts
 	// its own source type is asked with the one it knows.
-	write := func(t *testing.T, entries []Entry) string {
+	write := func(t *testing.T, entries []entry) string {
 		t.Helper()
 		return write(t, newSink, ark.SourceMeta{Name: "arktest", Type: typ}, entries)
 	}
@@ -88,13 +88,13 @@ func RunSourceSinkTests(
 }
 
 // writeFunc feeds entries into a fresh sink and returns the location to read back.
-type writeFunc func(t *testing.T, entries []Entry) string
+type writeFunc func(t *testing.T, entries []entry) string
 
 // write feeds entries into a fresh sink and returns the location to read back.
 // Entries arrive in the order given, which is the order the core uses: parents
 // before children, a hardlink after the entry it points at. Every entry is
 // owned by the user running the suite, so a sink needs no privilege to set it.
-func write(t *testing.T, newSink func(t *testing.T) (ark.Sink, string), meta ark.SourceMeta, entries []Entry) string {
+func write(t *testing.T, newSink func(t *testing.T) (ark.Sink, string), meta ark.SourceMeta, entries []entry) string {
 	t.Helper()
 	location, skipped := writeSkipping(t, newSink, meta, entries)
 	for path, err := range skipped {
@@ -110,7 +110,7 @@ func writeSkipping(
 	t *testing.T,
 	newSink func(t *testing.T) (ark.Sink, string),
 	meta ark.SourceMeta,
-	entries []Entry,
+	entries []entry,
 ) (string, map[string]error) {
 	t.Helper()
 	skipped := make(map[string]error)
@@ -153,13 +153,13 @@ func writeSkipping(
 }
 
 // read walks a source and returns what it yielded, keyed by path.
-func read(t *testing.T, newSource func(t *testing.T, location string) ark.Source, location string) map[string]Entry {
+func read(t *testing.T, newSource func(t *testing.T, location string) ark.Source, location string) map[string]entry {
 	t.Helper()
 	ctx := context.Background()
 
-	got := make(map[string]Entry)
+	got := make(map[string]entry)
 	err := newSource(t, location).Walk(ctx, func(info ark.FileInfo, open func() (io.ReadCloser, error)) error {
-		e := Entry{
+		e := entry{
 			Path:     info.Path,
 			Type:     info.Type,
 			Mode:     info.Mode & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky),
@@ -215,8 +215,8 @@ func roundTrip(
 	t *testing.T,
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
-	entries []Entry,
-) map[string]Entry {
+	entries []entry,
+) map[string]entry {
 	t.Helper()
 	return read(t, newSource, write(t, entries))
 }
@@ -226,7 +226,7 @@ func testSourceSinkRoundTrip(
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "conf", Type: ark.FileTypeDirectory, Mode: modeDir},
 		{Path: "conf/app.toml", Type: ark.FileTypeRegular, Mode: modeFile, Content: "key = 1"},
 		{Path: "data.bin", Type: ark.FileTypeRegular, Mode: modePrivate, Content: "binary-ish\x00\xffcontent"},
@@ -259,7 +259,7 @@ func testEmptyEntries(
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "empty-dir", Type: ark.FileTypeDirectory, Mode: modeDir},
 		{Path: "empty-file", Type: ark.FileTypeRegular, Mode: modeFile},
 	}
@@ -292,7 +292,7 @@ func testHardlink(
 	write writeFunc,
 ) {
 	const content = "two names, one inode"
-	entries := []Entry{
+	entries := []entry{
 		{Path: "target.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: content},
 		{Path: "link.txt", Type: ark.FileTypeHardlink, Mode: modeFile, LinkDest: "target.txt"},
 	}
@@ -307,7 +307,7 @@ func testHardlink(
 	// Which of the two names the source reports as the link depends on the
 	// order it walks them, so the suite only asks that exactly one is.
 	links := 0
-	for _, e := range []Entry{first, second} {
+	for _, e := range []entry{first, second} {
 		if e.Type == ark.FileTypeHardlink {
 			links++
 			if e.LinkDest != "target.txt" && e.LinkDest != "link.txt" {
@@ -319,7 +319,7 @@ func testHardlink(
 		t.Errorf("%d of the two names came back as a hardlink, want exactly 1", links)
 	}
 
-	for _, e := range []Entry{first, second} {
+	for _, e := range []entry{first, second} {
 		if e.Type == ark.FileTypeRegular && e.Content != content {
 			t.Errorf("%s came back with %q, want %q", e.Path, e.Content, content)
 		}
@@ -331,7 +331,7 @@ func testSymlink(
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "target.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: "pointed at"},
 		{Path: "link", Type: ark.FileTypeSymlink, Mode: modeSymlink, LinkDest: "target.txt"},
 	}
@@ -360,7 +360,7 @@ func testSpecialModes(
 	if runtime.GOOS == "windows" {
 		t.Skip("windows holds no setuid, setgid or sticky bit")
 	}
-	entries := []Entry{
+	entries := []entry{
 		{Path: "shared", Type: ark.FileTypeDirectory, Mode: os.ModeSetgid | os.ModeSticky | 0o775},
 		{Path: "suid", Type: ark.FileTypeRegular, Mode: os.ModeSetuid | 0o755, Content: "runs as its owner"},
 		{Path: "sgid", Type: ark.FileTypeRegular, Mode: os.ModeSetgid | 0o755, Content: "runs as its group"},
@@ -386,7 +386,7 @@ func testXattrs(
 	write writeFunc,
 ) {
 	want := map[string][]byte{"user.ark": []byte("value")}
-	entries := []Entry{
+	entries := []entry{
 		{Path: "labelled.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: "has xattrs", Xattrs: want},
 	}
 
@@ -414,7 +414,7 @@ func testSpecialFiles(
 	newSink func(t *testing.T) (ark.Sink, string),
 	typ ark.SourceType,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "pipe", Type: ark.FileTypeFifo, Mode: 0o640},
 		{Path: "null", Type: ark.FileTypeCharDevice, Mode: 0o666, DevMajor: 1, DevMinor: 3},
 		{Path: "loop", Type: ark.FileTypeBlockDevice, Mode: 0o660, DevMajor: 7, DevMinor: 5},
@@ -450,7 +450,7 @@ func testWalkWithoutOpen(
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "a.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: strings.Repeat("a", 3000)},
 		{Path: "b.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: "bravo"},
 		{Path: "c.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: strings.Repeat("c", 700)},
@@ -503,7 +503,7 @@ func testConcurrentOpen(
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "a.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: strings.Repeat("a", 3000)},
 		{Path: "b.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: "bravo"},
 		{Path: "c.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: strings.Repeat("c", 700)},
@@ -547,7 +547,7 @@ func testRewalk(
 	newSource func(t *testing.T, location string) ark.Source,
 	write writeFunc,
 ) {
-	entries := []Entry{
+	entries := []entry{
 		{Path: "dir", Type: ark.FileTypeDirectory, Mode: modeDir},
 		{Path: "dir/a.txt", Type: ark.FileTypeRegular, Mode: modeFile, Content: strings.Repeat("a", 3000)},
 		{Path: "dir/link.txt", Type: ark.FileTypeHardlink, Mode: modeFile, LinkDest: "dir/a.txt"},
@@ -621,7 +621,7 @@ func testIncompatibleSourceType(t *testing.T, newSink func(t *testing.T) (ark.Si
 }
 
 // paths lists what came back, for a failure message that says what is there.
-func paths(got map[string]Entry) []string {
+func paths(got map[string]entry) []string {
 	out := make([]string, 0, len(got))
 	for p := range got {
 		out = append(out, p)

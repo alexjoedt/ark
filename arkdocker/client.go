@@ -9,7 +9,7 @@ import (
 
 	dockerclient "github.com/moby/moby/client"
 
-	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/internal/dockerhost"
 )
 
 // Client answers volume and container queries and runs the helper containers
@@ -64,7 +64,7 @@ func CheckDockerHost(dockerHost string) error {
 	if addr == "" {
 		addr = os.Getenv("DOCKER_HOST")
 	}
-	if arkprofile.IsSSHDockerHost(addr) {
+	if dockerhost.IsSSH(addr) {
 		return fmt.Errorf("arkdocker: docker host %s: ssh:// is not supported, use unix://, npipe:// or tcp://", addr)
 	}
 	return nil

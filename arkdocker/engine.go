@@ -16,8 +16,8 @@ import (
 	ark "github.com/alexjoedt/ark"
 )
 
-// Config holds Engine configuration.
-type Config struct {
+// engineConfig holds Engine configuration.
+type engineConfig struct {
 	// DockerHost overrides the Docker daemon socket address.
 	// Empty string means use DOCKER_HOST env var or the default Unix socket.
 	DockerHost string
@@ -39,7 +39,7 @@ type Config struct {
 type Engine struct {
 	repo   *ark.Repository
 	docker *Client
-	config Config
+	config engineConfig
 	logger *slog.Logger
 
 	// volumeLocks prevents concurrent backup/restore of the same volume.
@@ -86,7 +86,7 @@ func WithLogger(l *slog.Logger) Option {
 func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 	e := &Engine{
 		repo:    repo,
-		config:  Config{StopTimeout: 30 * time.Second, HelperImage: DefaultHelperImage},
+		config:  engineConfig{StopTimeout: 30 * time.Second, HelperImage: DefaultHelperImage},
 		logger:  slog.New(slog.DiscardHandler),
 		volumes: make(map[string]*sync.Mutex),
 	}
