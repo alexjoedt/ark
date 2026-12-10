@@ -147,6 +147,9 @@ func goldenRun(t *testing.T, mode string) string {
 }
 
 func TestGoldenOutput(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the goldens hold the line a restore without root prints about owners")
+	}
 	for _, mode := range []string{"--json", "--quiet"} {
 		t.Run(strings.TrimPrefix(mode, "--"), func(t *testing.T) {
 			got := goldenRun(t, mode)

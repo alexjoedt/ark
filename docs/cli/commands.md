@@ -197,9 +197,15 @@ the restore doesn't clean up the target.
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
 that would still run through a symlink fails the restore with an error that names the entry.
 
-Owners are restored when the restore may set them, usually as root. An entry other than a
-directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
-program doesn't run as the user who restored it. A directory keeps them.
+Owners need root. As root, every entry gets its stored owner and group. Without root, that is
+with an effective user ID other than 0, ark doesn't try to set them: every entry belongs to the
+user who runs the restore, one line on stderr says `owners were not set: only root can set them`,
+and the exit code stays 0. `--quiet` hides the line. Extended attributes that only root can
+write, `security.*` and `trusted.*`, are left out the same way.
+
+An entry other than a directory that doesn't end up with its stored owner and group loses its
+setuid and setgid bits, as `cp` does, so a restored program doesn't run as the user who restored
+it. A directory keeps them.
 
 Every entry gets its stored mtime, a symlink its own and not that of its target. A filesystem
 that can't set the time of a symlink leaves the link at the time of the restore, and the restore

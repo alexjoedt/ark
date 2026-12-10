@@ -75,8 +75,11 @@ type dirMeta struct {
 // Times are restored best effort, a symlink's own included. A filesystem
 // that cannot set the time of a symlink leaves it at the time of the restore.
 //
-// Owners are restored best effort, which takes root. An entry whose owner
-// could not be set is restored without its setuid and setgid bits. On Linux
+// Owners are restored as root, that is with the effective uid 0, best effort.
+// Without root the sink makes no chown call and leaves out the extended
+// attributes only root writes (security.*, trusted.*); neither is an error.
+// An entry other than a directory that does not end up with its stored owner
+// and group is restored without its setuid and setgid bits. On Linux
 // before 6.6 without /proc a fifo or device node keeps the mode that the umask
 // left it.
 func NewSink(root string) (ark.Sink, error) {
@@ -153,7 +156,7 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return nil
 		}
 		fd := int(s.dir.Fd())
-		_ = unix.Fchown(fd, entry.UID, entry.GID)
+		_ = fchown(fd, entry.UID, entry.GID)
 		writeXattrs(fd, entry.Xattrs)
 		// First in, so Close sets its mode and mtime last, after its children.
 		s.dirs = append(s.dirs, dirMeta{path: ".", mode: entry.Mode, modTime: entry.ModTime})
@@ -180,7 +183,7 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return fmt.Errorf("arkfs: mkdir %s: %w", target, err)
 		}
 		defer unix.Close(fd)
-		_ = unix.Fchown(fd, entry.UID, entry.GID)
+		_ = fchown(fd, entry.UID, entry.GID)
 		writeXattrs(fd, entry.Xattrs)
 		// Defer mode and mtime: the dir must stay writable for its children,
 		// and creating them updates its mtime.
@@ -191,7 +194,7 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 		if err := unix.Symlinkat(entry.LinkDest, parent, name); err != nil {
 			return fmt.Errorf("arkfs: symlink %s -> %s: %w", target, entry.LinkDest, err)
 		}
-		_ = unix.Fchownat(parent, name, entry.UID, entry.GID, unix.AT_SYMLINK_NOFOLLOW)
+		_ = fchownat(parent, name, entry.UID, entry.GID)
 		// The link's own time, never its target's.
 		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
 
@@ -239,7 +242,7 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 		if err := makeNode(parent, name, target, entry); err != nil {
 			return err
 		}
-		owner := unix.Fchownat(parent, name, entry.UID, entry.GID, unix.AT_SYMLINK_NOFOLLOW)
+		owner := fchownat(parent, name, entry.UID, entry.GID)
 		_ = chmodAt(parent, name, ark.UnixMode(ownedMode(owner, entry.Mode)))
 		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
 
@@ -288,7 +291,7 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 	}
 	// The mode comes after the owner: chown clears setuid and setgid, and
 	// after the xattrs: a read-only mode refuses them. fchmod knows no umask.
-	mode := ownedMode(f.Chown(entry.UID, entry.GID), entry.Mode)
+	mode := ownedMode(fchown(fd, entry.UID, entry.GID), entry.Mode)
 	writeXattrs(fd, entry.Xattrs)
 	_ = f.Chmod(mode)
 	if err := f.Close(); err != nil {

@@ -110,6 +110,7 @@ no matches
   "snapshot_id": "<id1>"
 }
 --- stderr
+owners were not set: only root can set them
 === --json forget --keep-last 1 --yes (exit 0)
 --- stdout
 {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -85,6 +86,11 @@ func restoreCommand() *cli.Command {
 			pr.Done(out.R("files", "%s", out.Count(res.FilesRestored)),
 				out.R("size", "%s", out.Bytes(res.BytesRestored)),
 				out.R("into", "%s", dest))
+			// arkfs sets no owner without root; the count of such entries
+			// is not known, so the line comes with every such restore.
+			if os.Geteuid() != 0 {
+				p.Notef("owners were not set: only root can set them")
+			}
 			skipped := warnSkipped(p, res.Skipped)
 
 			if p.Mode().JSON {

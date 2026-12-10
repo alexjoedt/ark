@@ -309,3 +309,42 @@ func TestBackupSkipsUnreadableEntries(t *testing.T) {
 		t.Errorf("snapshots: exit %d, stdout %q, want the two snapshots from before", code, stdout)
 	}
 }
+
+// TestRestoreSaysOnceThatOwnersWereNotSet: without root a restore sets no
+// owner. One line on stderr says so, the exit code is 0 and --json prints one
+// document on stdout; --quiet hides the line.
+func TestRestoreSaysOnceThatOwnersWereNotSet(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root sets owners")
+	}
+	repo := initRepo(t)
+	src := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, id := runCapture(t, "-r", repo, "backup", src)
+	if code != 0 {
+		t.Fatalf("backup exit %d", code)
+	}
+	id = strings.TrimSpace(id)
+	const line = "owners were not set"
+
+	code, stdout, stderr := runCaptureAll(t, "--json", "-r", repo, "restore", id, filepath.Join(t.TempDir(), "out"))
+	var res map[string]any
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Errorf("restore --json: stdout %q is not one document: %v", stdout, err)
+	}
+	if code != 0 || strings.Count(stderr, line) != 1 {
+		t.Errorf("restore --json: exit %d, stderr %q; want exit 0 and the owner line once", code, stderr)
+	}
+	code, _, stderr = runCaptureAll(t, "-r", repo, "restore", id, filepath.Join(t.TempDir(), "out"))
+	if code != 0 || strings.Count(stderr, line) != 1 {
+		t.Errorf("restore: exit %d, stderr %q; want exit 0 and the owner line once", code, stderr)
+	}
+	code, _, stderr = runCaptureAll(t, "-q", "-r", repo, "restore", id, filepath.Join(t.TempDir(), "out"))
+	if code != 0 || strings.Contains(stderr, line) {
+		t.Errorf("restore -q: exit %d, stderr %q; want exit 0 and no owner line", code, stderr)
+	}
+}

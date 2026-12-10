@@ -5,6 +5,7 @@ package arkfs
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -76,11 +77,22 @@ func getXattr(path, name string) ([]byte, bool) {
 	return buf[:size], true
 }
 
+// rootXattr reports whether name lies in a namespace only root writes:
+// security.* and trusted.* on Linux.
+func rootXattr(name string) bool {
+	return strings.HasPrefix(name, "security.") || strings.HasPrefix(name, "trusted.")
+}
+
 // writeXattrs restores extended attributes of the open file or directory fd.
-// It is best effort: an unprivileged restore cannot set security.* or
-// trusted.*, and not every target filesystem supports xattrs at all.
+// It is best effort: not every target filesystem supports xattrs at all.
+// Without root the attributes only root writes (rootXattr) are not tried:
+// like an owner, they are left out of an unprivileged restore.
 func writeXattrs(fd int, xattrs map[string][]byte) {
+	root := os.Geteuid() == 0
 	for name, value := range xattrs {
+		if !root && rootXattr(name) {
+			continue
+		}
 		_ = unix.Fsetxattr(fd, name, value, 0)
 	}
 }
