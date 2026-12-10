@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/ark-logo.png" alt="ark" width="800" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/ark-logo-dark.svg" />
+    <img src="assets/ark-logo-light.svg" alt="ark logo: a paper boat next to the word ark" width="320" />
+  </picture>
 </p>
 
 # ark
