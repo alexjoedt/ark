@@ -297,8 +297,8 @@ func TestLockThatDoesNotDecodeStopsTheOperation(t *testing.T) {
 			if locks := objectNames(t, b, ark.LockFile); !slices.Equal(locks, []string{h.Name}) {
 				t.Fatalf("locks after Unlock: %v, want the crafted one alone", locks)
 			}
-			if n, err := repo.Unlock(ctx, ark.WithForce()); n != 1 || err != nil {
-				t.Fatalf("Unlock WithForce removed %d locks and returned %v, want 1", n, err)
+			if n, err := repo.Unlock(ctx, ark.WithUnlockForce()); n != 1 || err != nil {
+				t.Fatalf("Unlock WithUnlockForce removed %d locks and returned %v, want 1", n, err)
 			}
 			if _, err := repo.Prune(ctx); err != nil {
 				t.Errorf("Prune after the forced Unlock: %v", err)
@@ -350,10 +350,10 @@ func TestForcedUnlockRemovesALockThatDoesNotRead(t *testing.T) {
 	if _, err := repo.Unlock(ctx); !errors.Is(err, errLockReadDown) {
 		t.Errorf("Unlock without force = %v, want the read error", err)
 	}
-	n, err := repo.Unlock(ctx, ark.WithForce())
+	n, err := repo.Unlock(ctx, ark.WithUnlockForce())
 	b.armed.Store(false)
 	if err != nil || n != 1 {
-		t.Fatalf("Unlock WithForce = %d, %v, want 1 lock removed", n, err)
+		t.Fatalf("Unlock WithUnlockForce = %d, %v, want 1 lock removed", n, err)
 	}
 	if locks := objectNames(t, b, ark.LockFile); len(locks) != 0 {
 		t.Errorf("locks after the forced Unlock: %v", locks)

@@ -1,0 +1,57 @@
+const DefaultHelperImage = "busybox:stable"
+const SourceTypeDockerVolume ark.SourceType = "docker-volume"
+func (*Client) Close() error
+func (*Client) Container(context.Context, string) (*ContainerInfo, error)
+func (*Client) ContainerExists(context.Context, string) (bool, error)
+func (*Client) DaemonName(context.Context) (string, error)
+func (*Client) FindContainersUsingVolume(context.Context, string) ([]ContainerInfo, error)
+func (*Client) ListContainers(context.Context, bool) ([]ContainerInfo, error)
+func (*Client) ListVolumes(context.Context) ([]VolumeInfo, error)
+func (*Client) Ping(context.Context) error
+func (*Client) ServerVersion(context.Context) (string, error)
+func (*Client) Volume(context.Context, string) (*VolumeInfo, error)
+func (*Client) VolumeExists(context.Context, string) (bool, error)
+func (*Engine) BackupVolume(context.Context, string, ...ark.BackupOption) (*ark.Snapshot, error)
+func (*Engine) Client() *Client
+func (*Engine) Close() error
+func (*Engine) DryRunVolume(context.Context, ark.SnapshotID, string) (*DryRunVolumeResult, error)
+func (*Engine) RestoreVolume(context.Context, ark.SnapshotID, string, ...ark.RestoreOption) (*ark.RestoreResult, error)
+func CheckDockerHost(string) error
+func New(*ark.Repository, ...Option) (*Engine, error)
+func NewClient(string) (*Client, error)
+func NewVolumeSink(*Client, string) ark.Sink
+func NewVolumeSource(*Client, string) ark.Source
+func WithDockerHost(string) Option
+func WithHelperImage(string) Option
+func WithLogger(*slog.Logger) Option
+func WithStopTimeout(time.Duration) Option
+func WithoutStop() Option
+type Client struct
+type ContainerInfo struct
+type ContainerInfo struct, ComposeProject string
+type ContainerInfo struct, ComposeService string
+type ContainerInfo struct, ID string
+type ContainerInfo struct, Image string
+type ContainerInfo struct, ImageID string
+type ContainerInfo struct, Labels map[string]string
+type ContainerInfo struct, Mounts []string
+type ContainerInfo struct, Name string
+type ContainerInfo struct, State string
+type ContainerInfo struct, Status string
+type DryRunVolumeResult struct
+type DryRunVolumeResult struct, ContainersAffected []string
+type DryRunVolumeResult struct, SnapshotID ark.SnapshotID
+type DryRunVolumeResult struct, SourceName string
+type DryRunVolumeResult struct, TargetVolume string
+type DryRunVolumeResult struct, Warnings []string
+type DryRunVolumeResult struct, WillEraseData bool
+type Engine struct
+type Option func(*Engine)
+type VolumeInfo struct
+type VolumeInfo struct, CreatedAt time.Time
+type VolumeInfo struct, Driver string
+type VolumeInfo struct, Labels map[string]string
+type VolumeInfo struct, Mountpoint string
+type VolumeInfo struct, Name string
+type VolumeInfo struct, Options map[string]string
+type VolumeInfo struct, Scope string

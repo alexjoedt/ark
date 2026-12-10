@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // treeNode is a directory node in the snapshot Merkle tree. It lives in the

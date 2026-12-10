@@ -97,8 +97,7 @@ type lockObject struct {
 
 // LockInfo describes one lock object in the repository.
 //
-// PID is the stored process ID, 0 to 4294967295. It was an int, which holds
-// no ID above 2147483647 where int has 32 bits.
+// PID is the stored process ID, 0 to 4294967295.
 type LockInfo struct {
 	ID        string
 	Time      time.Time
@@ -394,7 +393,7 @@ func (r *Repository) tryAcquire(
 	for _, name := range unreadable {
 		r.logger.WarnContext(
 			ctx,
-			"ignoring a lock that does not open, Unlock with WithForce removes it unless a feature this build does not know refuses that",
+			"ignoring a lock that does not open, Unlock with WithUnlockForce removes it unless a feature this build does not know refuses that",
 			"lock",
 			name,
 		)
@@ -649,20 +648,20 @@ type unlockConfig struct{ force bool }
 // UnlockOption configures an Unlock call.
 type UnlockOption func(*unlockConfig)
 
-// WithForce makes Unlock remove every lock, not only the stale ones. It breaks
+// WithUnlockForce makes Unlock remove every lock, not only the stale ones. It breaks
 // locks that running operations still hold, so the caller has to know that no
 // such operation exists.
-func WithForce() UnlockOption { return func(c *unlockConfig) { c.force = true } }
+func WithUnlockForce() UnlockOption { return func(c *unlockConfig) { c.force = true } }
 
 // Unlock removes stale locks and returns how many it removed.
-// Pass WithForce to remove every lock by its listed name without reading it,
+// Pass WithUnlockForce to remove every lock by its listed name without reading it,
 // so one that fails to read goes too. Without it a lock this build does not
 // read stays, like a held one, and is no error here: Locks returns it.
 //
 // It removes the locks of others, so it reads the features object first and
 // removes nothing when the repository requires a feature this build does not
 // know, to remove, to write or at all.
-func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, error) {
+func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int64, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {
 		o(cfg)
@@ -695,8 +694,8 @@ func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int, err
 	}
 	for i, name := range names {
 		if err := r.backend.Delete(ctx, Handle{Type: LockFile, Name: name}); err != nil {
-			return i, fmt.Errorf("lock: failed to remove %s: %w", name, err)
+			return int64(i), fmt.Errorf("lock: failed to remove %s: %w", name, err)
 		}
 	}
-	return len(names), nil
+	return int64(len(names)), nil
 }

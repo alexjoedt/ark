@@ -46,7 +46,7 @@ A check does not list such an object among its findings. It fails, because a bui
 read what is stored cannot say whether it is sound.
 
 A lock the build cannot read in full stops every operation that would take a lock, and `Locks`
-too. A lock that fails its tag is still passed over, as before. `Unlock` with `WithForce` removes
+too. A lock that fails its tag is still passed over, as before. `Unlock` with `WithUnlockForce` removes
 both kinds. It removes every other lock with them, so it is for a repository that no operation
 of any build is using.
 

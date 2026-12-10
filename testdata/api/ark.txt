@@ -1,0 +1,392 @@
+const BlobFile HandleType = 1 + iota (iota 1)
+const ConfigFile HandleType = 1 + iota (iota 0)
+const DataIndexFile HandleType = 1 + iota (iota 8)
+const DataPackFile HandleType = 1 + iota (iota 6)
+const FileTypeBlockDevice FileType = "blockdev"
+const FileTypeCharDevice FileType = "chardev"
+const FileTypeDirectory FileType = "directory"
+const FileTypeFifo FileType = "fifo"
+const FileTypeHardlink FileType = "hardlink"
+const FileTypeRegular FileType = "regular"
+const FileTypeSymlink FileType = "symlink"
+const FileTypeUnsupported FileType = "unsupported"
+const KeyFile HandleType = 1 + iota (iota 5)
+const LockAcquired LockEventKind = "acquired"
+const LockFile HandleType = 1 + iota (iota 4)
+const LockLeftOver LockEventKind = "left-over"
+const LockRejected LockEventKind = "rejected"
+const LockReleased LockEventKind = "released"
+const LostPackFile HandleType = 1 + iota (iota 10)
+const MaxChunkerMax = 64 << 20
+const OperationBackup Operation = "backup"
+const OperationCheck Operation = "check"
+const OperationForget Operation = "forget"
+const OperationPrune Operation = "prune"
+const OperationRestore Operation = "restore"
+const OperationVerify Operation = "verify"
+const PhaseFetch Phase = "fetch"
+const PhaseFinalize Phase = "finalize"
+const PhaseLoad Phase = "load"
+const PhaseScan Phase = "scan"
+const PhaseStore Phase = "store"
+const PhaseSweep Phase = "sweep"
+const PhaseWrite Phase = "write"
+const ReservedLabelPrefix = "ark/"
+const SnapshotFile HandleType = 1 + iota (iota 3)
+const SourceTypeFile SourceType = "file"
+const SourceTypeStream SourceType = "stream"
+const TreeFile HandleType = 1 + iota (iota 2)
+const TreeIndexFile HandleType = 1 + iota (iota 9)
+const TreePackFile HandleType = 1 + iota (iota 7)
+const UnknownNamespace = "unknown"
+const Unlimited KeepCount = -1
+func (*InstrumentedBackend) Close() error
+func (*InstrumentedBackend) Delete(context.Context, Handle) error
+func (*InstrumentedBackend) Exists(context.Context, Handle) (bool, error)
+func (*InstrumentedBackend) Get(context.Context, Handle) (io.ReadCloser, error)
+func (*InstrumentedBackend) GetRange(context.Context, Handle, int64, int64) ([]byte, error)
+func (*InstrumentedBackend) List(context.Context, HandleType, func(BlobInfo) error) error
+func (*InstrumentedBackend) ListAside(context.Context, func(string) error) error
+func (*InstrumentedBackend) Put(context.Context, Handle, io.Reader) error
+func (*InstrumentedBackend) RemoveTemp(context.Context) error
+func (*InstrumentedBackend) Stat(context.Context, Handle) (BlobInfo, error)
+func (*InstrumentedBackend) Stats() BackendStats
+func (*InstrumentedBackend) Sync(context.Context) error
+func (*KeepCount) UnmarshalJSON([]byte) error
+func (*KeepCount) UnmarshalText([]byte) error
+func (*Reader) Close() error
+func (*Reader) FS(SnapshotID) (*SnapshotFS, error)
+func (*Reader) Snapshots(context.Context, SnapshotFilter) ([]*Snapshot, error)
+func (*Repository) Backup(context.Context, Source, ...BackupOption) (*Snapshot, error)
+func (*Repository) ChangePassword(context.Context, Password) error
+func (*Repository) Check(context.Context, ...CheckOption) (*CheckResult, error)
+func (*Repository) Close() error
+func (*Repository) Export(context.Context, SnapshotID, io.Writer, ...ExportOption) error
+func (*Repository) Forget(context.Context, ForgetPolicy, SnapshotFilter, ...ForgetOption) (*ForgetResult, error)
+func (*Repository) ID() string
+func (*Repository) Import(context.Context, io.Reader, ...ImportOption) (*Snapshot, error)
+func (*Repository) Info(context.Context, ...InfoOption) (*RepositoryInfo, error)
+func (*Repository) Locks(context.Context) ([]LockInfo, error)
+func (*Repository) OpenReader(context.Context) (*Reader, error)
+func (*Repository) Prune(context.Context, ...PruneOption) (*PruneResult, error)
+func (*Repository) RebuildIndex(context.Context, ...RebuildIndexOption) (*RebuildIndexResult, error)
+func (*Repository) Restore(context.Context, SnapshotID, Sink, ...RestoreOption) (*RestoreResult, error)
+func (*Repository) Snapshot(context.Context, SnapshotID) (*Snapshot, error)
+func (*Repository) Snapshots(context.Context, SnapshotFilter) ([]*Snapshot, error)
+func (*Repository) Unlock(context.Context, ...UnlockOption) (int64, error)
+func (*Repository) Verify(context.Context, SnapshotID, ...VerifyOption) (*VerifyResult, error)
+func (*Repository) Walk(context.Context, SnapshotID, func(FileInfo) error) error
+func (*SnapshotFS) Lstat(string) (fs.FileInfo, error)
+func (*SnapshotFS) Open(string) (fs.File, error)
+func (*SnapshotFS) ReadDir(string) ([]fs.DirEntry, error)
+func (*SnapshotFS) ReadLink(string) (string, error)
+func (*SnapshotFS) Stat(string) (fs.FileInfo, error)
+func (*SnapshotStats) UnmarshalJSON([]byte) error
+func (*StreamSink) Close() error
+func (*StreamSink) Open(context.Context, SourceMeta) error
+func (*StreamSink) Receive(context.Context, FileInfo, io.Reader) error
+func (*StreamSource) Meta() SourceMeta
+func (*StreamSource) Walk(context.Context, WalkFunc) error
+func (*Within) UnmarshalText([]byte) error
+func (ForgetPolicy) Empty() bool
+func (HandleType) String() string
+func (KeepCount) MarshalJSON() ([]byte, error)
+func (KeepCount) MarshalText() ([]byte, error)
+func (KeepCount) String() string
+func (Password) GoString() string
+func (Password) String() string
+func (SnapshotFilter) Match(*Snapshot) bool
+func (SnapshotStats) MarshalJSON() ([]byte, error)
+func (StoredSizes) Total() int64
+func (Within) MarshalText() ([]byte, error)
+func (Within) String() string
+func CheckName(string) error
+func Init(context.Context, Backend, Password, ...InitOption) error
+func Instrument(Backend) *InstrumentedBackend
+func NewPassword(string) Password
+func NewStreamSink(io.Writer) *StreamSink
+func NewStreamSource(string, io.Reader) *StreamSource
+func NoPassword() Password
+func Open(context.Context, Backend, Password, ...Option) (*Repository, error)
+func ParseKeepCount(string) (KeepCount, error)
+func ParseTagList(string) []string
+func ParseWithin(string) (Within, error)
+func StoredString(string) string
+func UnixMode(os.FileMode) uint32
+func ValidateBackupOptions(...BackupOption) error
+func ValidateLabels(map[string]string) error
+func WithBackupProgress(ProgressFunc) BackupOption
+func WithBackupScan() BackupOption
+func WithCheckReadPacks() CheckOption
+func WithChunkerConfig(ChunkerConfig) InitOption
+func WithComment(string) BackupOption
+func WithConcurrency(int) Option
+func WithForgetConfirm(func(*ForgetResult) error) ForgetOption
+func WithForgetDryRun() ForgetOption
+func WithForgetLocation(*time.Location) ForgetOption
+func WithHost(string) BackupOption
+func WithInfoExact() InfoOption
+func WithLabels(map[string]string) BackupOption
+func WithLockEvent(func(LockEvent)) Option
+func WithLockWait(time.Duration) Option
+func WithLogger(*slog.Logger) Option
+func WithParent(SnapshotID) BackupOption
+func WithProgress(ProgressFunc) Option
+func WithPruneDryRun() PruneOption
+func WithRestoreCache(int64) RestoreOption
+func WithRestorePaths(...string) RestoreOption
+func WithRestoreProgress(ProgressFunc) RestoreOption
+func WithTags(...string) BackupOption
+func WithTime(time.Time) BackupOption
+func WithUnlockForce() UnlockOption
+type Backend interface
+type Backend interface, Close() error
+type Backend interface, Delete(context.Context, Handle) error
+type Backend interface, Exists(context.Context, Handle) (bool, error)
+type Backend interface, Get(context.Context, Handle) (io.ReadCloser, error)
+type Backend interface, GetRange(context.Context, Handle, int64, int64) ([]byte, error)
+type Backend interface, List(context.Context, HandleType, func(BlobInfo) error) error
+type Backend interface, Put(context.Context, Handle, io.Reader) error
+type Backend interface, Stat(context.Context, Handle) (BlobInfo, error)
+type Backend interface, Sync(context.Context) error
+type BackendStats struct
+type BackendStats struct, Delete MethodStats
+type BackendStats struct, Exists MethodStats
+type BackendStats struct, Get MethodStats
+type BackendStats struct, GetRange MethodStats
+type BackendStats struct, List MethodStats
+type BackendStats struct, Put MethodStats
+type BackendStats struct, Stat MethodStats
+type BackendStats struct, Sync MethodStats
+type BackupOption func(*backupOptions)
+type BlobInfo struct
+type BlobInfo struct, Name string
+type BlobInfo struct, Size int64
+type CheckOption func(*checkConfig)
+type CheckResult struct
+type CheckResult struct, Errors []string
+type CheckResult struct, SnapshotsChecked int64
+type CheckResult struct, Warnings []string
+type ChunkerConfig struct
+type ChunkerConfig struct, Avg int64
+type ChunkerConfig struct, Max int64
+type ChunkerConfig struct, Min int64
+type ConcurrentSource interface
+type ConcurrentSource interface, ConcurrentOpen() bool
+type ConcurrentSource interface, embedded Source
+type ExportOption func(*exportConfig)
+type FileInfo struct
+type FileInfo struct, ChangeTime time.Time `json:"ctime,omitzero"`
+type FileInfo struct, DevMajor uint32 `json:"dev_major,omitempty"`
+type FileInfo struct, DevMinor uint32 `json:"dev_minor,omitempty"`
+type FileInfo struct, GID int `json:"gid"`
+type FileInfo struct, Inode uint64 `json:"inode,omitempty"`
+type FileInfo struct, LinkDest string `json:"link_dest,omitempty"`
+type FileInfo struct, ModTime time.Time `json:"mtime"`
+type FileInfo struct, Mode os.FileMode `json:"mode"`
+type FileInfo struct, Path string `json:"path"`
+type FileInfo struct, Size int64 `json:"size"`
+type FileInfo struct, Type FileType `json:"type"`
+type FileInfo struct, UID int `json:"uid"`
+type FileInfo struct, Xattrs map[string][]byte `json:"xattrs,omitempty"`
+type FileType string
+type ForgetOption func(*forgetConfig)
+type ForgetPolicy struct
+type ForgetPolicy struct, KeepDaily KeepCount
+type ForgetPolicy struct, KeepHourly KeepCount
+type ForgetPolicy struct, KeepLast KeepCount
+type ForgetPolicy struct, KeepMonthly KeepCount
+type ForgetPolicy struct, KeepTags [][]string
+type ForgetPolicy struct, KeepWeekly KeepCount
+type ForgetPolicy struct, KeepWithin Within
+type ForgetPolicy struct, KeepWithinDaily Within
+type ForgetPolicy struct, KeepWithinHourly Within
+type ForgetPolicy struct, KeepWithinMonthly Within
+type ForgetPolicy struct, KeepWithinWeekly Within
+type ForgetPolicy struct, KeepWithinYearly Within
+type ForgetPolicy struct, KeepYearly KeepCount
+type ForgetResult struct
+type ForgetResult struct, DryRun bool
+type ForgetResult struct, Future []*Snapshot
+type ForgetResult struct, Keep []*Snapshot
+type ForgetResult struct, KeepReasons map[SnapshotID][]string
+type ForgetResult struct, MissingTree []*Snapshot
+type ForgetResult struct, Remove []*Snapshot
+type Handle struct
+type Handle struct, Name string
+type Handle struct, Type HandleType
+type HandleType uint8
+type ImportOption func(*importConfig)
+type InfoOption func(*infoConfig)
+type InitOption func(*initConfig)
+type InstrumentedBackend struct
+type KeepCount int
+type Leftovers interface
+type Leftovers interface, ListAside(context.Context, func(string) error) error
+type Leftovers interface, RemoveTemp(context.Context) error
+type LockEvent struct
+type LockEvent struct, Exclusive bool
+type LockEvent struct, Holders []LockInfo
+type LockEvent struct, Kind LockEventKind
+type LockEvent struct, LockID string
+type LockEventKind string
+type LockInfo struct
+type LockInfo struct, Exclusive bool
+type LockInfo struct, Hostname string
+type LockInfo struct, ID string
+type LockInfo struct, PID uint32
+type LockInfo struct, Stale bool
+type LockInfo struct, Time time.Time
+type LockInfo struct, Username string
+type MethodStats struct
+type MethodStats struct, Bytes int64
+type MethodStats struct, Calls int64
+type MethodStats struct, Duration time.Duration
+type MethodStats struct, Errors int64
+type Operation string
+type Option func(*openConfig)
+type Password struct
+type Phase string
+type ProgressEvent struct
+type ProgressEvent struct, BytesDone int64
+type ProgressEvent struct, BytesTotal int64
+type ProgressEvent struct, ChunksDone int64
+type ProgressEvent struct, ChunksTotal int64
+type ProgressEvent struct, CurrentPath string
+type ProgressEvent struct, FilesDone int64
+type ProgressEvent struct, FilesTotal int64
+type ProgressEvent struct, Operation Operation
+type ProgressEvent struct, Phase Phase
+type ProgressFunc func(ProgressEvent)
+type PruneOption func(*pruneConfig)
+type PruneResult struct
+type PruneResult struct, BlobsRemoved int64
+type PruneResult struct, BytesFreed int64
+type PruneResult struct, BytesRepacked int64
+type PruneResult struct, BytesUnused int64
+type PruneResult struct, DryRun bool
+type PruneResult struct, PacksDeleted int64
+type Reader struct
+type RebuildIndexOption func(*rebuildIndexConfig)
+type RebuildIndexResult struct
+type RebuildIndexResult struct, BlobsIndexed int64
+type RebuildIndexResult struct, PacksIndexed int64
+type RebuildIndexResult struct, UnreadablePacks []string
+type Repository struct
+type RepositoryInfo struct
+type RepositoryInfo struct, BytesFreed int64
+type RepositoryInfo struct, BytesUnused int64
+type RepositoryInfo struct, Exact bool
+type RepositoryInfo struct, Snapshots int64
+type RepositoryInfo struct, Stored StoredSizes
+type RepositoryInfo struct, TotalSize int64
+type RestoreOption func(*restoreOptions)
+type RestoreResult struct
+type RestoreResult struct, BytesRestored int64
+type RestoreResult struct, FilesRestored int64
+type RestoreResult struct, Skipped []error
+type RewalkSource interface
+type RewalkSource interface, Rewalk(context.Context, func(FileInfo) error) error
+type RewalkSource interface, embedded Source
+type Sink interface
+type Sink interface, Close() error
+type Sink interface, Open(context.Context, SourceMeta) error
+type Sink interface, Receive(context.Context, FileInfo, io.Reader) error
+type Snapshot struct
+type Snapshot struct, Comment string
+type Snapshot struct, CreatedAt time.Time
+type Snapshot struct, Excludes []string
+type Snapshot struct, Host string
+type Snapshot struct, ID SnapshotID
+type Snapshot struct, Labels map[string]string
+type Snapshot struct, ParentID SnapshotID
+type Snapshot struct, SourceName string
+type Snapshot struct, SourceType SourceType
+type Snapshot struct, Stats SnapshotStats
+type Snapshot struct, Tags []string
+type Snapshot struct, Warnings []error
+type Snapshot struct, Writer string
+type SnapshotFS struct
+type SnapshotFilter struct
+type SnapshotFilter struct, After time.Time
+type SnapshotFilter struct, Before time.Time
+type SnapshotFilter struct, Host string
+type SnapshotFilter struct, IDs []SnapshotID
+type SnapshotFilter struct, Labels map[string]string
+type SnapshotFilter struct, Source string
+type SnapshotFilter struct, Tags []string
+type SnapshotFilter struct, Type SourceType
+type SnapshotID string
+type SnapshotStats struct
+type SnapshotStats struct, ChunksNew int64 `json:"chunks_new"`
+type SnapshotStats struct, ChunksReused int64 `json:"chunks_reused"`
+type SnapshotStats struct, ChunksTotal int64 `json:"chunks_total"`
+type SnapshotStats struct, CompressionRatio float64 `json:"compression_ratio"`
+type SnapshotStats struct, DeduplicationRatio float64 `json:"deduplication_ratio"`
+type SnapshotStats struct, DirCount int64 `json:"total_dirs"`
+type SnapshotStats struct, Duration time.Duration `json:"-"`
+type SnapshotStats struct, FileCount int64 `json:"total_files"`
+type SnapshotStats struct, FilesUnchanged int64 `json:"files_unchanged,omitempty"`
+type SnapshotStats struct, NewChunksRawSize int64 `json:"new_chunks_raw_size"`
+type SnapshotStats struct, Skipped int64 `json:"skipped"`
+type SnapshotStats struct, StoredSize int64 `json:"stored_size"`
+type SnapshotStats struct, TotalSize int64 `json:"total_size"`
+type SnapshotStats struct, Warnings int64 `json:"warnings,omitempty"`
+type Source interface
+type Source interface, Meta() SourceMeta
+type Source interface, Walk(context.Context, WalkFunc) error
+type SourceMeta struct
+type SourceMeta struct, Excludes []string
+type SourceMeta struct, Labels map[string]string
+type SourceMeta struct, Name string
+type SourceMeta struct, Type SourceType
+type SourceType string
+type StoredSizes struct
+type StoredSizes struct, DataPacks int64
+type StoredSizes struct, Indexes int64
+type StoredSizes struct, Keys int64
+type StoredSizes struct, Other int64
+type StoredSizes struct, Snapshots int64
+type StoredSizes struct, TreePacks int64
+type StreamSink struct
+type StreamSource struct
+type UnlockOption func(*unlockConfig)
+type VerifyOption func(*verifyConfig)
+type VerifyResult struct
+type VerifyResult struct, BrokenEntries []string
+type VerifyResult struct, ChunksChecked int64
+type VerifyResult struct, CorruptChunks []string
+type VerifyResult struct, MissingChunks []string
+type VerifyResult struct, OK bool
+type VerifyResult struct, SnapshotID SnapshotID
+type WalkFunc func(FileInfo, func() (io.ReadCloser, error)) error
+type Within struct
+type Within struct, Days int
+type Within struct, Hours int
+type Within struct, Months int
+type Within struct, Years int
+var ErrAlreadyInitialized = errors.New("ark: repository is already initialized")
+var ErrAmbiguousID = errors.New("ark: snapshot id prefix is ambiguous")
+var ErrCorruptChunk = errors.New("ark: corrupt chunk")
+var ErrCorruptConfig = errors.New("ark: repository config does not match its master key")
+var ErrCorruptIndex = errors.New("ark: corrupt index object")
+var ErrCorruptManifest = errors.New("ark: corrupt snapshot manifest")
+var ErrCorruptTree = errors.New("ark: corrupt snapshot tree")
+var ErrEmptyPolicy = errors.New("ark: forget policy keeps nothing and no ids given")
+var ErrEntryChanged = errors.New("ark: entry changed during backup")
+var ErrEntrySkipped = errors.New("ark: entry skipped")
+var ErrIncompatibleSourceType = errors.New("ark: incompatible source type")
+var ErrInvalidLabel = errors.New("ark: invalid label")
+var ErrInvalidName = errors.New("ark: invalid object name")
+var ErrInvalidPolicy = errors.New("ark: invalid forget policy")
+var ErrInvalidTime = errors.New("ark: invalid snapshot time")
+var ErrMissingChunk error
+var ErrMissingTree error
+var ErrNoSnapshotKept = errors.New("ark: forget policy keeps no snapshot of a series")
+var ErrNotFound = errors.New("ark: snapshot not found")
+var ErrNotInitialized = errors.New("ark: repository is not initialized")
+var ErrNotPasswordProtected = errors.New("ark: repository is not password protected: " + "open it without a password only if you created it that way or removed its password")
+var ErrPasswordRequired = errors.New("ark: repository is password protected")
+var ErrRepoLocked = errors.New("ark: repository is locked by another operation")
+var ErrUnsupportedFormat = errors.New("ark: unsupported repository format")
+var ErrWrongPassword = errors.New("ark: wrong password or no key file matches")

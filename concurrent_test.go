@@ -263,7 +263,7 @@ func runConcurrentOnce(t *testing.T, newRepo func(context.Context, *testing.T) (
 		t.Fatalf("Prune: %v", err)
 	}
 	// base.bin's chunks, which no child shares, plus the base root tree.
-	if wantMin := int(base.Stats.ChunksNew) + 1; base.Stats.ChunksNew < 1 || pruned.BlobsRemoved < wantMin {
+	if wantMin := base.Stats.ChunksNew + 1; base.Stats.ChunksNew < 1 || pruned.BlobsRemoved < wantMin {
 		t.Fatalf("Prune removed %d objects, want at least %d (%d base-only chunks and a tree)",
 			pruned.BlobsRemoved, wantMin, base.Stats.ChunksNew)
 	}

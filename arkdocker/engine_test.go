@@ -136,7 +136,7 @@ func sleeper(t *testing.T, c *Client, volume string) string {
 
 func containerState(t *testing.T, c *Client, id string) string {
 	t.Helper()
-	info, err := c.GetContainer(context.Background(), id)
+	info, err := c.Container(context.Background(), id)
 	if err != nil {
 		t.Fatalf("inspect %s: %v", id[:12], err)
 	}
@@ -156,7 +156,7 @@ func watchStopped(c *Client, id string) (sawStopped *atomic.Bool, stop func()) {
 			case <-done:
 				return
 			case <-time.After(50 * time.Millisecond):
-				info, err := c.GetContainer(context.Background(), id)
+				info, err := c.Container(context.Background(), id)
 				if err == nil && info.State != string(container.StateRunning) {
 					sawStopped.Store(true)
 				}
@@ -205,7 +205,7 @@ func volumeRoundTrip(t *testing.T, c *Client, e *Engine) {
 		t.Errorf("snapshot source is %s/%s, want %s/%s", snap.SourceType, snap.SourceName, SourceTypeDockerVolume, vol)
 	}
 
-	ctr, err := c.GetContainer(ctx, user)
+	ctr, err := c.Container(ctx, user)
 	if err != nil {
 		t.Fatalf("inspect the container: %v", err)
 	}

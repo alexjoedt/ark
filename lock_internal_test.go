@@ -446,7 +446,7 @@ func TestUnlockRemovesStaleLocksAndForceRemovesAll(t *testing.T) {
 		t.Errorf("locks left: %v, want [fresh]", names)
 	}
 
-	removed, err = repo.Unlock(ctx, WithForce())
+	removed, err = repo.Unlock(ctx, WithUnlockForce())
 	if err != nil {
 		t.Fatalf("Unlock force: %v", err)
 	}

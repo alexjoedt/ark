@@ -59,7 +59,7 @@ func (c *Client) inspectContainers(ctx context.Context, ctrs []ContainerInfo) ([
 			result = append(result, ctr)
 			continue
 		}
-		info, err := c.GetContainer(ctx, ctr.ID)
+		info, err := c.Container(ctx, ctr.ID)
 		if err != nil {
 			if cerrdefs.IsNotFound(err) {
 				c.logger.DebugContext(ctx, "container vanished before inspect", "container", ctr.Name)
@@ -106,8 +106,8 @@ func (c *Client) ListContainers(ctx context.Context, all bool) ([]ContainerInfo,
 	return result, nil
 }
 
-// GetContainer describes one container by name or ID.
-func (c *Client) GetContainer(ctx context.Context, id string) (*ContainerInfo, error) {
+// Container describes one container by name or ID.
+func (c *Client) Container(ctx context.Context, id string) (*ContainerInfo, error) {
 	resp, err := c.cli.ContainerInspect(ctx, id, dockerclient.ContainerInspectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("arkdocker: failed to inspect container %s: %w", id, err)

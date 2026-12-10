@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // stubBackend is a minimal in-package Backend. An internal test cannot import
@@ -124,7 +124,8 @@ func TestOpenTakesChunkerParametersFromTheConfig(t *testing.T) {
 	if want == chunker.DefaultConfig() {
 		t.Fatal("the test parameters equal the code defaults, pick different ones")
 	}
-	if err := Init(ctx, b, NoPassword(), WithChunkerConfig(want)); err != nil {
+	opt := ChunkerConfig{Min: int64(want.MinSize), Avg: int64(want.AvgSize), Max: int64(want.MaxSize)}
+	if err := Init(ctx, b, NoPassword(), WithChunkerConfig(opt)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 
@@ -819,7 +820,7 @@ func testAFeatureRequired(t *testing.T, key string, refused access) {
 		{"RebuildIndex", accessRemove, func() error { _, err := repo.RebuildIndex(ctx); return err }},
 		{"ChangePassword", accessWrite, func() error { return repo.ChangePassword(ctx, NewPassword("pw")) }},
 		{"Unlock", accessRemove, func() error { _, err := repo.Unlock(ctx); return err }},
-		{"Unlock force", accessRemove, func() error { _, err := repo.Unlock(ctx, WithForce()); return err }},
+		{"Unlock force", accessRemove, func() error { _, err := repo.Unlock(ctx, WithUnlockForce()); return err }},
 	}
 
 	listed := map[string]bool{"Close": true}

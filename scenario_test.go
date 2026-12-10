@@ -39,7 +39,6 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/chunker"
 )
 
 // testPassword protects the repositories of the scenario list and the helpers
@@ -54,7 +53,7 @@ const scenarioMaxChunk = 16 << 10
 func scenarioRepo(t *testing.T, b ark.Backend) *ark.Repository {
 	t.Helper()
 	ctx := context.Background()
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: scenarioMaxChunk}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: scenarioMaxChunk}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

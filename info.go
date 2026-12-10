@@ -8,7 +8,7 @@ import (
 // RepositoryInfo is what Info reports about a repository.
 type RepositoryInfo struct {
 	// Snapshots counts the snapshots in the repository.
-	Snapshots int
+	Snapshots int64
 	// TotalSize sums Stats.TotalSize over the snapshots. It is not
 	// deduplicated: a file in ten snapshots counts ten times.
 	TotalSize int64
@@ -82,7 +82,7 @@ func (r *Repository) Info(ctx context.Context, opts ...InfoOption) (*RepositoryI
 	if err != nil {
 		return nil, err
 	}
-	info := &RepositoryInfo{Exact: cfg.exact, Snapshots: len(manifests)}
+	info := &RepositoryInfo{Exact: cfg.exact, Snapshots: int64(len(manifests))}
 	for _, m := range manifests {
 		info.TotalSize += m.Stats.TotalSize
 	}

@@ -68,8 +68,7 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // StoredSize is what they take in packs after compression and encryption.
 // Neither includes the snapshot's tree objects.
 //
-// Every counter is an int64, as a manifest stores it. The counters were ints,
-// which hold no count above 2147483647 where int has 32 bits.
+// Every counter is an int64, as a manifest stores it.
 type SnapshotStats struct { //nolint:recvcheck // value MarshalJSON, pointer UnmarshalJSON: exported API
 	FileCount          int64         `json:"total_files"`
 	DirCount           int64         `json:"total_dirs"`
@@ -125,9 +124,8 @@ type SnapshotFilter struct {
 	Before time.Time
 
 	// After includes only snapshots created at or after this time
-	// (inclusive). Until the fix that matched this documentation it was
-	// exclusive: a caller that polls with the last seen CreatedAt as a cursor
-	// gets that snapshot again and skips it by ID.
+	// (inclusive). A caller that polls with the last seen CreatedAt as a
+	// cursor gets that snapshot again and skips it by ID.
 	After time.Time
 }
 
@@ -298,13 +296,13 @@ type PruneResult struct {
 	// BlobsRemoved counts the chunks and tree nodes the index listed in the
 	// packs that were deleted, less those copied into new packs. A pack no
 	// index listed adds its bytes only.
-	BlobsRemoved int
+	BlobsRemoved int64
 	// BytesFreed is the stored size of the deleted packs less BytesRepacked.
 	BytesFreed int64
 	// PacksDeleted counts the packs that were deleted: those without a
 	// referenced object, those no index listed, and those whose referenced
 	// objects were copied into new packs.
-	PacksDeleted int
+	PacksDeleted int64
 	// BytesRepacked is the sealed size of the objects copied into new packs.
 	BytesRepacked int64
 	// BytesUnused is the sealed size of what stays in the repository without
@@ -318,7 +316,7 @@ type PruneResult struct {
 // VerifyResult is returned by Verify.
 type VerifyResult struct {
 	SnapshotID    SnapshotID
-	ChunksChecked int
+	ChunksChecked int64
 	MissingChunks []string
 	CorruptChunks []string
 	// BrokenEntries names every hardlink of the tree that a restore cannot
@@ -331,7 +329,7 @@ type VerifyResult struct {
 
 // CheckResult is returned by Check, which walks all snapshots.
 type CheckResult struct {
-	SnapshotsChecked int
+	SnapshotsChecked int64
 	// Errors are findings that break a snapshot or a later backup: a
 	// manifest, tree or chunk that is missing or does not open, a pack the
 	// index lists that is not stored, a pack whose own table disagrees with
@@ -340,7 +338,7 @@ type CheckResult struct {
 	Errors []string
 	// Warnings are findings that leave every snapshot intact: a pack no index
 	// lists or an index object that does not open, both of which Prune
-	// removes, a lock that does not open, which Unlock WithForce removes, or
+	// removes, a lock that does not open, which Unlock WithUnlockForce removes, or
 	// an aside file a backend lists (see [Leftovers]), with the mv that
 	// restores it.
 	// A pack with a blob that did not open and that could not be read again
@@ -352,8 +350,8 @@ type CheckResult struct {
 // RebuildIndexResult is returned by RebuildIndex.
 type RebuildIndexResult struct {
 	// PacksIndexed and BlobsIndexed count what the new index lists.
-	PacksIndexed int
-	BlobsIndexed int
+	PacksIndexed int64
+	BlobsIndexed int64
 	// UnreadablePacks names the stored packs whose own table does not open,
 	// data and tree packs alike. The new index lists in them what the old
 	// one did, without the blobs a pack that opens holds as well, and

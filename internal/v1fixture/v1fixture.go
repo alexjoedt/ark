@@ -6,7 +6,8 @@
 // any host and without privileges.
 //
 // Nothing here may change: since v0.5.0 the fixture is never stored again,
-// and a change here is a change of the format.
+// and a change here is a change of the format. A cmd/ark test imports it too,
+// which docs/releasing.md allows.
 package v1fixture
 
 import (
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	"github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/chunker"
 	"github.com/alexjoedt/ark/internal/laterbuild"
 )
 
@@ -58,8 +58,8 @@ func Repos() []Repo {
 const Host = "fixture-host"
 
 // Chunker gives the fixture small chunks, so a multi-chunk file stays small.
-func Chunker() chunker.Config {
-	return chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: 16 << 10}
+func Chunker() ark.ChunkerConfig {
+	return ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: 16 << 10}
 }
 
 // Labels are the labels the snapshots of the file series carry.

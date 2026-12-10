@@ -41,7 +41,7 @@ func unlockCommand() *cli.Command {
 
 			var opts []ark.UnlockOption
 			if cmd.Bool("force") {
-				opts = append(opts, ark.WithForce())
+				opts = append(opts, ark.WithUnlockForce())
 			}
 			removed, err := repo.Unlock(ctx, opts...)
 			if err != nil {

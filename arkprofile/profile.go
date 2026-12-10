@@ -79,6 +79,7 @@ import (
 	"time"
 
 	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/internal/dockerhost"
 )
 
 var (
@@ -201,7 +202,7 @@ func (p *Profile) Validate() error {
 	if p.Backup.StopTimeout < 0 {
 		return invalidf("backup.stop-timeout %s: want 0 or more", p.Backup.StopTimeout)
 	}
-	if IsSSHDockerHost(p.DockerHost) {
+	if dockerhost.IsSSH(p.DockerHost) {
 		return invalidf("docker-host %s: ssh:// is not supported, use unix://, npipe:// or tcp://", p.DockerHost)
 	}
 	if err := p.checkVolume(); err != nil {
@@ -278,13 +279,6 @@ func (p *Profile) checkVolume() error {
 			"the host its snapshots record", p.DockerHost)
 	}
 	return nil
-}
-
-// IsSSHDockerHost reports whether the daemon address uses ssh://, which ark
-// refuses. Case and surrounding space are ignored.
-func IsSSHDockerHost(addr string) bool {
-	addr = strings.TrimSpace(addr)
-	return len(addr) >= 6 && strings.EqualFold(addr[:6], "ssh://")
 }
 
 // remoteDockerHost reports whether the daemon address is on another machine:

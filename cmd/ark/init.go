@@ -14,7 +14,6 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arksftp"
 	"github.com/alexjoedt/ark/arkuri"
-	"github.com/alexjoedt/ark/chunker"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 )
@@ -91,7 +90,7 @@ func initCommand() *cli.Command {
 			if p.Mode().JSON {
 				return p.JSON(map[string]any{
 					"repository": uri,
-					"chunker":    map[string]int{"min": cfg.MinSize, "avg": cfg.AvgSize, "max": cfg.MaxSize},
+					"chunker":    map[string]int64{"min": cfg.Min, "avg": cfg.Avg, "max": cfg.Max},
 				})
 			}
 			p.Linef("repository initialized at %s", uri)
@@ -156,28 +155,28 @@ func createRepoDir(dir string) error {
 
 // chunkerConfig parses the three --chunk-* flags. Sizes the library would
 // refuse are a usage error, caught before any prompt or backend access.
-func chunkerConfig(cmd *cli.Command) (chunker.Config, error) {
-	var cfg chunker.Config
+func chunkerConfig(cmd *cli.Command) (ark.ChunkerConfig, error) {
+	var cfg ark.ChunkerConfig
 	for _, f := range []struct {
 		name string
-		dst  *int
-	}{{"chunk-min", &cfg.MinSize}, {"chunk-avg", &cfg.AvgSize}, {"chunk-max", &cfg.MaxSize}} {
+		dst  *int64
+	}{{"chunk-min", &cfg.Min}, {"chunk-avg", &cfg.Avg}, {"chunk-max", &cfg.Max}} {
 		n, err := out.ParseBytes(cmd.String(f.name))
 		if err != nil {
 			return cfg, exitcode.Usagef("--%s: %v", f.name, err)
 		}
-		*f.dst = int(n)
+		*f.dst = n
 	}
-	if cfg.MinSize > cfg.AvgSize || cfg.AvgSize > cfg.MaxSize {
+	if cfg.Min > cfg.Avg || cfg.Avg > cfg.Max {
 		return cfg, exitcode.Usagef("chunk sizes must satisfy min <= avg <= max, got %s, %s, %s",
-			out.Bytes(int64(cfg.MinSize)), out.Bytes(int64(cfg.AvgSize)), out.Bytes(int64(cfg.MaxSize)))
+			out.Bytes(cfg.Min), out.Bytes(cfg.Avg), out.Bytes(cfg.Max))
 	}
-	if cfg.AvgSize <= 0 || cfg.AvgSize&(cfg.AvgSize-1) != 0 {
-		return cfg, exitcode.Usagef("--chunk-avg must be a power of two, got %s", out.Bytes(int64(cfg.AvgSize)))
+	if cfg.Avg <= 0 || cfg.Avg&(cfg.Avg-1) != 0 {
+		return cfg, exitcode.Usagef("--chunk-avg must be a power of two, got %s", out.Bytes(cfg.Avg))
 	}
-	if cfg.MaxSize > ark.MaxChunkerMax {
+	if cfg.Max > ark.MaxChunkerMax {
 		return cfg, exitcode.Usagef("--chunk-max can be at most %s, got %s",
-			out.Bytes(ark.MaxChunkerMax), out.Bytes(int64(cfg.MaxSize)))
+			out.Bytes(ark.MaxChunkerMax), out.Bytes(cfg.Max))
 	}
 	return cfg, nil
 }

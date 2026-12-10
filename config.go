@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // repoFormatVersion is the on-disk format version this build writes and is the
@@ -204,7 +204,15 @@ func (p chunkerParams) validate() error {
 
 // initConfig holds the options of an Init call.
 type initConfig struct {
-	chunker chunker.Config
+	chunker ChunkerConfig
+}
+
+// ChunkerConfig sets the content-defined chunk boundaries of a repository, in
+// bytes. A zero field means the default: 256 KiB min, 1 MiB avg, 4 MiB max.
+type ChunkerConfig struct {
+	Min int64 // smallest chunk, except the last chunk of a file
+	Avg int64 // target average chunk size, a power of two
+	Max int64 // largest chunk, at most MaxChunkerMax
 }
 
 // InitOption configures the repository Init writes. Options are frozen into
@@ -212,10 +220,9 @@ type initConfig struct {
 type InitOption func(*initConfig)
 
 // WithChunkerConfig stores custom FastCDC boundaries in the repository config.
-// Zero fields fall back to the chunker defaults. Seed and IDKey are ignored,
-// the repository's master key supplies them. The parameters cannot be
-// changed afterwards without breaking deduplication against existing chunks.
-func WithChunkerConfig(c chunker.Config) InitOption {
+// Zero fields fall back to the defaults. The parameters cannot be changed
+// afterwards without breaking deduplication against existing chunks.
+func WithChunkerConfig(c ChunkerConfig) InitOption {
 	return func(cfg *initConfig) { cfg.chunker = c }
 }
 
@@ -233,16 +240,16 @@ func Init(ctx context.Context, b Backend, pw Password, opts ...InitOption) error
 	if err := pw.validate(); err != nil {
 		return err
 	}
-	cfg := &initConfig{chunker: chunker.DefaultConfig()}
+	var cfg initConfig
 	for _, o := range opts {
-		o(cfg)
+		o(&cfg)
 	}
 
 	defaults := chunker.DefaultConfig()
 	params := chunkerParams{
-		Min: int64(cmp.Or(cfg.chunker.MinSize, defaults.MinSize)),
-		Avg: int64(cmp.Or(cfg.chunker.AvgSize, defaults.AvgSize)),
-		Max: int64(cmp.Or(cfg.chunker.MaxSize, defaults.MaxSize)),
+		Min: cmp.Or(cfg.chunker.Min, int64(defaults.MinSize)),
+		Avg: cmp.Or(cfg.chunker.Avg, int64(defaults.AvgSize)),
+		Max: cmp.Or(cfg.chunker.Max, int64(defaults.MaxSize)),
 	}
 	if err := params.validate(); err != nil {
 		return err

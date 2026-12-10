@@ -49,7 +49,6 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkmem"
-	"github.com/alexjoedt/ark/chunker"
 )
 
 // marker is planted in everything a backup records.
@@ -143,7 +142,7 @@ func TestBackendHoldsNoPlaintext(t *testing.T) {
 			}
 
 			b := arkmem.New()
-			cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: scenarioMaxChunk}
+			cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: scenarioMaxChunk}
 			if err := ark.Init(ctx, b, tt.pw, ark.WithChunkerConfig(cfg)); err != nil {
 				t.Fatalf("Init: %v", err)
 			}
@@ -260,7 +259,7 @@ func TestEveryFlippedKeyFileByteFailsOpen(t *testing.T) {
 // TestTamperedLockIsIgnoredUntilForced: a lock that does not open blocks
 // nothing, since whoever can change it can also delete it. It is never read
 // as a lock, every acquire warns about it, and Unlock removes it only
-// WithForce.
+// WithUnlockForce.
 func TestTamperedLockIsIgnoredUntilForced(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
@@ -295,11 +294,11 @@ func TestTamperedLockIsIgnoredUntilForced(t *testing.T) {
 	if n, err := repo.Unlock(ctx); err != nil || n != 0 {
 		t.Errorf("Unlock = %d, %v, want 0 removed", n, err)
 	}
-	if n, err := repo.Unlock(ctx, ark.WithForce()); err != nil || n != 1 {
-		t.Errorf("Unlock WithForce = %d, %v, want 1 removed", n, err)
+	if n, err := repo.Unlock(ctx, ark.WithUnlockForce()); err != nil || n != 1 {
+		t.Errorf("Unlock WithUnlockForce = %d, %v, want 1 removed", n, err)
 	}
 	if names := objectNames(t, b, ark.LockFile); len(names) != 0 {
-		t.Errorf("locks left after Unlock WithForce: %v", names)
+		t.Errorf("locks left after Unlock WithUnlockForce: %v", names)
 	}
 }
 
@@ -478,7 +477,7 @@ func TestListingRevealsCountsAndSizes(t *testing.T) {
 		}
 	}
 	b := arkmem.New()
-	cfg := chunker.Config{MinSize: 4 << 10, AvgSize: 8 << 10, MaxSize: scenarioMaxChunk}
+	cfg := ark.ChunkerConfig{Min: 4 << 10, Avg: 8 << 10, Max: scenarioMaxChunk}
 	if err := ark.Init(ctx, b, testPassword, ark.WithChunkerConfig(cfg)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

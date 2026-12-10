@@ -1,0 +1,14 @@
+func (*Backend) BasePath() string
+func (*Backend) Close() error
+func (*Backend) Delete(context.Context, ark.Handle) error
+func (*Backend) Exists(context.Context, ark.Handle) (bool, error)
+func (*Backend) Get(context.Context, ark.Handle) (io.ReadCloser, error)
+func (*Backend) GetRange(context.Context, ark.Handle, int64, int64) ([]byte, error)
+func (*Backend) List(context.Context, ark.HandleType, func(ark.BlobInfo) error) error
+func (*Backend) ListAside(context.Context, func(string) error) error
+func (*Backend) Put(context.Context, ark.Handle, io.Reader) error
+func (*Backend) RemoveTemp(context.Context) error
+func (*Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error)
+func (*Backend) Sync(context.Context) error
+func New(string) (*Backend, error)
+type Backend struct

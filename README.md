@@ -21,7 +21,7 @@ ark backs up anything you can walk as a tree of files: a directory, a Docker vol
 an API export. Content is split with FastCDC, stored once, compressed with zstd and encrypted.
 
 - `github.com/alexjoedt/ark` is the library module: the core package `ark`, the backends `arklocal`,
-  `arksftp` and `arkmem`, `arkuri`, `arkfs` for directories, `arkprofile`, `arkfind`, `arkglob`, `chunker`
+  `arksftp` and `arkmem`, `arkuri`, `arkfs` for directories, `arkprofile`, `arkfind`, `arkglob`
   and the conformance suites in `arktest`.
 - `github.com/alexjoedt/ark/arkdocker` adds Docker volumes, in its own module so the Docker SDK stays
   out of the core.
@@ -103,6 +103,7 @@ Four modules in one workspace: the root, `arkdocker/`, `cmd/ark/` and the untagg
 ```bash
 task test    # go test across the workspace, then go mod verify
 task modules # build and tidy-check the root module outside the workspace, as CI does
+task api     # check the exported API against testdata/api; ARK_UPDATE_GOLDEN=1 regenerates it
 task vet
 task lint    # golangci-lint in each tagged module
 task build   # builds bin/ark

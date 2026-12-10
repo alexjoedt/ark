@@ -291,7 +291,7 @@ func write(ctx context.Context, out string, pw ark.Password) (err error) {
 	if err != nil {
 		return fmt.Errorf("check repository: %w", err)
 	}
-	if len(res.Errors)+len(res.Warnings) > 0 || res.SnapshotsChecked != len(snaps) {
+	if len(res.Errors)+len(res.Warnings) > 0 || res.SnapshotsChecked != int64(len(snaps)) {
 		return fmt.Errorf("check of the new repository: %+v", res)
 	}
 	locks, err := repo.Locks(ctx)

@@ -59,12 +59,17 @@ tasks:
     env:
       GOARCH: "386"
     cmds:
-      - go test . ./chunker
+      - go test . ./internal/chunker
+
+  api:
+    desc: Check the exported API of every importable package against testdata/api (ARK_UPDATE_GOLDEN=1 regenerates it)
+    cmds:
+      - go test -count=1 -run TestAPIListing .
 
   bench:
     desc: Chunker, object codec, backup and restore benchmarks; compare runs with benchstat
     cmds:
-      - go test -run '^$' -bench . -benchmem -count {{.COUNT | default 1}} github.com/alexjoedt/ark github.com/alexjoedt/ark/chunker
+      - go test -run '^$' -bench . -benchmem -count {{.COUNT | default 1}} github.com/alexjoedt/ark github.com/alexjoedt/ark/internal/chunker
 
   bench:restic:
     desc: 'Time ark against restic on the 10 GiB dataset, never in CI; task bench:restic DIR=/path [-- -small|-files] [-sftp-dir DIR] [-ark-ref BIN] (flags after --)'

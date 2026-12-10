@@ -16,8 +16,8 @@ import (
 	ark "github.com/alexjoedt/ark"
 )
 
-// Config holds Engine configuration.
-type Config struct {
+// engineConfig holds Engine configuration.
+type engineConfig struct {
 	// DockerHost overrides the Docker daemon socket address.
 	// Empty string means use DOCKER_HOST env var or the default Unix socket.
 	DockerHost string
@@ -35,11 +35,11 @@ type Config struct {
 }
 
 // Engine orchestrates Docker container lifecycle and delegates actual
-// backup/restore operations to a pkg/ark Repository.
+// backup/restore operations to an [ark.Repository].
 type Engine struct {
 	repo   *ark.Repository
 	docker *Client
-	config Config
+	config engineConfig
 	logger *slog.Logger
 
 	// volumeLocks prevents concurrent backup/restore of the same volume.
@@ -86,7 +86,7 @@ func WithLogger(l *slog.Logger) Option {
 func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 	e := &Engine{
 		repo:    repo,
-		config:  Config{StopTimeout: 30 * time.Second, HelperImage: DefaultHelperImage},
+		config:  engineConfig{StopTimeout: 30 * time.Second, HelperImage: DefaultHelperImage},
 		logger:  slog.New(slog.DiscardHandler),
 		volumes: make(map[string]*sync.Mutex),
 	}
@@ -203,16 +203,6 @@ func (e *Engine) RestoreVolume(
 	return result, nil
 }
 
-// ListVolumes returns all Docker volumes visible to the daemon.
-func (e *Engine) ListVolumes(ctx context.Context) ([]VolumeInfo, error) {
-	return e.docker.ListVolumes(ctx)
-}
-
-// GetVolume returns metadata for the named Docker volume.
-func (e *Engine) GetVolume(ctx context.Context, name string) (*VolumeInfo, error) {
-	return e.docker.GetVolume(ctx, name)
-}
-
 // DryRunVolumeResult describes what a restore would do without executing it.
 type DryRunVolumeResult struct {
 	TargetVolume       string
@@ -243,13 +233,20 @@ func (e *Engine) DryRunVolume(
 		Warnings:     []string{},
 	}
 
-	if _, err := e.docker.GetVolume(ctx, targetVolume); err == nil {
+	exists, err := e.docker.VolumeExists(ctx, targetVolume)
+	if err != nil {
+		return nil, fmt.Errorf("arkdocker: failed to check target volume %q: %w", targetVolume, err)
+	}
+	if exists {
 		result.WillEraseData = true
 		result.Warnings = append(result.Warnings,
 			fmt.Sprintf("target volume %q exists — all data will be erased", targetVolume))
 
 		containers, err := e.docker.FindContainersUsingVolume(ctx, targetVolume)
-		if err == nil && len(containers) > 0 {
+		if err != nil {
+			return nil, fmt.Errorf("arkdocker: failed to find containers using %q: %w", targetVolume, err)
+		}
+		if len(containers) > 0 {
 			for _, c := range containers {
 				result.ContainersAffected = append(result.ContainersAffected, c.Name)
 			}

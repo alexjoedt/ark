@@ -74,7 +74,7 @@ func (r *Repository) runRestore(
 		return receive(ctx, sink, entry, m, &stats, opts)
 	})
 	if err != nil {
-		// The Sink contract calls Close on abort too; a streaming sink
+		// Close follows a successful Open on abort too; a streaming sink
 		// otherwise waits on input that never comes.
 		if closeErr := sink.Close(); closeErr != nil {
 			logger.WarnContext(ctx, "sink close after failed restore", "error", closeErr)

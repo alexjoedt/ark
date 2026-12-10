@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexjoedt/ark/chunker"
+	"github.com/alexjoedt/ark/internal/chunker"
 )
 
 // openConfig holds the options of an Open call. It is the caller's runtime
@@ -740,6 +740,13 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 	return r.runGC(ctx, manifests, cfg.dryRun, progress)
 }
 
+// rebuildIndexConfig holds configuration for a RebuildIndex call.
+type rebuildIndexConfig struct{}
+
+// RebuildIndexOption configures a RebuildIndex call. No option exists yet: the type is there so
+// that one can be added without changing the signature of RebuildIndex.
+type RebuildIndexOption func(*rebuildIndexConfig)
+
 // RebuildIndex replaces the index of the repository with what the stored
 // packs say about themselves: every pack is read whole, a new index is
 // written and the old index objects are deleted. It is the repair for a lost
@@ -750,7 +757,7 @@ func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResu
 // lists in it what the old one did, so a rebuild never loses a blob the old
 // index could locate, except for the blobs a pack that opens holds as well:
 // those are read from there.
-func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, error) {
+func (r *Repository) RebuildIndex(ctx context.Context, _ ...RebuildIndexOption) (*RebuildIndexResult, error) {
 	ctx, lock, err := r.acquire(ctx, true, accessRemove)
 	if err != nil {
 		return nil, err
@@ -760,10 +767,17 @@ func (r *Repository) RebuildIndex(ctx context.Context) (*RebuildIndexResult, err
 	return r.runRebuildIndex(ctx)
 }
 
+// exportConfig holds configuration for an Export call.
+type exportConfig struct{}
+
+// ExportOption configures an Export call. No option exists yet: the type is there so
+// that one can be added without changing the signature of Export.
+type ExportOption func(*exportConfig)
+
 // Export writes one snapshot to w as an uncompressed tar archive in the PAX
 // format, which carries each mtime to the nanosecond. snapshotID
 // is a full snapshot ID or a unique prefix.
-func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer) error {
+func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer, _ ...ExportOption) error {
 	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err
@@ -777,10 +791,19 @@ func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Wri
 	return r.runExport(ctx, id, w)
 }
 
-// Import reads a portable tar.gz archive from reader and re-indexes it.
+// importConfig holds configuration for an Import call.
+type importConfig struct{}
+
+// ImportOption configures an Import call. No option exists yet: the type is there so
+// that one can be added without changing the signature of Import.
+type ImportOption func(*importConfig)
+
+// Import reads an archive from reader and re-indexes it. The archive is a
+// plain tar as Export writes it, or that tar gzip-compressed; Import tells
+// the two apart by sniffing the first bytes.
 // It fails when the snapshot the archive names is already in the
 // repository, so an import never replaces a snapshot.
-func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, error) {
+func (r *Repository) Import(ctx context.Context, reader io.Reader, _ ...ImportOption) (*Snapshot, error) {
 	ctx, lock, err := r.acquire(ctx, false, accessWrite)
 	if err != nil {
 		return nil, err
@@ -794,9 +817,16 @@ func (r *Repository) Import(ctx context.Context, reader io.Reader) (*Snapshot, e
 	return manifestToSnapshot(m), nil
 }
 
+// verifyConfig holds configuration for a Verify call.
+type verifyConfig struct{}
+
+// VerifyOption configures a Verify call. No option exists yet: the type is there so
+// that one can be added without changing the signature of Verify.
+type VerifyOption func(*verifyConfig)
+
 // Verify checks one snapshot: manifest, tree and every chunk.
 // snapshotID is a full snapshot ID or a unique prefix.
-func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID) (*VerifyResult, error) {
+func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID, _ ...VerifyOption) (*VerifyResult, error) {
 	progress := r.observer(OperationVerify, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
@@ -869,12 +899,12 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	if err = cmp.Or(err, refused); err != nil {
 		return nil, err
 	}
-	result := &CheckResult{SnapshotsChecked: len(ids)}
+	result := &CheckResult{SnapshotsChecked: int64(len(ids))}
 	for _, name := range unreadable {
 		result.Warnings = append(
 			result.Warnings,
 			fmt.Sprintf(
-				"lock %s does not open and is ignored, Unlock with WithForce removes it unless a feature this build does not know refuses that",
+				"lock %s does not open and is ignored, Unlock with WithUnlockForce removes it unless a feature this build does not know refuses that",
 				name,
 			),
 		)

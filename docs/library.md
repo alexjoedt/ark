@@ -28,7 +28,7 @@ ark ships as three modules, so the Docker SDK stays out of programs that don't n
 
 | Module | Holds |
 |---|---|
-| `github.com/alexjoedt/ark` | the core package `ark`, the backends, `arkfs`, `arkprofile`, `arkfind`, `arkglob`, `arktest`, and `chunker` |
+| `github.com/alexjoedt/ark` | the core package `ark`, the backends, `arkfs`, `arkprofile`, `arkfind`, `arkglob`, and `arktest` |
 | `github.com/alexjoedt/ark/arkdocker` | Docker volumes |
 | `github.com/alexjoedt/ark/cmd/ark` | the `ark` binary, see [CLI](cli/index.md) |
 
@@ -258,7 +258,6 @@ no matter how large the snapshot is.
 |---|---|
 | **Core** | |
 | [`ark`](https://pkg.go.dev/github.com/alexjoedt/ark) | repositories, snapshots, backup, restore, forget, prune, verify, check, export, import, locks |
-| [`chunker`](https://pkg.go.dev/github.com/alexjoedt/ark/chunker) | FastCDC content-defined chunking |
 | **Backends** | |
 | [`arklocal`](https://pkg.go.dev/github.com/alexjoedt/ark/arklocal) | a local directory |
 | [`arksftp`](https://pkg.go.dev/github.com/alexjoedt/ark/arksftp) | a directory over SFTP |

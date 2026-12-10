@@ -155,7 +155,7 @@ func TestVerifyReadsEachPackRangeOnce(t *testing.T) {
 		b.reset()
 		fetches = nil
 		res, err := repo.Verify(ctx, snap.ID)
-		if err != nil || !res.OK || res.ChunksChecked != wantChunks {
+		if err != nil || !res.OK || res.ChunksChecked != int64(wantChunks) {
 			t.Fatalf("Verify = %+v, %v; want OK with %d chunks", res, err, wantChunks)
 		}
 		b.mu.Lock()
@@ -237,7 +237,7 @@ func TestVerifyBlamesExactlyTheChunksADamageCovers(t *testing.T) {
 				t.Errorf("Verify = OK %v, corrupt %v, missing %v; want not OK with exactly the corrupt chunks %v",
 					res.OK, res.CorruptChunks, res.MissingChunks, want)
 			}
-			if res.ChunksChecked != len(src.files)-len(want) {
+			if res.ChunksChecked != int64(len(src.files)-len(want)) {
 				t.Errorf("Verify checked %d chunks, want the %d intact ones",
 					res.ChunksChecked, len(src.files)-len(want))
 			}
@@ -272,7 +272,7 @@ func TestVerifyAsksForNoChunkBehindTheEndOfACutPack(t *testing.T) {
 		t.Fatalf("Verify: %v", err)
 	}
 	if len(res.CorruptChunks) != len(hit) || len(res.MissingChunks) != 0 ||
-		res.ChunksChecked != len(src.files)-len(hit) {
+		res.ChunksChecked != int64(len(src.files)-len(hit)) {
 		t.Errorf("Verify = %d corrupt, %d missing, %d checked; want the %d chunks behind the cut corrupt "+
 			"and the other %d checked", len(res.CorruptChunks), len(res.MissingChunks), res.ChunksChecked,
 			len(hit), len(src.files)-len(hit))
@@ -517,7 +517,7 @@ func TestRebuildIndexRestoresALostIndex(t *testing.T) {
 	if _, err := repo.RebuildIndex(ctx); !errors.Is(err, ark.ErrRepoLocked) {
 		t.Errorf("RebuildIndex beside a shared lock = %v, want ErrRepoLocked", err)
 	}
-	if _, err := repo.Unlock(ctx, ark.WithForce()); err != nil {
+	if _, err := repo.Unlock(ctx, ark.WithUnlockForce()); err != nil {
 		t.Fatalf("Unlock: %v", err)
 	}
 
@@ -525,7 +525,7 @@ func TestRebuildIndexRestoresALostIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RebuildIndex: %v", err)
 	}
-	if res.PacksIndexed != packs || res.BlobsIndexed != blobs || len(res.UnreadablePacks) != 0 {
+	if res.PacksIndexed != int64(packs) || res.BlobsIndexed != int64(blobs) || len(res.UnreadablePacks) != 0 {
 		t.Errorf("RebuildIndex = %+v, want %d packs with %d blobs and none unreadable", res, packs, blobs)
 	}
 	if check := mustCheck(t, repo); len(check.Errors) != 0 || len(check.Warnings) != 0 {
@@ -687,7 +687,7 @@ func TestRebuildIndexDropsADamagedCopyOfABlobStoredTwice(t *testing.T) {
 		t.Errorf("after the rebuild chunk %s still resolves to the damaged pack %s", broken, pack)
 	}
 	vr, err := repo.Verify(ctx, snap.ID)
-	if err != nil || !vr.OK || vr.ChunksChecked != len(src.files) {
+	if err != nil || !vr.OK || vr.ChunksChecked != int64(len(src.files)) {
 		t.Errorf("Verify after the rebuild = %+v, %v; want OK with all %d chunks read from the pack that opens",
 			vr, err, len(src.files))
 	}

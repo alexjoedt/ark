@@ -1,0 +1,71 @@
+func (*HookError) Error() string
+func (*HookError) Unwrap() error
+func (*Profile) BackupOptions() []ark.BackupOption
+func (*Profile) Filter() (ark.SnapshotFilter, error)
+func (*Profile) ForgetPolicy() ark.ForgetPolicy
+func (*Profile) Open(context.Context, ark.Password, ...ark.Option) (*ark.Repository, error)
+func (*Profile) Password() (ark.Password, error)
+func (*Profile) Source() (ark.Source, error)
+func (*Profile) Validate() error
+func (Hooks) Run(context.Context, HookEnv, func(context.Context) error) error
+func CheckFile(fs.FileInfo) error
+func Decode(io.Reader, any, string) error
+func Load(string) (*Profile, error)
+func ReadPasswordFile(string) (string, error)
+type Backup struct
+type Backup struct, Comment string `yaml:"comment"`
+type Backup struct, ExcludeCloudFiles bool `yaml:"exclude-cloud-files"`
+type Backup struct, ExcludeFiles []string `yaml:"exclude-file"        ark:"path"`
+type Backup struct, Excludes []string `yaml:"exclude"`
+type Backup struct, Host string `yaml:"host"`
+type Backup struct, Labels map[string]string `yaml:"label"`
+type Backup struct, NoStop bool `yaml:"no-stop"      conflicts:"path source"`
+type Backup struct, Path string `yaml:"path" ark:"path"`
+type Backup struct, Source string `yaml:"source"`
+type Backup struct, StopTimeout time.Duration `yaml:"stop-timeout" conflicts:"path source"`
+type Backup struct, Tags []string `yaml:"tag"`
+type Backup struct, Volume string `yaml:"volume" conflicts:"path exclude exclude-file exclude-cloud-files source"`
+type Backup struct, embedded Hooks `yaml:",inline"`
+type Forget struct
+type Forget struct, KeepDaily ark.KeepCount `yaml:"keep-daily"`
+type Forget struct, KeepHourly ark.KeepCount `yaml:"keep-hourly"`
+type Forget struct, KeepLast ark.KeepCount `yaml:"keep-last"`
+type Forget struct, KeepMonthly ark.KeepCount `yaml:"keep-monthly"`
+type Forget struct, KeepTags []string `yaml:"keep-tag"`
+type Forget struct, KeepWeekly ark.KeepCount `yaml:"keep-weekly"`
+type Forget struct, KeepWithin ark.Within `yaml:"keep-within"`
+type Forget struct, KeepWithinDaily ark.Within `yaml:"keep-within-daily"`
+type Forget struct, KeepWithinHourly ark.Within `yaml:"keep-within-hourly"`
+type Forget struct, KeepWithinMonthly ark.Within `yaml:"keep-within-monthly"`
+type Forget struct, KeepWithinWeekly ark.Within `yaml:"keep-within-weekly"`
+type Forget struct, KeepWithinYearly ark.Within `yaml:"keep-within-yearly"`
+type Forget struct, KeepYearly ark.KeepCount `yaml:"keep-yearly"`
+type Forget struct, Prune bool `yaml:"prune"`
+type Forget struct, embedded Hooks `yaml:",inline"`
+type HookEnv struct
+type HookEnv struct, Command string
+type HookEnv struct, Dir string
+type HookEnv struct, Output io.Writer
+type HookEnv struct, Profile string
+type HookEnv struct, Secrets []string
+type HookError struct
+type HookError struct, Err error
+type HookError struct, Name string
+type Hooks struct
+type Hooks struct, RunAfter string `yaml:"run-after"      ark:"raw"`
+type Hooks struct, RunAfterFail string `yaml:"run-after-fail" ark:"raw"`
+type Hooks struct, RunBefore string `yaml:"run-before"     ark:"raw"`
+type Hooks struct, RunFinally string `yaml:"run-finally"    ark:"raw"`
+type Profile struct
+type Profile struct, Backup Backup `yaml:"backup"`
+type Profile struct, Concurrency int `yaml:"concurrency"`
+type Profile struct, DockerHost string `yaml:"docker-host"`
+type Profile struct, Forget Forget `yaml:"forget"`
+type Profile struct, InsecureNoPassword bool `yaml:"insecure-no-password"`
+type Profile struct, LockWait time.Duration `yaml:"lock-wait"`
+type Profile struct, Name string `yaml:"-"`
+type Profile struct, PasswordEnv string `yaml:"password-env"`
+type Profile struct, PasswordFile string `yaml:"password-file"        ark:"path"`
+type Profile struct, Repo string `yaml:"repo"                 ark:"location"`
+var ErrInvalid = errors.New("arkprofile: invalid profile")
+var ErrNoPassword = errors.New("arkprofile: no password source")

@@ -232,7 +232,7 @@ func TestPruneRepacksUntilTheUnusedBytesFitTheBudget(t *testing.T) {
 	}
 	removed := len(chunkPack) + len(nodePack) - len(nowChunk) - len(nowNode)
 	want := ark.PruneResult{
-		BlobsRemoved: removed, BytesFreed: freed - moved, PacksDeleted: deleted,
+		BlobsRemoved: int64(removed), BytesFreed: freed - moved, PacksDeleted: int64(deleted),
 		BytesRepacked: moved, BytesUnused: deadLen,
 	}
 	if *res != want || moved == 0 || deleted != 3 || removed != 14 {

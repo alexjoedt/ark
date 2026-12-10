@@ -545,9 +545,9 @@ func (r *Repository) runRebuildIndex(ctx context.Context) (*RebuildIndexResult, 
 		}
 		packs = append(packs, withoutCopies(old.listed(keep), packs)...)
 
-		result.PacksIndexed += len(packs)
+		result.PacksIndexed += int64(len(packs))
 		for _, p := range packs {
-			result.BlobsIndexed += len(p.entries)
+			result.BlobsIndexed += int64(len(p.entries))
 		}
 		result.UnreadablePacks = append(result.UnreadablePacks, unreadable...)
 		sets = append(sets, indexSet{
@@ -637,7 +637,7 @@ func (p *prunePlan) sweep(
 		}
 		if remove {
 			result.PacksDeleted++
-			result.BlobsRemoved += blobs
+			result.BlobsRemoved += int64(blobs)
 			result.BytesFreed += info.Size - copied
 		}
 		scanned()

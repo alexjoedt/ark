@@ -24,7 +24,7 @@ type docVector struct {
 // docs/format.md.
 func docVectors(t *testing.T) []docVector {
 	t.Helper()
-	data, err := os.ReadFile("../docs/format.md")
+	data, err := os.ReadFile("../../docs/format.md")
 	if err != nil {
 		t.Fatalf("read docs/format.md: %v", err)
 	}
