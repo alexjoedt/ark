@@ -157,8 +157,9 @@ The complete program is
   snapshot stores its mode, owner, `ModTime` and `Xattrs`. A source that yields none, as
   `ark.NewStreamSource` does, leaves the snapshot without a root entry; nothing is made up for it.
   A root that isn't a directory, or a second one, fails the backup.
-- **The open function.** Pass `nil` for everything but a regular file. For a regular file, the
-  function yields at most `Size` bytes and does no work until it's called.
+- **The open function.** Pass `nil` for everything but a regular file and an entry you report as
+  unreadable. For a regular file, the function yields at most `Size` bytes and does no work until
+  it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the
   file unchanged. The core closes the reader.
 - **A file that changed.** When open finds another file under the name, or none, return an error
@@ -169,6 +170,15 @@ The complete program is
   `SnapshotStats.Warnings`. Any other open or `Close` error fails the backup. A failed `Read` fails
   it too, unless the `Close` that follows returns an error wrapping `ark.ErrEntryChanged`: the entry
   then keeps what the backup stored before the failure.
+- **An entry you aren't allowed to read.** For a regular file, return an error from open that
+  wraps `ark.ErrEntryUnreadable` and the cause. For any other entry, such as a directory you can't
+  list or a name you can't stat, call the callback with the path, the fields you know, and an open
+  function that returns that error. The core calls it once to take the error. Either way the
+  backup leaves the entry out, with every hardlink that names it, and records a warning. Name each
+  path once, as an entry or as unreadable, and yield nothing below an unreadable directory: probe
+  a directory before you yield it. Use the error only for a refusal that belongs to the one entry,
+  such as a missing permission. Return an I/O error as it is, so the backup fails instead of
+  storing a snapshot with holes.
 - **Cancellation.** `Walk` stops with the context's error when the context is cancelled.
 - **Modification time.** A zero `ModTime` means unknown. Such a file never counts as unchanged and
   is read on every backup. Set `ModTime`, and `ChangeTime` and `Inode` where the medium has them,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"syscall"
@@ -100,6 +101,8 @@ func openWalked(ctx context.Context, path string, walked os.FileInfo) (*os.File,
 		return nil, changed("it is gone")
 	case errors.Is(err, unix.ENXIO):
 		return nil, changed("it is no longer a regular file")
+	case errors.Is(err, fs.ErrPermission):
+		return nil, leftOutError("open", path, err)
 	case err != nil:
 		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
 	}

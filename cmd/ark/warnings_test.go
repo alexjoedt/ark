@@ -230,3 +230,82 @@ func TestBackupBesideADamagedParentTree(t *testing.T) {
 		t.Errorf("check after the repair: exit %d, %s", code, out)
 	}
 }
+
+// TestBackupSkipsUnreadableEntries: a file and a directory the user may not
+// read leave the snapshot, each with one warning on stderr; the result still
+// goes to stdout with the count, the exit code is 7 and inspect shows the
+// count. A root that cannot be listed fails with exit 1 and stores nothing.
+func TestBackupSkipsUnreadableEntries(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-000 file and lists a mode-000 directory")
+	}
+	repo := initRepo(t)
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "locked"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "x", "locked/c"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"x", "locked"} {
+		if err := os.Chmod(filepath.Join(src, name), 0); err != nil {
+			t.Fatal(err)
+		}
+		// TempDir cannot remove what it cannot list.
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(src, name), 0o700) })
+	}
+
+	code, stdout, stderr := runCaptureAll(t, "--json", "-r", repo, "backup", src)
+	var snap struct {
+		ID    string `json:"id"`
+		Stats struct {
+			Files    int `json:"total_files"`
+			Warnings int `json:"warnings"`
+		} `json:"stats"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &snap); err != nil {
+		t.Fatalf("backup --json: exit %d, stdout %q is no result: %v; stderr %q", code, stdout, err, stderr)
+	}
+	if code != exitcode.Incomplete || snap.Stats.Files != 1 || snap.Stats.Warnings != 2 || len(snap.Warnings) != 2 {
+		t.Errorf("backup --json: exit %d, result %+v; want exit 7, 1 file, 2 warnings", code, snap)
+	}
+	for _, name := range []string{"locked", "x"} {
+		if strings.Count(stderr, "warning: "+name+": ") != 1 || !strings.Contains(stderr, "entry unreadable") {
+			t.Errorf("stderr %q, want one warning naming %s as unreadable", stderr, name)
+		}
+	}
+
+	if code, stdout, _ := runCaptureAll(t, "-r", repo, "ls", snap.ID); code != 0 || stdout != "a\n" {
+		t.Errorf("ls: exit %d, stdout %q, want only a", code, stdout)
+	}
+	if code, stdout, _ := runCaptureAll(t, "-r", repo, "inspect", snap.ID); code != 0 ||
+		!strings.Contains(stdout, "(2 warnings)") {
+		t.Errorf("inspect: exit %d, stdout %q, want (2 warnings)", code, stdout)
+	}
+
+	// Without --json the exit code is the same.
+	if code, _, _ := runCaptureAll(t, "-r", repo, "backup", src); code != exitcode.Incomplete {
+		t.Errorf("backup: exit %d, want 7", code)
+	}
+
+	if err := os.Chmod(src, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(src, 0o700) })
+	code, stdout, stderr = runCaptureAll(t, "--json", "-r", repo, "backup", src)
+	if code != 1 || !strings.Contains(stdout, `"error"`) {
+		t.Errorf(
+			"backup of an unreadable root: exit %d, stdout %q, stderr %q; want exit 1 and an error",
+			code,
+			stdout,
+			stderr,
+		)
+	}
+	if code, stdout, _ := runCaptureAll(t, "--json", "-r", repo, "snapshots"); code != 0 ||
+		strings.Count(stdout, `"id"`) != 2 {
+		t.Errorf("snapshots: exit %d, stdout %q, want the two snapshots from before", code, stdout)
+	}
+}

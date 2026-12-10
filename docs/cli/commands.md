@@ -116,6 +116,29 @@ Provider entry.
 Differences from restic: no `!` negation, no `$VAR` expansion in exclude files (`$` stays literal),
 and `/` anchors at the backed-up directory instead of the file system root.
 
+### Unreadable files
+
+A file or directory that the user who runs ark isn't allowed to read doesn't fail the backup. ark
+leaves it out, stores everything else, and exits 7.
+
+- A file that can't be opened is left out, with every hardlink to it.
+- A directory that can't be listed is left out with everything below it.
+- A directory that can be listed but not searched, mode `0600` for example, is stored without
+  its entries. Each entry gets a warning of its own.
+- A name that disappears between the listing of its directory and the read is left out as
+  changed.
+
+Each entry gets one `warning: <path>: <reason>` line on stderr, also with `--json` and `--quiet`.
+The snapshot stores the count: `--json` has it in `stats.warnings` and the lines in `warnings`,
+and `ark inspect` shows it later. The paths themselves aren't stored, so keep the output of the
+run if you need them.
+
+Only a missing permission is skipped. Any other read error, an I/O error for example, fails the
+backup with exit 1 and stores no snapshot, and so does a `<path>` that can't be listed itself. A
+path that matches an exclude pattern is never looked at and gets no warning. A file that the
+parent snapshot already holds unchanged isn't opened, so it stays in the snapshot without a
+warning.
+
 ### Summary
 
 ```
@@ -128,7 +151,7 @@ and `/` anchors at the backed-up directory instead of the file system root.
 | Line | Meaning |
 |---|---|
 | `snapshot` | the short ID of the new snapshot |
-| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent, skipped or warned of (entries that changed while the backup ran) |
+| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent, skipped or warned of (entries that changed while the backup ran or that it couldn't read) |
 | `size` | the bytes of every regular file in the tree, a file under several names counted once; unchanged files count too |
 | `new` | the raw size of the distinct chunks this run wrote |
 | `stored as` | what those chunks take in the repository, compressed and encrypted |

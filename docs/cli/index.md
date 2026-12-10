@@ -199,7 +199,7 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | 4 | `not_found`, `ambiguous_id` | snapshot not found, or an ID prefix matches several |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
-| 7 | `incomplete` | `backup` stored a snapshot, but entries changed while it ran, see below |
+| 7 | `incomplete` | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran, see below |
 
 Exit 2 covers:
 
@@ -221,7 +221,9 @@ Exit 5 covers:
 - a `backup` found its parent's tree damaged, before it stored anything
 
 Exit 7 is for `backup` only: the snapshot is stored, and a file that changed while it was read,
-or was swapped before it was opened, is left out or stored as far as it was read. A backup also
+or was swapped before it was opened, is left out or stored as far as it was read. A file or
+directory that the user who runs ark isn't allowed to read is left out too, see
+[Unreadable files](commands.md#unreadable-files). A backup also
 exits 7 when it takes no files from a parent: none was found because a manifest was refused or
 unreadable, the parent belongs to another source, or the parent's tree didn't load. A parent
 whose tree pack is damaged exits 5 instead, see

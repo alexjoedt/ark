@@ -55,7 +55,8 @@
 // target comes before the FileTypeHardlink entries naming it. Walk should stop
 // with ctx's error when ctx is cancelled.
 //
-// The open func passed to fn is nil for everything but a regular file. For a
+// The open func passed to fn is nil for everything but a regular file and an
+// entry the source could not read. For a
 // regular file it yields at most entry.Size bytes and does no work until it
 // is called. The core calls it at most once, never when the parent snapshot
 // already holds the file unchanged, and closes the reader it returns. A
@@ -70,6 +71,14 @@
 // without its ModTime, so the next backup reads the file again. Each such
 // entry is a warning in Snapshot.Warnings and counts in SnapshotStats.Warnings;
 // every other open, Read or Close error fails the backup.
+//
+// An entry the source is not allowed to read is left out the same way. The
+// open of such a regular file returns an error wrapping ErrEntryUnreadable
+// and the cause. For any other entry, a directory it may not list or a name
+// it may not stat, the source calls fn with the path and an open that returns
+// that error, and yields nothing below it. Each path comes once, as an entry
+// or as unreadable. A failure that is not about one entry, an I/O error for
+// one, is returned as it is and fails the backup.
 //
 // A source whose opens may run after fn returned, on any goroutine and
 // concurrently, also implements ConcurrentSource with ConcurrentOpen

@@ -340,9 +340,12 @@ func (entrySource) Meta() ark.SourceMeta {
 
 func (s entrySource) Walk(_ context.Context, fn ark.WalkFunc) error {
 	for _, e := range s.entries {
-		open := func() (io.ReadCloser, error) {
-			*s.opened++
-			return io.NopCloser(strings.NewReader(strings.Repeat("x", int(e.Size)))), nil
+		var open func() (io.ReadCloser, error)
+		if e.Type == ark.FileTypeRegular {
+			open = func() (io.ReadCloser, error) {
+				*s.opened++
+				return io.NopCloser(strings.NewReader(strings.Repeat("x", int(e.Size)))), nil
+			}
 		}
 		if err := fn(e, open); err != nil {
 			return err

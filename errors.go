@@ -60,6 +60,17 @@ var (
 	// failure.
 	ErrEntryChanged = errors.New("ark: entry changed during backup")
 
+	// ErrEntryUnreadable is wrapped by a Source for an entry it is not
+	// allowed to read, together with the error that says why. From the open
+	// func of a regular file it means the file cannot be opened; a Source
+	// reports any other entry it cannot read, or one whose type it could
+	// not learn, by passing an open func that returns it (see WalkFunc). The
+	// backup drops the entry and every hardlink naming it, lists it in
+	// Snapshot.Warnings and counts it in SnapshotStats.Warnings. A Source
+	// uses it for a refusal that belongs to the one entry, such as a
+	// missing permission, never for a failure of the medium.
+	ErrEntryUnreadable = errors.New("ark: entry unreadable")
+
 	// ErrCorruptManifest is returned when a snapshot manifest does not
 	// authenticate: it was changed, truncated or moved from another snapshot.
 	// Snapshots, Prune and a Forget policy fail while one exists; remove it

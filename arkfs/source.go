@@ -23,13 +23,16 @@ package arkfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkglob"
@@ -197,7 +200,30 @@ func (s *fileSource) ConcurrentOpen() bool { return true }
 // detection, but stops at the lstat: no xattrs, no readlink, no open. Each
 // walk keeps its own state, so it runs beside a Walk.
 func (s *fileSource) Rewalk(ctx context.Context, fn func(ark.FileInfo) error) error {
-	return s.walk(ctx, func(_ string, _ os.FileInfo, e ark.FileInfo) error { return fn(e) })
+	return s.walk(ctx, func(_ string, _ os.FileInfo, e ark.FileInfo) error { return fn(e) }, nil)
+}
+
+// leftOutError wraps err, which op returned for the entry at path, with the
+// sentinel that makes a backup leave the entry out with a warning:
+// ark.ErrEntryUnreadable when the entry may not be read (EACCES, EPERM),
+// ark.ErrEntryChanged when it is gone (ENOENT, ENOTDIR). It returns nil for
+// every other error, a nil one included: such an error is no property of the
+// one entry and fails the backup.
+func leftOutError(op, path string, err error) error {
+	var reason error
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		reason = ark.ErrEntryUnreadable
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		reason = ark.ErrEntryChanged
+	default:
+		return nil
+	}
+	// The message names the path once.
+	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return fmt.Errorf("arkfs: %s %s: %w: %w", op, path, err, reason)
 }
 
 var (
@@ -224,6 +250,18 @@ var (
 // when its reader is closed, or that cannot be examined then, is stored as far
 // as it was read, with a warning. The ctime of a file the walk saw dataless is
 // not compared: the read downloads it, which is no change to its content.
+//
+// An entry below the root that the walk is not allowed to read is reported
+// with an open that returns an error wrapping ark.ErrEntryUnreadable, so the
+// backup leaves it out with a warning: a file that cannot be opened, a
+// directory that cannot be opened for listing, with everything below it, a
+// symlink that cannot be read, and each name in a directory that lists but
+// cannot be searched. Only EACCES and EPERM count. A name that is gone when
+// the walk comes to its lstat is reported the same way with
+// ark.ErrEntryChanged. Every other error fails the walk, and so does a root
+// that cannot be listed, or a directory that loses its permission between its
+// open and its listing. An excluded path is never looked at. Rewalk passes
+// over what it cannot stat or list.
 // Extended attributes are read from the name itself, never
 // through a symlink under that name.
 //
@@ -232,15 +270,38 @@ var (
 // is followed: the walk then lists the files behind the link, and the
 // attribute read of an entry goes there too. Neither is detected.
 func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
+	// leave reports an entry the walk cannot read, in place of yielding it.
+	leave := func(entry ark.FileInfo, reason error) error {
+		return fn(entry, func() (io.ReadCloser, error) { return nil, reason })
+	}
 	return s.walk(ctx, func(path string, fi os.FileInfo, entry ark.FileInfo) error {
 		var err error
 		switch entry.Type {
 		case ark.FileTypeSymlink:
 			if entry.LinkDest, err = os.Readlink(path); err != nil {
+				if reason := leftOutError("readlink", path, err); reason != nil {
+					return leave(entry, reason)
+				}
 				return fmt.Errorf("arkfs: readlink %s: %w", path, err)
 			}
 			return fn(entry, nil)
 		case ark.FileTypeDirectory:
+			// A path is named once, as an entry or as unreadable, so a
+			// directory is opened before it is yielded: the walk lists it
+			// only afterwards. The root has to be listed in any case.
+			if entry.Path != "." {
+				d, err := os.Open(path)
+				if reason := leftOutError("open", path, err); reason != nil {
+					if err := leave(entry, reason); err != nil {
+						return err
+					}
+					return filepath.SkipDir
+				}
+				if err != nil {
+					return fmt.Errorf("arkfs: open %s: %w", path, err)
+				}
+				_ = d.Close()
+			}
 			if entry.Xattrs, err = readXattrs(path); err != nil {
 				return err
 			}
@@ -273,7 +334,7 @@ func (s *fileSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
 				dataless: s.dataless != nil && s.dataless(fi),
 			}, nil
 		})
-	})
+	}, leave)
 }
 
 // walkedFile is the reader of one regular file. Its Close compares the open
@@ -304,11 +365,24 @@ func (w *walkedFile) Close() error {
 // walk visits the entries Walk yields, under the excludes and with hardlink
 // detection, and passes each with only the fields its lstat gives. Every read
 // past the lstat belongs in Walk, so Rewalk never pays for it.
-func (s *fileSource) walk(ctx context.Context, fn func(path string, fi os.FileInfo, entry ark.FileInfo) error) error {
+//
+// An entry below the root whose lstat fails because it may not be read or is
+// gone (leftOutError) goes to leave with its path alone, and a directory
+// among them is not entered. Rewalk passes no leave: it passes over such an
+// entry, and over a directory it cannot list, without a word. Walk fails on
+// that directory, which it opened and yielded before.
+func (s *fileSource) walk(
+	ctx context.Context,
+	fn func(path string, fi os.FileInfo, entry ark.FileInfo) error,
+	leave func(entry ark.FileInfo, reason error) error,
+) error {
 	linked := make(map[inodeKey]string)
 
 	return filepath.WalkDir(s.root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if leave == nil && path != s.root && leftOutError("list", path, walkErr) != nil {
+				return filepath.SkipDir
+			}
 			return fmt.Errorf("arkfs: walk error at %s: %w", path, walkErr)
 		}
 
@@ -330,21 +404,29 @@ func (s *fileSource) walk(ctx context.Context, fn func(path string, fi os.FileIn
 		var fi os.FileInfo
 		var skip bool
 		if rel != "." {
-			if fi, skip, err = s.leftOut(rel, d); err != nil {
+			fi, skip, err = s.leftOut(rel, d)
+		}
+		if err == nil && !skip && fi == nil {
+			// An lstat: WalkDir does not follow symlinks.
+			fi, err = d.Info()
+		}
+		if err != nil {
+			reason := leftOutError("lstat", path, err)
+			if reason == nil || rel == "." {
 				return fmt.Errorf("arkfs: info %s: %w", path, err)
 			}
+			if leave != nil {
+				if err := leave(ark.FileInfo{Path: rel}, reason); err != nil {
+					return err
+				}
+			}
+			skip = true
 		}
 		if skip {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
-		}
-		if fi == nil {
-			// An lstat: WalkDir does not follow symlinks.
-			if fi, err = d.Info(); err != nil {
-				return fmt.Errorf("arkfs: info %s: %w", path, err)
-			}
 		}
 
 		uid, gid := fileOwner(fi)

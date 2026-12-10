@@ -183,13 +183,16 @@ func read(t *testing.T, newSource func(t *testing.T, location string) ark.Source
 }
 
 // readEntry opens and reads what a Source handed out, checking the contract
-// that only regular files get an open func.
+// that only regular files get an open func. A Source may pass one for another
+// entry only to report that it could not read it (ark.ErrEntryUnreadable);
+// the suite's trees hold no such entry.
 func readEntry(t *testing.T, info ark.FileInfo, open func() (io.ReadCloser, error)) (string, error) {
 	t.Helper()
 
 	if info.Type != ark.FileTypeRegular {
 		if open != nil {
-			t.Errorf("Source yielded an open func for %s, which is a %s", info.Path, info.Type)
+			t.Errorf("Source yielded an open func for %s, a %s the suite can read: open is nil for "+
+				"everything but a regular file and an entry reported as unreadable", info.Path, info.Type)
 		}
 		return "", nil
 	}

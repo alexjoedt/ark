@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Drives the built binary against a temp local repository and checks the
 # exit codes ark promises: 2 usage, 3 locked, 4 not found, 5 verify failed,
-# 6 wrong password; SIGHUP and a closed output pipe exit 1 and release the
+# 6 wrong password, 7 incomplete; SIGHUP and a closed output pipe exit 1 and release the
 # lock.
 # Each case runs twice, plain and with --json, where stdout must carry the
 # error shape with the matching code; verify, check and repair index report
@@ -67,6 +67,18 @@ expect 6 "$wrong_password" --password-file "$tmp/wrong" -r "$repo" snapshots
 expect 2 "$usage" --insecure-no-password -r "$repo" snapshots
 expect 2 "$usage" -r "$repo" repair
 expect 2 "$usage" -r "$repo" repair indx
+
+# a file the user may not read is left out with a warning: the snapshot is
+# stored and the exit code is 7; root reads the file, so it has no such case
+if [ "$(id -u)" != 0 ]; then
+	mkdir "$tmp/src7"
+	printf 'hello' > "$tmp/src7/a.txt"
+	printf 'secret' > "$tmp/src7/locked.txt"
+	chmod 000 "$tmp/src7/locked.txt"
+	"$ark" -r "$tmp/repo7" init > /dev/null
+	expect 7 "j['stats']['total_files'] == 1 and j['stats']['warnings'] == 1 and len(j['warnings']) == 1" \
+		-r "$tmp/repo7" backup "$tmp/src7"
+fi
 
 # an import stalled on an empty fifo holds a shared lock, prune needs the
 # exclusive one; locks are sealed, so a live process has to hold it

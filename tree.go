@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -179,6 +180,33 @@ func checkEntryPath(p string) error {
 		return fmt.Errorf("the source yielded the path %q, which is not a clean relative path", p)
 	}
 	return nil
+}
+
+// unreadable records the path of an entry the source reported through open
+// instead of yielding it, and returns the error that open gives: one wrapping
+// ErrEntryUnreadable or ErrEntryChanged. Anything else open returns, a reader
+// included, fails the backup, and so does the root or a path named before:
+// such an entry is not stored, so a source cannot take one back.
+func (s sourcePaths) unreadable(p string, open func() (io.ReadCloser, error)) (reason, err error) {
+	if err := checkEntryPath(p); err != nil {
+		return nil, err
+	}
+	norm := normEntryPath(p)
+	if _, ok := s[norm]; ok || norm == "" {
+		return nil, fmt.Errorf("the source reported %q as unreadable, which is its root or a path it yielded before", p)
+	}
+	s[norm] = sourceEntry{typ: FileTypeUnsupported}
+	rc, err := open()
+	switch {
+	case dropReason(err) != nil:
+		return err, nil
+	case err != nil:
+		return nil, fmt.Errorf("failed to read %s: %w", p, err)
+	}
+	if rc != nil {
+		_ = rc.Close()
+	}
+	return nil, fmt.Errorf("the source yielded a reader for %q, which is not a regular file", p)
 }
 
 // add records fi and returns the entry to store for it. A hardlink comes back

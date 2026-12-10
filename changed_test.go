@@ -20,7 +20,8 @@ import (
 )
 
 // changeSource yields its entries in order. A regular file's open fails with
-// openErr when set; its reader fails with readErr after the content and its
+// openErr when set, and any other entry with an openErr gets an open that
+// returns it; its reader fails with readErr after the content and its
 // Close returns closeErr.
 type changeSource struct {
 	concurrent bool
@@ -51,7 +52,7 @@ func (s *changeSource) ConcurrentOpen() bool { return s.concurrent }
 func (s *changeSource) Walk(_ context.Context, fn ark.WalkFunc) error {
 	for _, e := range s.entries {
 		var open func() (io.ReadCloser, error)
-		if e.info.Type == ark.FileTypeRegular {
+		if e.info.Type == ark.FileTypeRegular || e.openErr != nil {
 			open = func() (io.ReadCloser, error) {
 				if e.openErr != nil {
 					return nil, e.openErr
