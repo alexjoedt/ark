@@ -1,0 +1,9 @@
+func Backup(context.Context, *ark.Repository, string, ...ark.BackupOption) (*ark.Snapshot, error)
+func NewSink(string) (ark.Sink, error)
+func NewSource(string, ...SourceOption) (ark.Source, error)
+func Restore(context.Context, *ark.Repository, ark.SnapshotID, string, ...ark.RestoreOption) (*ark.RestoreResult, error)
+func WithExclude(...string) SourceOption
+func WithExcludeCloudFiles() SourceOption
+func WithExcludeFile(string) SourceOption
+func WithName(string) SourceOption
+type SourceOption func(*fileSource) error

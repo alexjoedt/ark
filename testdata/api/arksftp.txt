@@ -1,0 +1,25 @@
+const EnvKeyPassphrase = "ARK_SFTP_KEY_PASSPHRASE"
+const EnvPassword = "ARK_SFTP_PASSWORD"
+func (*Backend) Close() error
+func (*Backend) Delete(context.Context, ark.Handle) error
+func (*Backend) Empty(context.Context) (bool, error)
+func (*Backend) Exists(context.Context, ark.Handle) (bool, error)
+func (*Backend) Get(context.Context, ark.Handle) (io.ReadCloser, error)
+func (*Backend) GetRange(context.Context, ark.Handle, int64, int64) ([]byte, error)
+func (*Backend) List(context.Context, ark.HandleType, func(ark.BlobInfo) error) error
+func (*Backend) ListAside(context.Context, func(string) error) error
+func (*Backend) Put(context.Context, ark.Handle, io.Reader) error
+func (*Backend) RemoveTemp(context.Context) error
+func (*Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error)
+func (*Backend) Sync(context.Context) error
+func New(context.Context, Config) (*Backend, error)
+type Backend struct
+type Config struct
+type Config struct, Host string
+type Config struct, IdentityFile string
+type Config struct, InsecureIgnoreHostKey bool
+type Config struct, KnownHostsFile string
+type Config struct, Path string
+type Config struct, Port int
+type Config struct, Timeout time.Duration
+type Config struct, User string

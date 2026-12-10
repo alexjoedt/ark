@@ -1,0 +1,3 @@
+func (*Matcher) Match(string) bool
+func New(...string) (*Matcher, error)
+type Matcher struct

@@ -1,0 +1,4 @@
+func Find(context.Context, *ark.Repository, ark.SnapshotFilter, []string, func(Match) error) error
+type Match struct
+type Match struct, File ark.FileInfo
+type Match struct, Snapshot *ark.Snapshot

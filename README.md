@@ -103,6 +103,7 @@ Four modules in one workspace: the root, `arkdocker/`, `cmd/ark/` and the untagg
 ```bash
 task test    # go test across the workspace, then go mod verify
 task modules # build and tidy-check the root module outside the workspace, as CI does
+task api     # check the exported API against testdata/api; ARK_UPDATE_GOLDEN=1 regenerates it
 task vet
 task lint    # golangci-lint in each tagged module
 task build   # builds bin/ark

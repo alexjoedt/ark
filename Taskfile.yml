@@ -61,6 +61,11 @@ tasks:
     cmds:
       - go test . ./internal/chunker
 
+  api:
+    desc: Check the exported API of every importable package against testdata/api (ARK_UPDATE_GOLDEN=1 regenerates it)
+    cmds:
+      - go test -count=1 -run TestAPIListing .
+
   bench:
     desc: Chunker, object codec, backup and restore benchmarks; compare runs with benchstat
     cmds:
