@@ -35,7 +35,7 @@ type engineConfig struct {
 }
 
 // Engine orchestrates Docker container lifecycle and delegates actual
-// backup/restore operations to a pkg/ark Repository.
+// backup/restore operations to an [ark.Repository].
 type Engine struct {
 	repo   *ark.Repository
 	docker *Client

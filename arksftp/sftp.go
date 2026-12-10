@@ -379,7 +379,7 @@ func (b *Backend) do(ctx context.Context, call func() error) error {
 
 // Close closes the SFTP client and the underlying SSH connection. The client
 // waits for the server to end the session; on a link that stopped answering
-// that wait ends after closeWait, when the connection closes under it. A
+// that wait ends after 2 s, when the connection closes under it. A
 // backend whose connection the keepalive gave up closes without an error:
 // every call has reported the loss.
 func (b *Backend) Close() error {
@@ -1250,7 +1250,8 @@ var _ ark.Leftovers = (*Backend)(nil)
 
 // RemoveTemp deletes every temporary file a Put left in a namespace or a
 // shard dir, except in the locks namespace (see [ark.Leftovers]), and every
-// temporary directory mkdirRepo left in the root or a namespace dir. An entry
+// temporary directory that creating a private repository directory left in
+// the root or a namespace dir. An entry
 // the server refuses to remove, such as another user's in a shared repository
 // or a directory that is not empty, is logged and kept.
 func (b *Backend) RemoveTemp(ctx context.Context) error {

@@ -32,6 +32,7 @@ package ark
 //     BytesDone = bytes of the packs read so far and no total
 type Phase string
 
+// The phases an event can carry.
 const (
 	PhaseScan     Phase = "scan"     // walking the source
 	PhaseStore    Phase = "store"    // chunking and writing; prune: copying into new packs
@@ -46,6 +47,7 @@ const (
 // are stable identifiers, like Phase.
 type Operation string
 
+// The operations an event can carry.
 const (
 	OperationBackup  Operation = "backup"
 	OperationRestore Operation = "restore"

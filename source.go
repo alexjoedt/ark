@@ -8,9 +8,9 @@ import (
 )
 
 // SourceType tags a snapshot with its origin.
-// Core defines only SourceTypeFile. Plugin packages (e.g. pkg/arkdocker)
-// define their own SourceType constants; the string value is stored in the
-// snapshot manifest and compared at restore time.
+// The core defines SourceTypeFile and SourceTypeStream. Other packages, such
+// as arkdocker, define their own SourceType constants; the string value is
+// stored in the snapshot manifest and compared at restore time.
 type SourceType string
 
 // SourceTypeFile identifies a local filesystem backup.

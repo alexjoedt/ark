@@ -36,7 +36,10 @@ type HookError struct {
 	Err  error
 }
 
+// Error returns the hook name followed by the hook's error.
 func (e *HookError) Error() string { return e.Name + ": " + e.Err.Error() }
+
+// Unwrap returns the hook's error.
 func (e *HookError) Unwrap() error { return e.Err }
 
 // Run calls fn between the hooks. It runs run-before, then fn, then

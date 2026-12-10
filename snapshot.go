@@ -68,8 +68,7 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // StoredSize is what they take in packs after compression and encryption.
 // Neither includes the snapshot's tree objects.
 //
-// Every counter is an int64, as a manifest stores it. The counters were ints,
-// which hold no count above 2147483647 where int has 32 bits.
+// Every counter is an int64, as a manifest stores it.
 type SnapshotStats struct { //nolint:recvcheck // value MarshalJSON, pointer UnmarshalJSON: exported API
 	FileCount          int64         `json:"total_files"`
 	DirCount           int64         `json:"total_dirs"`
@@ -125,9 +124,8 @@ type SnapshotFilter struct {
 	Before time.Time
 
 	// After includes only snapshots created at or after this time
-	// (inclusive). Until the fix that matched this documentation it was
-	// exclusive: a caller that polls with the last seen CreatedAt as a cursor
-	// gets that snapshot again and skips it by ID.
+	// (inclusive). A caller that polls with the last seen CreatedAt as a
+	// cursor gets that snapshot again and skips it by ID.
 	After time.Time
 }
 

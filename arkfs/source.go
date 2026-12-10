@@ -1,5 +1,5 @@
 // Package arkfs implements ark.Source and ark.Sink for local filesystem
-// directories. It is the filesystem counterpart to pkg/arkdocker.
+// directories. It is the filesystem counterpart to arkdocker.
 //
 // Usage with the path convenience functions:
 //

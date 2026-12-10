@@ -798,7 +798,9 @@ type importConfig struct{}
 // that one can be added without changing the signature of Import.
 type ImportOption func(*importConfig)
 
-// Import reads a portable tar.gz archive from reader and re-indexes it.
+// Import reads an archive from reader and re-indexes it. The archive is a
+// plain tar as Export writes it, or that tar gzip-compressed; Import tells
+// the two apart by sniffing the first bytes.
 // It fails when the snapshot the archive names is already in the
 // repository, so an import never replaces a snapshot.
 func (r *Repository) Import(ctx context.Context, reader io.Reader, _ ...ImportOption) (*Snapshot, error) {

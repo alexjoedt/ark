@@ -97,8 +97,7 @@ type lockObject struct {
 
 // LockInfo describes one lock object in the repository.
 //
-// PID is the stored process ID, 0 to 4294967295. It was an int, which holds
-// no ID above 2147483647 where int has 32 bits.
+// PID is the stored process ID, 0 to 4294967295.
 type LockInfo struct {
 	ID        string
 	Time      time.Time
