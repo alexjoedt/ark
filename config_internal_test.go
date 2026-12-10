@@ -608,7 +608,9 @@ func TestALockReadsTheFeaturesObject(t *testing.T) {
 	}
 	defer repo.Close()
 
-	content := make([]byte, 4<<20)
+	// Past the largest chunk, so the backup stores at least two chunks
+	// whatever gear seed Init drew.
+	content := make([]byte, chunker.DefaultMaxChunk+1<<20)
 	rng := rand.NewChaCha8([32]byte{1})
 	_, _ = rng.Read(content)
 	var snap *Snapshot
