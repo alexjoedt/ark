@@ -253,3 +253,16 @@ func TestUnownedReturnsAFailedStat(t *testing.T) {
 		t.Errorf("unowned = %v, want the stat error", err)
 	}
 }
+
+// TestAFailedChownDropsSetuidAndSetgid: setuid and setgid name the owner, so a
+// file whose chown failed loses them and keeps the sticky bit and the
+// permission bits. This is confirmed and frozen with the CLI contract.
+func TestAFailedChownDropsSetuidAndSetgid(t *testing.T) {
+	mode := os.ModeSetuid | os.ModeSetgid | os.ModeSticky | 0o755
+	if got, want := ownedMode(unix.EPERM, mode), os.ModeSticky|0o755; got != want {
+		t.Errorf("failed chown: mode %v, want %v", got, want)
+	}
+	if got := ownedMode(nil, mode); got != mode {
+		t.Errorf("chown succeeded: mode %v, want %v", got, mode)
+	}
+}

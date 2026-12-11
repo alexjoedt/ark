@@ -377,6 +377,8 @@ func TestTreeNodeRefusesEveryFlagBitOfALaterBuild(t *testing.T) {
 	}
 }
 
+// The rows for the names "." and ".." are confirmed and frozen with the CLI
+// contract: the node codec refuses them.
 func TestTreeNodeDecodeRefuses(t *testing.T) {
 	t.Parallel()
 	for _, tc := range nodeRefusals() {
@@ -455,6 +457,8 @@ func TestTreeNodeHasOneEncoding(t *testing.T) {
 	}
 }
 
+// The cases for the names "." and ".." are confirmed and frozen with the CLI
+// contract: the node codec refuses them.
 func TestTreeNodeEncodeRefuses(t *testing.T) {
 	t.Parallel()
 	file := func(change func(e *treeEntry)) *treeNode {

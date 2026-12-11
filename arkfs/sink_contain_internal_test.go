@@ -506,3 +506,45 @@ func mustStat(t *testing.T, path string) os.FileInfo {
 	}
 	return fi
 }
+
+// TestSinkOwnsTheRootOnlyWhenItsOwnMkdirMadeIt: the restore sets the mode and
+// times of the root entry on a directory Open created and leaves a target that
+// was there alone. This is confirmed and frozen with the CLI contract.
+func TestSinkOwnsTheRootOnlyWhenItsOwnMkdirMadeIt(t *testing.T) {
+	mtime := time.Unix(1e9, 0)
+	root := ark.FileInfo{Path: ".", Type: ark.FileTypeDirectory, Mode: 0o700, ModTime: mtime,
+		UID: os.Getuid(), GID: os.Getgid()}
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		wantMode os.FileMode
+		wantTime bool
+	}{
+		{"made by the sink", false, 0o700, true},
+		{"there before", true, 0o755, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "target")
+			if tc.existing {
+				if err := os.Mkdir(target, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(target, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			receiveAll(t, target, root)
+			fi, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != tc.wantMode {
+				t.Errorf("mode %v, want %v", fi.Mode().Perm(), tc.wantMode)
+			}
+			if fi.ModTime().Equal(mtime) != tc.wantTime {
+				t.Errorf("mtime %v: set to the entry's %v is %v, want %v",
+					fi.ModTime(), mtime, fi.ModTime().Equal(mtime), tc.wantTime)
+			}
+		})
+	}
+}

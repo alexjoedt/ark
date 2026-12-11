@@ -9,6 +9,8 @@ import (
 	"testing"
 )
 
+// Backing up a name with control characters and escaping it only at print time
+// is confirmed and frozen with the CLI contract.
 func TestOddNamesInListings(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("ARK_REPOSITORY", repo)

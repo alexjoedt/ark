@@ -310,6 +310,8 @@ func TestEveryStoredTreeNodeIsTheBinaryNode(t *testing.T) {
 // TestBackupRefusesANameTwiceInOneDirectory: a tree node holds a name once,
 // and a snapshot without one of the two entries would be a backup that lost a
 // file without a word.
+//
+// Refusing a repeated path is confirmed and frozen with the CLI contract.
 func TestBackupRefusesANameTwiceInOneDirectory(t *testing.T) {
 	repo := openRepo(t, arkmem.New())
 	src := multiSource{

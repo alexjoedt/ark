@@ -32,6 +32,9 @@ func TestOf(t *testing.T) {
 		{"corrupt index", fmt.Errorf("check: %w", ark.ErrCorruptIndex), VerifyFailed, KindVerifyFailed},
 		{"corrupt manifest", fmt.Errorf("verify: %w", ark.ErrCorruptManifest), VerifyFailed, KindVerifyFailed},
 		{"corrupt config", fmt.Errorf("open: %w", ark.ErrCorruptConfig), VerifyFailed, KindVerifyFailed},
+		// Confirmed and frozen with the CLI contract: check over a manifest that
+		// authenticates and does not decode exits 1, not 5.
+		{"unsupported format", fmt.Errorf("check: %w", ark.ErrUnsupportedFormat), Failure, KindError},
 		{"pinned wins", &Error{Code: Usage, Kind: KindUsage, Err: ark.ErrRepoLocked}, Usage, KindUsage},
 		{"pinned wrapped", fmt.Errorf("ctx: %w", Usagef("x")), Usage, KindUsage},
 	}

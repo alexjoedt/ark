@@ -43,6 +43,9 @@ func onTerminal(t *testing.T, args ...string) (string, int) {
 
 // Text a repository carries reaches a terminal escaped, on stdout and on
 // stderr, and a pipe or --json byte for byte.
+//
+// Escaping at print time only, with the library refusing no control character,
+// is confirmed and frozen with the CLI contract.
 func TestTerminalEscapesSnapshotText(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("ARK_REPOSITORY", "")
