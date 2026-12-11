@@ -73,3 +73,10 @@ func TestNoArgsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestInitStrayArgumentNamesTheRepository(t *testing.T) {
+	code, out := runCapture(t, "--json", "init", "/srv/ark")
+	if code != 2 || !strings.Contains(out, "ARK_REPOSITORY") {
+		t.Fatalf("exit %d, stdout %q", code, out)
+	}
+}

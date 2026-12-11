@@ -309,7 +309,11 @@ func setNoArgs(cmd *cli.Command) {
 		own := cmd.Before
 		cmd.Before = func(ctx context.Context, c *cli.Command) (context.Context, error) {
 			if c.NArg() != 0 {
-				return ctx, exitcode.Usagef("%s takes no arguments, got %q", c.FullName(), c.Args().First())
+				hint := ""
+				if c.Name == "init" {
+					hint = "; name the repository with --repo or ARK_REPOSITORY"
+				}
+				return ctx, exitcode.Usagef("%s takes no arguments, got %q%s", c.FullName(), c.Args().First(), hint)
 			}
 			if own == nil {
 				return ctx, nil
