@@ -53,12 +53,17 @@ func fchownat(parent int, name string, uid, gid int) error {
 }
 
 // unowned returns errNoRoot unless st, read with the result statErr, shows
-// the owner uid and the group gid.
+// the owner uid and the group gid. A failed stat is returned as it is: the
+// owner is unknown, not merely left alone.
 func unowned(statErr error, st *unix.Stat_t, uid, gid int) error {
-	if statErr == nil && int(st.Uid) == uid && int(st.Gid) == gid {
+	switch {
+	case statErr != nil:
+		return fmt.Errorf("stat: %w", statErr)
+	case int(st.Uid) == uid && int(st.Gid) == gid:
 		return nil
+	default:
+		return errNoRoot
 	}
-	return errNoRoot
 }
 
 // ownedMode returns mode as an entry other than a directory may carry it

@@ -136,6 +136,9 @@ func TestSinkReportsMetadataItCannotSet(t *testing.T) {
 				t.Fatalf("reported %v, want one report from %s", got, c.at)
 			}
 			msg := got[c.at].Error()
+			if c.at == "close" && !strings.HasPrefix(msg, c.entry.Path+": ") {
+				t.Errorf("%q does not start with the snapshot path %q, as from Receive", msg, c.entry.Path)
+			}
 			if strings.Count(msg, ark.ErrEntryMetadata.Error()) != 1 {
 				t.Errorf("%q reports more than once", msg)
 			}
@@ -209,5 +212,44 @@ func TestSinkReportsAFailedChownAsRoot(t *testing.T) {
 		UID: 472, GID: 473, Size: 7})
 	if err := got["f"]; err == nil || !strings.Contains(err.Error(), "owner") {
 		t.Errorf("reported %v, want the owner of f", got)
+	}
+}
+
+// TestUnsetNamesTheSetuidBitsAFailedChownCost: as root a failed chown drops
+// setuid and setgid, and the report says so; without root it says nothing.
+func TestUnsetNamesTheSetuidBitsAFailedChownCost(t *testing.T) {
+	mode := 0o755 | os.ModeSetuid | os.ModeSetgid
+	for _, c := range []struct {
+		name  string
+		owner error
+		mode  os.FileMode
+		want  []string
+	}{
+		{name: "chown as root failed", owner: unix.EPERM, mode: mode,
+			want: []string{"owner (operation not permitted)", "setuid/setgid"}},
+		{name: "chown as root failed, no setuid", owner: unix.EPERM, mode: 0o755,
+			want: []string{"owner (operation not permitted)"}},
+		{name: "without root", owner: errNoRoot, mode: mode},
+		{name: "owner set", mode: mode},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var u unset
+			got := u.ownedMode(c.owner, c.mode)
+			if wantMode := ownedMode(c.owner, c.mode); got != wantMode {
+				t.Errorf("mode %v, want %v", got, wantMode)
+			}
+			if strings.Join(u, ", ") != strings.Join(c.want, ", ") {
+				t.Errorf("noted %q, want %q", u, c.want)
+			}
+		})
+	}
+}
+
+// TestUnownedReturnsAFailedStat: a stat that fails is no owner left alone
+// without root, and is reported.
+func TestUnownedReturnsAFailedStat(t *testing.T) {
+	err := unowned(unix.EIO, &unix.Stat_t{}, 0, 0)
+	if !errors.Is(err, unix.EIO) || errors.Is(err, errNoRoot) {
+		t.Errorf("unowned = %v, want the stat error", err)
 	}
 }

@@ -55,8 +55,10 @@ const (
 //
 // Every entry belongs to the user running the suite, so the Sink sets all of
 // its metadata: an error wrapping ark.ErrEntryMetadata, from Receive or
-// Close, fails the suite, except for an extended attribute the medium does
-// not take, which skips the Xattrs test. Such an error from Receive still
+// Close, fails the suite. A medium may not take extended attributes: when
+// entries with some meet such an error, the suite writes them again without
+// their extended attributes to a fresh medium, and only an error there
+// fails it; the Xattrs test then skips. Such an error from Receive still
 // means the entry was created and its reader consumed.
 //
 //	func TestSourceSinkConformance(t *testing.T) {
@@ -111,7 +113,10 @@ func write(t *testing.T, newSink func(t *testing.T) (ark.Sink, string), meta ark
 
 // writeSkipping is write, except that an entry the sink refuses with an error
 // wrapping ark.ErrEntrySkipped is returned with that error instead of failing
-// the test.
+// the test. Metadata not set on entries with extended attributes, from
+// Receive or Close, has the entries written again to a fresh sink without
+// them: a medium without extended attributes passes that way, and any other
+// metadata the sink does not set fails the test there.
 func writeSkipping(
 	t *testing.T,
 	newSink func(t *testing.T) (ark.Sink, string),
@@ -149,9 +154,9 @@ func writeSkipping(
 		switch {
 		case errors.Is(err, ark.ErrEntrySkipped) && r == nil:
 			skipped[e.Path] = err
-		case errors.Is(err, ark.ErrEntryMetadata) && len(e.Xattrs) > 0:
+		case errors.Is(err, ark.ErrEntryMetadata) && hasXattrs(entries):
 			_ = sink.Close()
-			t.Skipf("the medium does not take the extended attributes: %v", err)
+			return writeWithoutXattrs(t, newSink, meta, entries, err)
 		case errors.Is(err, ark.ErrEntryMetadata):
 			t.Fatalf("Sink.Receive(%s) left metadata of an entry the user owns unset: %v", e.Path, err)
 		case err != nil:
@@ -159,12 +164,38 @@ func writeSkipping(
 		}
 	}
 
-	if err := sink.Close(); errors.Is(err, ark.ErrEntryMetadata) {
+	err := sink.Close()
+	switch {
+	case errors.Is(err, ark.ErrEntryMetadata) && hasXattrs(entries):
+		return writeWithoutXattrs(t, newSink, meta, entries, err)
+	case errors.Is(err, ark.ErrEntryMetadata):
 		t.Fatalf("Sink.Close left metadata of an entry the user owns unset: %v", err)
-	} else if err != nil {
+	case err != nil:
 		t.Fatalf("Sink.Close: %v", err)
 	}
 	return location, skipped
+}
+
+func hasXattrs(entries []entry) bool {
+	return slices.ContainsFunc(entries, func(e entry) bool { return len(e.Xattrs) > 0 })
+}
+
+// writeWithoutXattrs is writeSkipping of entries without their extended
+// attributes, after err reported metadata not set with them.
+func writeWithoutXattrs(
+	t *testing.T,
+	newSink func(t *testing.T) (ark.Sink, string),
+	meta ark.SourceMeta,
+	entries []entry,
+	err error,
+) (string, map[string]error) {
+	t.Helper()
+	t.Logf("writing again without extended attributes, the medium may not take them: %v", err)
+	bare := slices.Clone(entries)
+	for i := range bare {
+		bare[i].Xattrs = nil
+	}
+	return writeSkipping(t, newSink, meta, bare)
 }
 
 // read walks a source and returns what it yielded, keyed by path.

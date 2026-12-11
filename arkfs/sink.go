@@ -67,6 +67,18 @@ func (u *unset) owner(err error) {
 	}
 }
 
+// ownedMode notes the result owner of a chown and returns the mode the entry
+// other than a directory gets with it (ownedMode). As root, setuid and setgid
+// it drops are noted next to the owner.
+func (u *unset) ownedMode(owner error, mode os.FileMode) os.FileMode {
+	u.owner(owner)
+	m := ownedMode(owner, mode)
+	if m != mode && !errors.Is(owner, errNoRoot) {
+		*u = append(*u, "setuid/setgid")
+	}
+	return m
+}
+
 // err returns the warning for the entry at path, nil when all was set.
 func (u *unset) err(path string) error {
 	if len(*u) == 0 {
@@ -112,8 +124,9 @@ func (u *unset) err(path string) error {
 // and leaves out the extended attributes only root writes (security.*,
 // trusted.*); neither is reported. An entry other than a directory that does
 // not end up with its stored owner and group is restored without its setuid
-// and setgid bits. On Linux before 6.6 without /proc the mode of a fifo or
-// device node cannot be set without following a symlink, and is reported.
+// and setgid bits; as root, the report names them next to the owner. On
+// Linux before 6.6 without /proc the mode of a fifo or device node cannot be
+// set without following a symlink, and is reported.
 func NewSink(root string) (ark.Sink, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -285,9 +298,8 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return err
 		}
 		var u unset
-		owner := fchownat(parent, name, entry.UID, entry.GID)
-		u.owner(owner)
-		u.add("mode", chmodAt(parent, name, ark.UnixMode(ownedMode(owner, entry.Mode))))
+		mode := u.ownedMode(fchownat(parent, name, entry.UID, entry.GID), entry.Mode)
+		u.add("mode", chmodAt(parent, name, ark.UnixMode(mode)))
 		u.add("times", setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW))
 		return u.err(target)
 
@@ -347,10 +359,9 @@ func createFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader, u
 	}
 	// The mode comes after the owner: chown clears setuid and setgid, and
 	// after the xattrs: a read-only mode refuses them. fchmod knows no umask.
-	owner := fchown(fd, entry.UID, entry.GID)
-	u.owner(owner)
+	mode := u.ownedMode(fchown(fd, entry.UID, entry.GID), entry.Mode)
 	writeXattrs(fd, entry.Xattrs, u)
-	u.add("mode", setMode(fd, ark.UnixMode(ownedMode(owner, entry.Mode))))
+	u.add("mode", setMode(fd, ark.UnixMode(mode)))
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("arkfs: close %s: %w", path, err)
 	}
@@ -467,8 +478,10 @@ func (s *fileSink) Close() error {
 		d.unset.add("mode", setMode(fd, ark.UnixMode(d.mode)))
 		d.unset.add("times", setTimes(fd, ".", d.modTime, 0))
 		_ = unix.Close(fd)
+		// Named by its path in the snapshot first, as the restore names an
+		// entry Receive reports.
 		if err := d.unset.err(filepath.Join(s.root, filepath.FromSlash(d.path))); err != nil {
-			warnings = append(warnings, err)
+			warnings = append(warnings, fmt.Errorf("%s: %w", d.path, err))
 		}
 	}
 	s.dirs = nil

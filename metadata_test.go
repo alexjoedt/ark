@@ -16,6 +16,7 @@ import (
 type metadataSink struct {
 	recordingSink
 	warnOn   map[string]bool
+	skipOn   map[string]bool
 	closeErr error
 }
 
@@ -25,6 +26,9 @@ func (s *metadataSink) Receive(ctx context.Context, info ark.FileInfo, r io.Read
 	}
 	if s.warnOn[info.Path] {
 		return fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata)
+	}
+	if s.skipOn[info.Path] {
+		return fmt.Errorf("node: %w (%w)", fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), ark.ErrEntrySkipped)
 	}
 	return nil
 }
@@ -51,6 +55,7 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 		name     string
 		sink     *metadataSink
 		want     []string // in each warning, in order
+		skipped  int
 		wantFail bool
 	}{
 		{name: "none", sink: &metadataSink{}},
@@ -74,6 +79,21 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 			sink:     &metadataSink{closeErr: errors.Join(dirWarning("a"), broken)},
 			wantFail: true,
 		},
+		{
+			name: "from close, joined below a wrap",
+			sink: &metadataSink{closeErr: fmt.Errorf("mysink: %w", errors.Join(dirWarning("b"), dirWarning("a")))},
+			want: []string{"directory b", "directory a"},
+		},
+		{
+			name:     "from close, next to a failure below a wrap",
+			sink:     &metadataSink{closeErr: fmt.Errorf("mysink: %w", errors.Join(dirWarning("a"), broken))},
+			wantFail: true,
+		},
+		{
+			name:    "skipped, wrapping a metadata error too",
+			sink:    &metadataSink{skipOn: map[string]bool{"a/": true}},
+			skipped: 1,
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, err := repo.Restore(ctx, snap.ID, c.sink)
@@ -88,6 +108,9 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 			}
 			if res.FilesRestored != 3 || res.BytesRestored != int64(3*len(payload(1))) {
 				t.Errorf("restored %d files, %d bytes, want all 3", res.FilesRestored, res.BytesRestored)
+			}
+			if len(res.Skipped) != c.skipped {
+				t.Errorf("Skipped = %v, want %d", res.Skipped, c.skipped)
 			}
 			if len(res.Warnings) != len(c.want) {
 				t.Fatalf("Warnings = %v, want %d", res.Warnings, len(c.want))
