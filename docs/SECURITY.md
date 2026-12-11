@@ -275,6 +275,11 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - Metadata the storage host keeps on its own, such as modification times: they show when each pack
   and index object was written, and with it when backups ran and how long they took.
 
+## Supported versions
+
+Security fixes go to the newest 1.x release only. Older releases, including every `v0.x` build and
+the retracted `v1.0.0` and `v1.0.1`, get none; upgrade to the newest release.
+
 ## Reporting a vulnerability
 
 Report it privately through GitHub Private Vulnerability Reporting: the repository's Security tab,
