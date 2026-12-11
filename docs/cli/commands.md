@@ -249,6 +249,9 @@ always carries `skipped` and `warnings`, as empty lists when there are none.
 Docker volume snapshots are refused. Use [`ark docker restore`](#docker), or unpack one into a
 directory with `ark export <id> | tar x`.
 
+A stream snapshot is refused too, before `<dest>` is made, also with `--dry-run`: `ark export <id>`
+writes its content out. Both refusals exit 1.
+
 ## snapshots
 
 ```

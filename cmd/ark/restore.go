@@ -25,7 +25,8 @@ func restoreCommand() *cli.Command {
    Restores snapshot <id> (full id or unique prefix) into directory <dest>.
    <dest> is created if missing. Existing files are overwritten.
    Docker volume snapshots are refused here: use ark docker restore, or
-   ark export <id> | tar x to unpack one into a directory.`,
+   ark export <id> | tar x to unpack one into a directory. A stream
+   snapshot is refused too: ark export <id> writes it out.`,
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{
 				Name:    "path",
@@ -60,6 +61,13 @@ func restoreCommand() *cli.Command {
 			if snap.SourceType == arkdocker.SourceTypeDockerVolume {
 				return fmt.Errorf(
 					"restore %s: snapshot is a docker volume, use ark docker restore or ark export %s | tar x",
+					snap.ID,
+					snap.ID,
+				)
+			}
+			if snap.SourceType == ark.SourceTypeStream {
+				return fmt.Errorf(
+					"restore %s: snapshot is a stream, not a directory, use ark export %s",
 					snap.ID,
 					snap.ID,
 				)
