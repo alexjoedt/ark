@@ -24,6 +24,7 @@ import (
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/arklocal"
+	"github.com/alexjoedt/ark/cmd/ark/internal/version"
 )
 
 // envCLIChild makes the test binary run the CLI with its own arguments and
@@ -1112,7 +1113,11 @@ backup:
 }
 
 func TestVersionLine(t *testing.T) {
-	want := "ark v0.0.0-dev (" + runtime.Version() + ", unknown, unknown)\n"
+	v := version.Get()
+	if v.Version == "" || v.Version == "v0.0.0-dev" || v.Go != runtime.Version() || v.Format != 1 {
+		t.Fatalf("got %+v", v)
+	}
+	want := "ark " + v.Version + " (" + v.Go + ", " + v.Date + ", " + v.Commit + ")\n"
 	for _, args := range [][]string{{"version"}, {"--version"}} {
 		code, out := runCapture(t, args...)
 		if code != 0 || out != want {
@@ -1120,12 +1125,12 @@ func TestVersionLine(t *testing.T) {
 		}
 	}
 	code, out := runCapture(t, "--json", "version")
-	var v struct{ Version, Commit, Date, Go string }
-	if err := json.Unmarshal([]byte(out), &v); err != nil || code != 0 {
+	var got version.Info
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 {
 		t.Fatalf("exit %d, stdout %q", code, out)
 	}
-	if v.Version != "v0.0.0-dev" || v.Go != runtime.Version() || v.Commit == "" || v.Date == "" {
-		t.Fatalf("got %+v", v)
+	if got != v {
+		t.Fatalf("--json: got %+v, want %+v", got, v)
 	}
 }
 

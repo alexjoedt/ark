@@ -37,6 +37,7 @@ Download the archive for your platform from the
 
 ```bash
 go install github.com/alexjoedt/ark/cmd/ark@latest
+ark version    # ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21...)
 ```
 
 The library:

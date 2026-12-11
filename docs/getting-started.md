@@ -22,6 +22,14 @@ Check that it runs:
 ark --version
 ```
 
+```
+ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+```
+
+The line is the version with a leading `v`, the Go version of the build, the build date and the
+commit. A build from a checkout without a tag prints `(devel)` or a pseudo-version, and
+`unknown` where nothing is known.
+
 ## Choose a repository and a password
 
 A repository is the directory that holds your backups. ark has no default location, so tell it

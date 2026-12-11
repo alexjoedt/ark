@@ -13,7 +13,16 @@ Install the binary from a release archive or with Go:
 go install github.com/alexjoedt/ark/cmd/ark@latest
 ```
 
-`ark version` and `ark --version` print the version.
+`ark version` and `ark --version` print the same line:
+
+```
+ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+```
+
+`ark version --json` prints `version`, `commit`, `date`, `go` and `format`, the repository format
+version this build writes. A `go install` build takes version, commit and date from the build info
+of the binary; a release build sets them. The version always starts with `v`, a build without
+a module version prints `(devel)`.
 
 ## Repository
 

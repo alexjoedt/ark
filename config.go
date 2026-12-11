@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alexjoedt/ark/internal/chunker"
+	"github.com/alexjoedt/ark/internal/repoformat"
 )
 
 // repoFormatVersion is the on-disk format version this build writes and is the
@@ -21,6 +22,9 @@ import (
 // Format 1 is frozen since v0.5.0; docs/format.md, How version 1 grows, says
 // what a later build may change.
 const repoFormatVersion = 1
+
+//nolint:gochecknoinits // the seam keeps the format version out of the exported API
+func init() { repoformat.Version = repoFormatVersion }
 
 // configName is the name of the repository config object in the config
 // namespace. The namespace holds one other object, the optional features.
