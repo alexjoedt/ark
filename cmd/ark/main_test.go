@@ -1129,50 +1129,42 @@ func TestVersionLine(t *testing.T) {
 	}
 }
 
-func TestRemovedFlagsAndCommands(t *testing.T) {
+// TestFormerFlagsAreUnknown pins that the flags and the command of the first
+// v1 drafts are plain unknown names: exit 2, urfave's message, no hint.
+func TestFormerFlagsAreUnknown(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("ARK_REPOSITORY", "")
 
-	tests := []struct {
-		args        []string
-		replacement string
-	}{
-		{[]string{"snapshots", "--volume", "x"}, "--source"},
-		{[]string{"forget", "--volume", "x"}, "--source"},
-		{[]string{"forget", "--until", "1d"}, "--keep-within"},
-		{[]string{"forget", "--force"}, "--yes"},
-		{[]string{"prune", "--force"}, "--yes"},
-		{[]string{"restore", "--force", "a", "b"}, "--yes"},
-		{[]string{"restore", "--to", "v", "a", "b"}, "ark docker restore"},
-		{[]string{"docker", "restore", "--force", "a"}, "--yes"},
-		{[]string{"--docker-socket", "/x", "snapshots"}, "ark docker --docker-host"},
-		{[]string{"--stop-timeout", "5s", "snapshots"}, "--stop-timeout"},
-		{[]string{"volumes"}, "ark docker volumes"},
+	tests := [][]string{
+		{"snapshots", "--volume", "x"},
+		{"forget", "--volume", "x"},
+		{"forget", "--until", "1d"},
+		{"forget", "--force"},
+		{"prune", "--force"},
+		{"restore", "--force", "a", "b"},
+		{"restore", "--to", "v", "a", "b"},
+		{"docker", "restore", "--force", "a"},
+		{"--docker-socket", "/x", "snapshots"},
+		{"--stop-timeout", "5s", "snapshots"},
+		{"volumes"},
 	}
-	for _, tt := range tests {
-		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
-			code, out := runCapture(t, append([]string{"--json", "-r", repo}, tt.args...)...)
+	for _, args := range tests {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, out := runCapture(t, append([]string{"--json", "-r", repo}, args...)...)
 			var shape struct {
 				Error struct{ Code, Message string }
 			}
 			if err := json.Unmarshal([]byte(out), &shape); err != nil || code != 2 {
 				t.Fatalf("exit %d, stdout %q", code, out)
 			}
-			if shape.Error.Code != "usage" || !strings.Contains(shape.Error.Message, "removed") ||
-				!strings.Contains(shape.Error.Message, tt.replacement) {
-				t.Fatalf("got %+v, want usage naming %q", shape.Error, tt.replacement)
+			if shape.Error.Code != "usage" || strings.Contains(shape.Error.Message, "removed") {
+				t.Fatalf("got %+v, want a plain usage error", shape.Error)
+			}
+			msg := shape.Error.Message
+			if !strings.Contains(msg, "not defined") && !strings.Contains(msg, "unknown command") {
+				t.Fatalf("got %+v, want urfave's unknown flag or command message", shape.Error)
 			}
 		})
-	}
-
-	// the removed names stay out of the help
-	for _, args := range [][]string{{"--help"}, {"forget", "--help"}, {"restore", "--help"}, {"snapshots", "--help"}} {
-		_, out := runCapture(t, args...)
-		for _, name := range []string{"--volume", "--until", "--force", "--to ", "--docker-socket", "  volumes"} {
-			if strings.Contains(out, name) {
-				t.Fatalf("%v help mentions %q", args, name)
-			}
-		}
 	}
 }
 

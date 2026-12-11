@@ -295,7 +295,6 @@ func newApp() *cli.Command {
 			versionCommand(),
 		},
 	}
-	addRemoved(app)
 	setUsageErrors(app)
 	setProfileLoad(app)
 	setNoArgs(app)

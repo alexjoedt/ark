@@ -8,8 +8,8 @@ import (
 )
 
 // TestCommandSurface pins the v1 CLI surface: every command and flag in
-// want exists. Extra flags are allowed, removed
-// ones are covered by TestRemovedFlagsAndCommands.
+// want exists. Extra flags are allowed, former ones are covered by
+// TestFormerFlagsAreUnknown.
 func TestCommandSurface(t *testing.T) {
 	want := map[string][]string{
 		// --version is urfave's own flag, added at run time; TestVersionLine covers it
