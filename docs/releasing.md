@@ -7,7 +7,7 @@ archives built from the `cmd/ark` tag.
 ## Versioning
 
 Repository format version 1 is frozen since `v0.5.0`; the Go API and the CLI may change until
-`v1.1.0`. What may change between releases, and what is promised, is in
+`v1.1.0`. What is promised from `v1.1.0` on, and what is not, is in
 [Versioning and compatibility](versioning.md).
 
 For the maintainer:

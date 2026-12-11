@@ -277,8 +277,8 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 
 ## Supported versions
 
-Security fixes go to the newest 1.x release only. Older releases, including every `v0.x` build and
-the retracted `v1.0.0` and `v1.0.1`, get none; upgrade to the newest release.
+From `v1.1.0` on, security fixes go to the newest 1.x release only. Older releases, including every
+`v0.x` build and the retracted `v1.0.0` and `v1.0.1`, get none; upgrade to the newest release.
 
 ## Reporting a vulnerability
 
