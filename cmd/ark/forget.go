@@ -58,7 +58,10 @@ func forgetCommand() *cli.Command {
 			},
 			&cli.BoolFlag{Name: "all", Usage: "remove every snapshot matching the filter"},
 			&cli.StringFlag{Name: "source", Aliases: []string{"s"}, Usage: "filter by source `NAME`"},
-			&cli.StringFlag{Name: "type", Usage: "filter by source `TYPE`, file, docker-volume or stream, other values exit 2, embedder types are listed without the flag"},
+			&cli.StringFlag{
+				Name:  "type",
+				Usage: "filter by source `TYPE`, file, docker-volume or stream, other values exit 2, embedder types are listed without the flag",
+			},
 			&cli.StringSliceFlag{Name: "tag", Aliases: []string{"t"}, Usage: "filter by `TAG`, repeatable"},
 			&cli.StringFlag{Name: "host", Usage: "filter by host `NAME`"},
 			labelFlag("must carry the label `KEY=VALUE`, repeatable, all must match"),
