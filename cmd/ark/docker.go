@@ -133,9 +133,6 @@ func dockerVolumesCommand() *cli.Command {
 		Usage: "list Docker volumes",
 		Flags: []cli.Flag{hostFlag()},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.NArg() != 0 {
-				return exitcode.Usagef("usage: ark docker volumes")
-			}
 			vols, last, err := listVolumes(ctx, cmd)
 			if err != nil {
 				return err
