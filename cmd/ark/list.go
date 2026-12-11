@@ -11,9 +11,23 @@ import (
 	"github.com/urfave/cli/v3"
 
 	ark "github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 )
+
+// typeValue is the --type filter. Only the three source types of the ark
+// binary can be named; a snapshot of an embedder's own type is listed without
+// the flag. A bad value is refused before the repository is opened.
+func typeValue(cmd *cli.Command) (ark.SourceType, error) {
+	switch t := ark.SourceType(cmd.String("type")); t {
+	case "", ark.SourceTypeFile, arkdocker.SourceTypeDockerVolume, ark.SourceTypeStream:
+		return t, nil
+	default:
+		return "", exitcode.Usagef("--type %q: want %s, %s or %s",
+			t, ark.SourceTypeFile, arkdocker.SourceTypeDockerVolume, ark.SourceTypeStream)
+	}
+}
 
 func snapshotsCommand() *cli.Command {
 	return &cli.Command{
@@ -36,6 +50,14 @@ func snapshotsCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
+			typ, err := typeValue(cmd)
+			if err != nil {
+				return err
+			}
+			last := cmd.Int("last")
+			if last < 0 {
+				return exitcode.Usagef("--last %d: want 0 (no limit) or more", last)
+			}
 			repo, err := openRepo(ctx, cmd)
 			if err != nil {
 				return err
@@ -44,7 +66,7 @@ func snapshotsCommand() *cli.Command {
 
 			filter := ark.SnapshotFilter{
 				Source: cmd.String("source"),
-				Type:   ark.SourceType(cmd.String("type")),
+				Type:   typ,
 				Tags:   cmd.StringSlice("tag"),
 				Host:   cmd.String("host"),
 				Labels: labels,
@@ -60,8 +82,8 @@ func snapshotsCommand() *cli.Command {
 			if err != nil {
 				return fmt.Errorf("snapshots: %w", err)
 			}
-			if n := cmd.Int("last"); n > 0 {
-				snaps = lastPerSeries(snaps, n)
+			if last > 0 {
+				snaps = lastPerSeries(snaps, last)
 			}
 
 			p := printer(cmd)

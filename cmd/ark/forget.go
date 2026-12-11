@@ -86,11 +86,15 @@ func forgetCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
+			typ, err := typeValue(cmd)
+			if err != nil {
+				return err
+			}
 			filter := ark.SnapshotFilter{
 				Labels: labels,
 				IDs:    ids,
 				Source: cmd.String("source"),
-				Type:   ark.SourceType(cmd.String("type")),
+				Type:   typ,
 				Tags:   cmd.StringSlice("tag"),
 				Host:   cmd.String("host"),
 			}

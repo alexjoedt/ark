@@ -263,11 +263,11 @@ Lists snapshots, newest first.
 | Flag | Meaning |
 |---|---|
 | `--source NAME`, `-s` | only this source name |
-| `--type TYPE` | only this source type: `file`, `docker-volume`, or `stream` |
+| `--type TYPE` | only this source type: `file`, `docker-volume`, or `stream`; any other value exits 2. A snapshot of an embedder's own source type is listed without the flag |
 | `--tag TAG`, `-t` | only snapshots with this tag; repeatable, all must match |
 | `--host NAME` | only this host |
 | `--label KEY=VALUE` | only snapshots with this label; repeatable, all must match |
-| `--last N` | the newest N of every series |
+| `--last N` | the newest N of every series; 0 is no limit, a negative N exits 2 |
 
 With `-P`, only the profile's snapshots are listed. See
 [Which snapshots a profile selects](profiles.md#which-snapshots-a-profile-selects).
