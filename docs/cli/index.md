@@ -176,7 +176,8 @@ Without `--json`:
 
 With `--json`:
 
-- Results go to stdout as JSON, logs to stderr.
+- Results go to stdout as JSON, logs to stderr. [JSON output](json.md) lists the keys of every
+  command.
 - An error is an object on stdout:
 
   ```json

@@ -25,7 +25,7 @@ The first stable release will be `v1.1.0`. From then on:
 |---|---|
 | Go API | follows the Go compatibility rules: minor releases add, only a major release removes |
 | CLI flags | keep their meaning |
-| `--json` output | only gains fields |
+| `--json` output | only gains fields, see [JSON output](cli/json.md) |
 | `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
 
 The API promise covers the exported API of `ark`, `arkdocker`, `arkfind`, `arkfs`, `arkglob`,
