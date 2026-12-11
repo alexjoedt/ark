@@ -652,7 +652,7 @@ func TestSnapshotsLastAndLsPrefix(t *testing.T) {
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		var e struct {
 			Path string `json:"path"`
-			Mode int    `json:"mode"`
+			Mode string `json:"mode"`
 		}
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			t.Fatalf("not one object per line: %q", line)
@@ -1613,14 +1613,14 @@ func TestLsJSONKeepsSpecialBits(t *testing.T) {
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		var e struct {
 			Path string `json:"path"`
-			Mode int    `json:"mode"`
+			Mode string `json:"mode"`
 		}
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			t.Fatalf("not one object per line: %q", line)
 		}
 		if e.Path == "passwd" {
-			if e.Mode != 0o4755 {
-				t.Fatalf("mode %o, want 4755", e.Mode)
+			if e.Mode != "04755" {
+				t.Fatalf("mode %q, want 04755", e.Mode)
 			}
 			return
 		}

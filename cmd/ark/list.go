@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -141,7 +143,7 @@ func lsCommand() *cli.Command {
 				}
 				if long {
 					name := p.Name(f.Path)
-					p.Linef("%s %5d %5d %10d %s %s", f.Mode, f.UID, f.GID, f.Size, out.TimeLong(f.ModTime), name)
+					p.Linef("%s %5d %5d %10d %s %s", modeString(f), f.UID, f.GID, f.Size, out.TimeLong(f.ModTime), name)
 				} else {
 					p.Linef("%s", p.Name(f.Path))
 				}
@@ -161,7 +163,7 @@ type entryJSON struct {
 	PathRaw     string    `json:"path_raw,omitempty"`
 	Type        string    `json:"type"`
 	Size        int64     `json:"size"`
-	Mode        uint32    `json:"mode"`
+	Mode        string    `json:"mode"`
 	UID         int       `json:"uid"`
 	GID         int       `json:"gid"`
 	Mtime       time.Time `json:"mtime"`
@@ -174,10 +176,56 @@ type entryJSON struct {
 // the directory the entries are in, and ark debug node shows it.
 func isRootEntry(f ark.FileInfo) bool { return path.Clean(f.Path) == "." }
 
+// octalMode renders the stored mode bits as ark debug node does, "0775".
+func octalMode(m os.FileMode) string { return "0" + strconv.FormatUint(uint64(ark.UnixMode(m)), 8) }
+
+// modeString renders f as ls -l does: a type character, then the permission
+// bits, with s or S, s or S and t or T in the place of the execute bits of
+// setuid, setgid and sticky.
+func modeString(f ark.FileInfo) string {
+	t := byte('-')
+	switch f.Type {
+	case ark.FileTypeDirectory:
+		t = 'd'
+	case ark.FileTypeSymlink:
+		t = 'l'
+	case ark.FileTypeFifo:
+		t = 'p'
+	case ark.FileTypeCharDevice:
+		t = 'c'
+	case ark.FileTypeBlockDevice:
+		t = 'b'
+	case ark.FileTypeRegular, ark.FileTypeHardlink, ark.FileTypeUnsupported:
+	}
+	b := []byte("----------")
+	b[0] = t
+	m := ark.UnixMode(f.Mode)
+	for i, c := range "rwxrwxrwx" {
+		if m&(1<<(8-i)) != 0 {
+			b[1+i] = byte(c)
+		}
+	}
+	special := []struct {
+		bit        uint32
+		at         int
+		set, unset byte
+	}{{0o4000, 3, 's', 'S'}, {0o2000, 6, 's', 'S'}, {0o1000, 9, 't', 'T'}}
+	for _, sp := range special {
+		if m&sp.bit == 0 {
+			continue
+		}
+		b[sp.at] = sp.unset
+		if m&(1<<(9-sp.at)) != 0 {
+			b[sp.at] = sp.set
+		}
+	}
+	return string(b)
+}
+
 func newEntryJSON(f ark.FileInfo) entryJSON {
 	return entryJSON{
 		Path: f.Path, PathRaw: out.RawName(f.Path), Type: string(f.Type), Size: f.Size,
-		Mode: ark.UnixMode(f.Mode), UID: f.UID, GID: f.GID, Mtime: f.ModTime,
+		Mode: octalMode(f.Mode), UID: f.UID, GID: f.GID, Mtime: f.ModTime,
 		LinkDest: f.LinkDest, LinkDestRaw: out.RawName(f.LinkDest),
 	}
 }

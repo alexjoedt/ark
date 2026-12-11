@@ -281,6 +281,20 @@ ark ls [--long] <id> [path]
 Lists the entries of a snapshot, optionally only those below `path`. It streams, so it works on a
 snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime.
 
+```
+$ ark ls -l 3f9a1c20
+drwxr-xr-x  1000  1000          0 2026-12-11 10:00:00 sub/
+-rw-r--r--  1000  1000       1204 2026-12-11 10:00:00 sub/notes.txt
+lrwxrwxrwx  1000  1000          0 2026-12-11 10:00:00 sub/latest
+-rwsr-xr-x     0     0      51096 2026-12-11 10:00:00 bin/su
+```
+
+The mode starts with the type: `d` directory, `l` symlink, `p` fifo, `c` character device, `b` block
+device, `-` regular file and hardlink. `s` or `S` replaces the execute character for setuid and
+setgid, `t` or `T` for sticky, as `ls -l` shows them. With `--json` `mode` is a string of octal
+digits, permission and special bits only, as `ark debug node` prints it: `"0755"`, `"04755"`.
+`restore --dry-run --json` prints the same.
+
 The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
 [`ark debug node`](#debug) shows it.
 
