@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,9 +24,12 @@ func TestBadTypeAndLastAreRefused(t *testing.T) {
 		{"snapshots last 0", []string{"snapshots", "--last", "0"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, _ := runCapture(t, append([]string{"-r", missing}, tc.args...)...)
+			code, out := runCapture(t, append([]string{"-r", missing}, tc.args...)...)
 			if code != tc.want {
-				t.Fatalf("exit %d, want %d", code, tc.want)
+				t.Fatalf("exit %d, want %d: %s", code, tc.want, out)
+			}
+			if tc.want == 1 && (strings.Contains(out, "--type") || strings.Contains(out, "--last")) {
+				t.Fatalf("a valid value was refused: %s", out)
 			}
 		})
 	}
