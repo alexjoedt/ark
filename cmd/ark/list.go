@@ -11,23 +11,9 @@ import (
 	"github.com/urfave/cli/v3"
 
 	ark "github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/arkdocker"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 )
-
-// typeValue is the --type filter. Only the three source types of the ark
-// binary can be named; a snapshot of an embedder's own type is listed without
-// the flag. A bad value is refused before the repository is opened.
-func typeValue(cmd *cli.Command) (ark.SourceType, error) {
-	switch t := ark.SourceType(cmd.String("type")); t {
-	case "", ark.SourceTypeFile, arkdocker.SourceTypeDockerVolume, ark.SourceTypeStream:
-		return t, nil
-	default:
-		return "", exitcode.Usagef("--type %q: want %s, %s or %s",
-			t, ark.SourceTypeFile, arkdocker.SourceTypeDockerVolume, ark.SourceTypeStream)
-	}
-}
 
 func snapshotsCommand() *cli.Command {
 	return &cli.Command{
@@ -35,7 +21,7 @@ func snapshotsCommand() *cli.Command {
 		Usage: "list snapshots",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "source", Aliases: []string{"s"}, Usage: "source `NAME` (path or volume)"},
-			&cli.StringFlag{Name: "type", Usage: "source `TYPE`, file, docker-volume or stream"},
+			&cli.StringFlag{Name: "type", Usage: "source `TYPE`, file, docker-volume or stream, other values exit 2, embedder types are listed without the flag"},
 			&cli.StringSliceFlag{
 				Name:    "tag",
 				Aliases: []string{"t"},

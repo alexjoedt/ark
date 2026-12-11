@@ -100,3 +100,19 @@ func TestVolumeProfileForgetAsksARemoteDaemon(t *testing.T) {
 		t.Fatalf("forget -P db --host db1: exit %d, output %q", code, o)
 	}
 }
+
+// An empty --type is no filter, so it must not drop the profile's own type.
+func TestEmptyTypeKeepsTheProfileType(t *testing.T) {
+	dir := profileDirFor(t)
+	repo := initRepo(t)
+	t.Setenv("ARK_REPOSITORY", "")
+	t.Setenv("DOCKER_HOST", "")
+	vol := seriesSnapshot(t, repo, arkdocker.SourceTypeDockerVolume, "dbhost", time.Hour)
+	file := seriesSnapshot(t, repo, ark.SourceTypeFile, "dbhost", time.Hour)
+	writeProfile(t, dir, "db", "repo: "+repo+"\nbackup:\n  volume: pgdata\n  host: dbhost\n")
+
+	code, out := runCapture(t, "--json", "snapshots", "-P", "db", "--type", "")
+	if code != 0 || strings.Contains(out, file) || !strings.Contains(out, vol) {
+		t.Fatalf("snapshots -P db --type '': exit %d, %s", code, out)
+	}
+}
