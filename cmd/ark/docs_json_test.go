@@ -42,8 +42,9 @@ type pageKey struct {
 
 type pageRow struct{ key, typ string }
 
-// readJSONPage returns the key table of every ### section of the page.
-func readJSONPage(t *testing.T) map[string][]pageRow {
+// readJSONPage returns the key table of every ### section of the page, and
+// the sections whose text says the command prints one document per line.
+func readJSONPage(t *testing.T) (map[string][]pageRow, map[string]bool) {
 	t.Helper()
 	f, err := os.Open(jsonPage)
 	if err != nil {
@@ -51,6 +52,7 @@ func readJSONPage(t *testing.T) map[string][]pageRow {
 	}
 	defer f.Close()
 	sections := map[string][]pageRow{}
+	perLine := map[string]bool{}
 	var heading string
 	inTable := false
 	sc := bufio.NewScanner(f)
@@ -61,7 +63,13 @@ func readJSONPage(t *testing.T) map[string][]pageRow {
 			heading, inTable = "", false
 		case strings.HasPrefix(line, "### "):
 			heading, inTable = strings.ReplaceAll(strings.TrimPrefix(line, "### "), "`", ""), false
-		case line == jsonTableHeader && heading != "":
+		case line == jsonTableHeader:
+			if heading == "" {
+				t.Fatalf("a key table outside a ### section: the test would not check it")
+			}
+			if _, dup := sections[heading]; dup {
+				t.Fatalf("%s: a second key table, the test reads one per section", heading)
+			}
 			inTable = true
 			sections[heading] = []pageRow{}
 		case inTable && strings.HasPrefix(line, "|---"):
@@ -72,6 +80,8 @@ func readJSONPage(t *testing.T) map[string][]pageRow {
 			}
 			key := strings.Trim(strings.TrimSpace(cells[0]), "`")
 			sections[heading] = append(sections[heading], pageRow{key, strings.TrimSpace(cells[1])})
+		case heading != "" && strings.Contains(line, " per line"):
+			perLine[heading], inTable = true, false
 		default:
 			inTable = false
 		}
@@ -79,7 +89,7 @@ func readJSONPage(t *testing.T) map[string][]pageRow {
 	if err := sc.Err(); err != nil {
 		t.Fatal(err)
 	}
-	return sections
+	return sections, perLine
 }
 
 func joinKey(prefix, key string) string {
@@ -91,18 +101,26 @@ func joinKey(prefix, key string) string {
 
 // expandSection returns the key paths of heading, with every row whose type
 // links to another section replaced by that section's keys below the row's
-// key, and below key[] when the type is an array of it.
+// key, and below key[] when the type is an array of it. A linked key keeps
+// its own optional mark: it is checked whenever the object holding it is
+// printed. visiting holds the sections being expanded, to catch a cycle.
 func expandSection(
 	t *testing.T,
 	sections map[string][]pageRow,
 	heading string,
 	refs map[string]bool,
+	visiting map[string]bool,
 ) map[string]pageKey {
 	t.Helper()
 	rows, ok := sections[heading]
 	if !ok {
 		t.Fatalf("%s: no section with a key table", heading)
 	}
+	if visiting[heading] {
+		t.Fatalf("%s: the sections link to each other in a cycle", heading)
+	}
+	visiting[heading] = true
+	defer delete(visiting, heading)
 	keys := map[string]pageKey{}
 	for _, r := range rows {
 		optional := strings.HasSuffix(r.typ, ", optional")
@@ -121,8 +139,7 @@ func expandSection(
 		if strings.HasPrefix(r.typ, "array of") {
 			prefix += "[]"
 		}
-		for k, v := range expandSection(t, sections, m[1], refs) {
-			v.optional = v.optional || optional
+		for k, v := range expandSection(t, sections, m[1], refs, visiting) {
 			keys[joinKey(prefix, k)] = v
 		}
 	}
@@ -141,11 +158,11 @@ func parentKey(path string) (parent, name string) {
 // not list fails, a key the page lists that no run printed fails, and a key
 // not marked optional fails when an object it belongs to lacks it.
 func TestJSONReferenceMatchesOutput(t *testing.T) {
-	sections := readJSONPage(t)
+	sections, perLine := readJSONPage(t)
 	refs := map[string]bool{}
 	expanded := map[string]map[string]pageKey{}
 	for h := range sections {
-		expanded[h] = expandSection(t, sections, h, refs)
+		expanded[h] = expandSection(t, sections, h, refs, map[string]bool{})
 	}
 	printed := map[string]bool{} // origins
 	ran := map[string]bool{}
@@ -198,9 +215,9 @@ func TestJSONReferenceMatchesOutput(t *testing.T) {
 		walk(doc, "")
 	}
 
-	// run runs ark --json with args, wants code and checks each document it
-	// prints against the section of the same index in headings, the last
-	// section for every further one.
+	// run runs ark --json with args, wants code, and wants one document per
+	// heading, each checked against the section of the same index. A single
+	// heading the page prints one per line takes one or more documents.
 	run := func(headings []string, code int, args ...string) string {
 		t.Helper()
 		var got int
@@ -220,7 +237,11 @@ func TestJSONReferenceMatchesOutput(t *testing.T) {
 			}
 			check(headings[min(n, len(headings)-1)], doc)
 		}
-		if len(headings) > 1 && n != len(headings) {
+		if len(headings) == 1 && perLine[headings[0]] {
+			if n == 0 {
+				t.Fatalf("ark %s: no document, want one or more", strings.Join(args, " "))
+			}
+		} else if n != len(headings) {
 			t.Fatalf("ark %s: %d documents, want %d", strings.Join(args, " "), n, len(headings))
 		}
 		return stdout
@@ -318,13 +339,23 @@ func TestJSONReferenceMatchesOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("close repository: %v", err)
+		}
+	})
 	rd, err := r.OpenReader(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeReader := func() {
+		if err := rd.Close(); err != nil {
+			t.Errorf("close reader: %v", err)
+		}
+	}
+	t.Cleanup(closeReader)
 	one("ark unlock", 0, "-r", repo, "unlock")
-	rd.Close()
-	r.Close()
+	closeReader()
 
 	one("ark version", 0, "version")
 
@@ -412,7 +443,12 @@ func dockerRuns(
 		t.Fatalf("create volume: %v", err)
 	}
 	for _, v := range []string{vol, vol + "-copy"} {
-		defer moby.VolumeRemove(context.Background(), v, dockerclient.VolumeRemoveOptions{Force: true})
+		defer func() {
+			opts := dockerclient.VolumeRemoveOptions{Force: true}
+			if _, err := moby.VolumeRemove(context.Background(), v, opts); err != nil {
+				t.Errorf("remove volume %s: %v", v, err)
+			}
+		}()
 	}
 
 	snap := id(one("ark docker backup", 0, "-r", repo, "docker", "backup", vol))

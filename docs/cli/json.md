@@ -13,7 +13,9 @@ Conventions on this page:
   always printed, also when its value is `0`, `""`, `false`, or `[]`.
 - A list is `[]` when it's empty, never `null`. A `map of strings` holds keys that the data
   chooses, such as label names.
-- Times are strings in RFC 3339 form with nanoseconds, `2026-12-11T10:00:00.123456789+01:00`.
+- Times are strings in RFC 3339 form with a fraction of up to nine digits, trailing zeros
+  dropped, and no fraction on a whole second: `2026-12-11T10:00:00.123456789+01:00`,
+  `2026-12-11T10:00:00.5Z`, `2026-12-11T10:00:00Z`. This is Go's `time.RFC3339Nano` layout.
 - Strings from the repository (source name, source type, host, tags, comment, excludes, label
   values, lock host) are in the form the repository stores, see
   [Commands](commands.md#ls).
