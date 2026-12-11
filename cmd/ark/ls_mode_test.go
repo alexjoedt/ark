@@ -116,3 +116,14 @@ func TestLsShowsTheTypeAndAnOctalMode(t *testing.T) {
 		}
 	}
 }
+
+func TestModeRendering(t *testing.T) {
+	if got := modeString(ark.FileInfo{Type: ark.FileTypeUnsupported, Mode: 0o644}); got != "?rw-r--r--" {
+		t.Errorf("unsupported: %q", got)
+	}
+	for m, want := range map[os.FileMode]string{0: "0000", 0o44: "0044", 0o755: "0755", 0o755 | os.ModeSetuid: "04755"} {
+		if got := octalMode(m); got != want {
+			t.Errorf("octalMode(%v) = %q, want %q", m, got, want)
+		}
+	}
+}

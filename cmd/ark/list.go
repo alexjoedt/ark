@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -177,7 +176,7 @@ type entryJSON struct {
 func isRootEntry(f ark.FileInfo) bool { return path.Clean(f.Path) == "." }
 
 // octalMode renders the stored mode bits as ark debug node does, "0775".
-func octalMode(m os.FileMode) string { return "0" + strconv.FormatUint(uint64(ark.UnixMode(m)), 8) }
+func octalMode(m os.FileMode) string { return fmt.Sprintf("0%03o", ark.UnixMode(m)) }
 
 // modeString renders f as ls -l does: a type character, then the permission
 // bits, with s or S, s or S and t or T in the place of the execute bits of
@@ -195,7 +194,9 @@ func modeString(f ark.FileInfo) string {
 		t = 'c'
 	case ark.FileTypeBlockDevice:
 		t = 'b'
-	case ark.FileTypeRegular, ark.FileTypeHardlink, ark.FileTypeUnsupported:
+	case ark.FileTypeUnsupported:
+		t = '?'
+	case ark.FileTypeRegular, ark.FileTypeHardlink:
 	}
 	b := []byte("----------")
 	b[0] = t

@@ -290,9 +290,10 @@ lrwxrwxrwx  1000  1000          0 2026-12-11 10:00:00 sub/latest
 ```
 
 The mode starts with the type: `d` directory, `l` symlink, `p` fifo, `c` character device, `b` block
-device, `-` regular file and hardlink. `s` or `S` replaces the execute character for setuid and
+device, `-` regular file and hardlink, `?` an entry of a type ark does not restore. `s` or `S` replaces the execute character for setuid and
 setgid, `t` or `T` for sticky, as `ls -l` shows them. With `--json` `mode` is a string of octal
-digits, permission and special bits only, as `ark debug node` prints it: `"0755"`, `"04755"`.
+digits, permission and special bits only, as `ark debug node` prints it, at least four characters
+wide: `"0755"`, `"04755"`, `"0000"`.
 `restore --dry-run --json` prints the same.
 
 The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
