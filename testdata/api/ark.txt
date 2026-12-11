@@ -285,6 +285,7 @@ type RestoreResult struct
 type RestoreResult struct, BytesRestored int64
 type RestoreResult struct, FilesRestored int64
 type RestoreResult struct, Skipped []error
+type RestoreResult struct, Warnings []error
 type RewalkSource interface
 type RewalkSource interface, Rewalk(context.Context, func(FileInfo) error) error
 type RewalkSource interface, embedded Source
@@ -374,6 +375,7 @@ var ErrCorruptManifest = errors.New("ark: corrupt snapshot manifest")
 var ErrCorruptTree = errors.New("ark: corrupt snapshot tree")
 var ErrEmptyPolicy = errors.New("ark: forget policy keeps nothing and no ids given")
 var ErrEntryChanged = errors.New("ark: entry changed during backup")
+var ErrEntryMetadata = errors.New("ark: entry metadata not set")
 var ErrEntrySkipped = errors.New("ark: entry skipped")
 var ErrEntryUnreadable = errors.New("ark: entry unreadable")
 var ErrIncompatibleSourceType = errors.New("ark: incompatible source type")

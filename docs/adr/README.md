@@ -73,3 +73,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0056 | [Policy forget passes over a snapshot without its tree](0056-policy-forget-passes-over-a-snapshot-without-its-tree.md) | accepted | 2026-12-07 |
 | 0057 | [Every reader takes zstd windows up to 8 MiB](0057-every-reader-takes-zstd-windows-up-to-8-mib.md) | accepted | 2026-12-08 |
 | 0058 | [A source reports an unreadable entry in band](0058-a-source-reports-an-unreadable-entry-in-band.md) | accepted | 2026-12-10 |
+| 0059 | [A sink reports metadata it could not set](0059-a-sink-reports-metadata-it-could-not-set.md) | accepted | 2026-12-11 |

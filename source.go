@@ -225,6 +225,16 @@ type RewalkSource interface {
 //     content it cannot create, such as a device node without the privilege
 //     to make one; the restore goes on and reports the entry in
 //     RestoreResult.Skipped
+//   - return an error wrapping [ErrEntryMetadata] from Receive for an entry it
+//     created, and whose r it consumed, but could not give all of its
+//     metadata (mode, times, extended attributes, as root the owner); the
+//     restore counts the entry as restored, goes on and reports it in
+//     RestoreResult.Warnings. One such error per entry: what Close applies
+//     later, such as a directory's mode and mtime, Close reports instead,
+//     together with what Receive could not set on that entry
+//   - from Close, join with [errors.Join] one error per entry it could not
+//     finish, each naming the entry's path; those wrapping ErrEntryMetadata
+//     become warnings, any other fails the restore
 type Sink interface {
 	Open(ctx context.Context, meta SourceMeta) error
 	Receive(ctx context.Context, entry FileInfo, r io.Reader) error

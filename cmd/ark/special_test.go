@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
+	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 )
 
 // deviceSource yields a file and a character device, what a privileged
@@ -32,6 +33,8 @@ func (deviceSource) Walk(_ context.Context, fn ark.WalkFunc) error {
 	return fn(ark.FileInfo{Path: "null", Mode: 0o666, Type: ark.FileTypeCharDevice, DevMajor: 1, DevMinor: 3}, nil)
 }
 
+// TestRestoreWarnsAboutASkippedDevice: the device is left out with a warning,
+// the rest is restored, and the restore exits 7.
 func TestRestoreWarnsAboutASkippedDevice(t *testing.T) {
 	// Not 0,0: Linux lets anyone make that one, an overlayfs whiteout.
 	if unix.Mknod(filepath.Join(t.TempDir(), "probe"), unix.S_IFCHR|0o600, int(unix.Mkdev(1, 3))) == nil {
@@ -55,7 +58,7 @@ func TestRestoreWarnsAboutASkippedDevice(t *testing.T) {
 
 	dest := filepath.Join(t.TempDir(), "out")
 	code, _, stderr := runCaptureAll(t, "-r", repo, "restore", string(snap.ID), dest)
-	if code != 0 {
+	if code != exitcode.Incomplete {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 	if !strings.Contains(stderr, "warning: restore: skipped null:") {
@@ -68,7 +71,7 @@ func TestRestoreWarnsAboutASkippedDevice(t *testing.T) {
 	jsonDest := filepath.Join(t.TempDir(), "json")
 	code, stdout, _ := runCaptureAll(t, "-r", repo, "--json", "restore", string(snap.ID), jsonDest)
 	var res struct{ Skipped []string }
-	if err := json.Unmarshal([]byte(stdout), &res); code != 0 || err != nil {
+	if err := json.Unmarshal([]byte(stdout), &res); code != exitcode.Incomplete || err != nil {
 		t.Fatalf("--json restore: exit %d, %v, stdout %q", code, err, stdout)
 	}
 	if len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], "null") {

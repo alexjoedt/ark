@@ -207,9 +207,13 @@ An entry other than a directory that doesn't end up with its stored owner and gr
 setuid and setgid bits, as `cp` does, so a restored program doesn't run as the user who restored
 it. A directory keeps them.
 
-Every entry gets its stored mtime, a symlink its own and not that of its target. A filesystem
-that can't set the time of a symlink leaves the link at the time of the restore, and the restore
-succeeds.
+Every entry gets its stored mtime, a symlink its own and not that of its target.
+
+An entry whose mode, mtime or extended attributes the restore can't set, or as root its owner, is
+still restored with its content. The restore prints one `warning: restore: <path>: ...` line per
+such entry on stderr, naming what wasn't set, also with `--json` and `--quiet`, and `--json` lists
+the lines under `warnings`. The restore goes on and exits 7. A target filesystem without extended
+attributes warns of every entry that has some. Owners without root don't count: they never warn.
 
 A snapshot stores the content of a sparse file, zeros included, and not where its holes were. The
 restore finds them again: it doesn't write a run of zeros that fills a block of 4096 bytes, so the
@@ -230,8 +234,11 @@ the mode 0755 under the umask.
 
 A device node needs the privilege to create one, usually root, and a fifo or device node needs a
 filesystem that holds them; vfat, exFAT and SMB shares don't. Otherwise the restore skips each such
-entry with a warning on stderr, restores everything else, and exits 0. `--json` lists the skipped
-entries' errors under `skipped`.
+entry with a warning on stderr, also with `--json` and `--quiet`, restores everything else, and
+exits 7. `--json` lists the skipped entries' errors under `skipped`.
+
+A restore exits 0 only when every entry is back as stored, owners without root aside. `--json`
+always carries `skipped` and `warnings`, as empty lists when there are none.
 
 | Flag | Meaning |
 |---|---|
@@ -624,6 +631,11 @@ volume is created. The contents of an existing one are replaced. The containers 
 
 The root directory of the volume gets the owner, mode and mtime that the snapshot stores, in a new
 volume and in a replaced one. A restore with `--path` leaves the root directory as it is.
+
+A fifo or device node the daemon doesn't create in the volume is skipped with a warning on stderr,
+also with `--json` and `--quiet`, and the restore exits 7. `--json` lists the skipped entries'
+errors under `skipped`, and carries `warnings` as an empty list: the volume is written through tar
+in a container, so ark doesn't learn which metadata it set.
 
 | Flag | Meaning |
 |---|---|

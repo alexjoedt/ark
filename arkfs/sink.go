@@ -45,6 +45,34 @@ type dirMeta struct {
 	path    string // slash path from the root
 	mode    os.FileMode
 	modTime time.Time
+	unset   unset // what Receive could not set, reported with the rest in Close
+}
+
+// unset collects what the sink could not set on one entry, so that it reports
+// the entry once, whatever failed.
+type unset []string
+
+// add notes what with the error err, nothing when err is nil.
+func (u *unset) add(what string, err error) {
+	if err != nil {
+		*u = append(*u, what+" ("+err.Error()+")")
+	}
+}
+
+// owner notes a failed chown. A restore without root sets no owner
+// (errNoRoot), which is no failure.
+func (u *unset) owner(err error) {
+	if !errors.Is(err, errNoRoot) {
+		u.add("owner", err)
+	}
+}
+
+// err returns the warning for the entry at path, nil when all was set.
+func (u *unset) err(path string) error {
+	if len(*u) == 0 {
+		return nil
+	}
+	return fmt.Errorf("arkfs: not set on %s: %s: %w", path, strings.Join(*u, ", "), ark.ErrEntryMetadata)
 }
 
 // NewSink creates an ark.Sink that writes restored entries under root.
@@ -72,16 +100,20 @@ type dirMeta struct {
 // not where its holes were. A file that had none and holds such zeros, a swap
 // file or a preallocated image, comes back with holes too.
 //
-// Times are restored best effort, a symlink's own included. A filesystem
-// that cannot set the time of a symlink leaves it at the time of the restore.
+// An entry whose mode, times, a symlink's own included, or extended
+// attributes could not be set is still restored: Receive returns an error
+// wrapping ark.ErrEntryMetadata that names the entry and what was not set,
+// once per entry. For a directory, whose mode and mtime are set last, Close
+// reports it. A target without extended attributes reports every entry that
+// has some.
 //
-// Owners are restored as root, that is with the effective uid 0, best effort.
-// Without root the sink makes no chown call and leaves out the extended
-// attributes only root writes (security.*, trusted.*); neither is an error.
-// An entry other than a directory that does not end up with its stored owner
-// and group is restored without its setuid and setgid bits. On Linux
-// before 6.6 without /proc a fifo or device node keeps the mode that the umask
-// left it.
+// Owners are restored as root, that is with the effective uid 0, and a failed
+// chown is reported the same way. Without root the sink makes no chown call
+// and leaves out the extended attributes only root writes (security.*,
+// trusted.*); neither is reported. An entry other than a directory that does
+// not end up with its stored owner and group is restored without its setuid
+// and setgid bits. On Linux before 6.6 without /proc the mode of a fifo or
+// device node cannot be set without following a symlink, and is reported.
 func NewSink(root string) (ark.Sink, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -156,10 +188,11 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return nil
 		}
 		fd := int(s.dir.Fd())
-		_ = fchown(fd, entry.UID, entry.GID)
-		writeXattrs(fd, entry.Xattrs)
+		var u unset
+		u.owner(fchown(fd, entry.UID, entry.GID))
+		writeXattrs(fd, entry.Xattrs, &u)
 		// First in, so Close sets its mode and mtime last, after its children.
-		s.dirs = append(s.dirs, dirMeta{path: ".", mode: entry.Mode, modTime: entry.ModTime})
+		s.dirs = append(s.dirs, dirMeta{path: ".", mode: entry.Mode, modTime: entry.ModTime, unset: u})
 		return nil
 	}
 	parent, name, err := s.parent(entry.Path, true)
@@ -183,20 +216,25 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 			return fmt.Errorf("arkfs: mkdir %s: %w", target, err)
 		}
 		defer unix.Close(fd)
-		_ = fchown(fd, entry.UID, entry.GID)
-		writeXattrs(fd, entry.Xattrs)
+		var u unset
+		u.owner(fchown(fd, entry.UID, entry.GID))
+		writeXattrs(fd, entry.Xattrs, &u)
 		// Defer mode and mtime: the dir must stay writable for its children,
 		// and creating them updates its mtime.
-		s.dirs = append(s.dirs, dirMeta{path: path.Clean("./" + entry.Path), mode: entry.Mode, modTime: entry.ModTime})
+		s.dirs = append(s.dirs, dirMeta{
+			path: path.Clean("./" + entry.Path), mode: entry.Mode, modTime: entry.ModTime, unset: u,
+		})
 
 	case ark.FileTypeSymlink:
 		removeAt(parent, name) // remove stale entry if present
 		if err := unix.Symlinkat(entry.LinkDest, parent, name); err != nil {
 			return fmt.Errorf("arkfs: symlink %s -> %s: %w", target, entry.LinkDest, err)
 		}
-		_ = fchownat(parent, name, entry.UID, entry.GID)
+		var u unset
+		u.owner(fchownat(parent, name, entry.UID, entry.GID))
 		// The link's own time, never its target's.
-		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
+		u.add("times", setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW))
+		return u.err(target)
 
 	case ark.FileTypeRegular:
 		return writeFile(parent, name, target, entry, r)
@@ -231,7 +269,11 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 		if linkErr != nil {
 			// A target filesystem without hardlinks, or a restore split
 			// across devices: a copy keeps the content, not the sharing.
-			if copyErr := copyFile(from, fromName, parent, name, target, entry); copyErr != nil {
+			copyErr := copyFile(from, fromName, parent, name, target, entry)
+			if errors.Is(copyErr, ark.ErrEntryMetadata) {
+				return copyErr // the copy is there
+			}
+			if copyErr != nil {
 				return fmt.Errorf("arkfs: hardlink %s -> %s: %w (copy fallback: %w)",
 					target, entry.LinkDest, linkErr, copyErr)
 			}
@@ -242,9 +284,12 @@ func (s *fileSink) Receive(_ context.Context, entry ark.FileInfo, r io.Reader) e
 		if err := makeNode(parent, name, target, entry); err != nil {
 			return err
 		}
+		var u unset
 		owner := fchownat(parent, name, entry.UID, entry.GID)
-		_ = chmodAt(parent, name, ark.UnixMode(ownedMode(owner, entry.Mode)))
-		setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
+		u.owner(owner)
+		u.add("mode", chmodAt(parent, name, ark.UnixMode(ownedMode(owner, entry.Mode))))
+		u.add("times", setTimes(parent, name, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW))
+		return u.err(target)
 
 	case ark.FileTypeUnsupported:
 	}
@@ -265,8 +310,19 @@ func tmpName(name string) string {
 // content of r and the metadata of entry. path names it in errors. The file
 // is written under a temp name in dirfd and renamed onto name once it is
 // whole, so name never holds a part of it; a failure removes the temp file.
-// The rename replaces, never writes through, what holds name.
-func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (err error) {
+// The rename replaces, never writes through, what holds name. Metadata it
+// could not set comes back wrapping ark.ErrEntryMetadata, with the file in
+// place.
+func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) error {
+	var u unset
+	if err := createFile(dirfd, name, path, entry, r, &u); err != nil {
+		return err
+	}
+	return u.err(path)
+}
+
+// createFile is writeFile, with what it could not set noted in u.
+func createFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader, u *unset) (err error) {
 	tmp := tmpName(name)
 	// O_EXCL: what took the temp name fails the entry. A symlink, a fifo or a
 	// file with links outside the root is not written.
@@ -291,13 +347,14 @@ func writeFile(dirfd int, name, path string, entry ark.FileInfo, r io.Reader) (e
 	}
 	// The mode comes after the owner: chown clears setuid and setgid, and
 	// after the xattrs: a read-only mode refuses them. fchmod knows no umask.
-	mode := ownedMode(fchown(fd, entry.UID, entry.GID), entry.Mode)
-	writeXattrs(fd, entry.Xattrs)
-	_ = f.Chmod(mode)
+	owner := fchown(fd, entry.UID, entry.GID)
+	u.owner(owner)
+	writeXattrs(fd, entry.Xattrs, u)
+	u.add("mode", setMode(fd, ark.UnixMode(ownedMode(owner, entry.Mode))))
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("arkfs: close %s: %w", path, err)
 	}
-	setTimes(dirfd, tmp, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW)
+	u.add("times", setTimes(dirfd, tmp, entry.ModTime, unix.AT_SYMLINK_NOFOLLOW))
 	if err := renameOnto(dirfd, tmp, name); err != nil {
 		return fmt.Errorf("arkfs: rename %s: %w", path, err)
 	}
@@ -389,9 +446,12 @@ func copyFile(srcDir int, srcName string, dirfd int, name, path string, entry ar
 // Close applies deferred directory modes and mtimes in reverse order (deepest
 // first) so that parent directories are not affected by child writes.
 //
-// It returns the first error that kept a directory from being reached.
+// It returns the first error that kept a directory from being reached, joined
+// with one error wrapping ark.ErrEntryMetadata per directory whose metadata
+// was not all set.
 func (s *fileSink) Close() error {
 	var failed error
+	var warnings []error
 	for _, d := range slices.Backward(s.dirs) {
 		fd, err := s.walk(d.path, false)
 		if err != nil {
@@ -404,9 +464,12 @@ func (s *fileSink) Close() error {
 			}
 			continue
 		}
-		_ = unix.Fchmod(fd, ark.UnixMode(d.mode))
-		setTimes(fd, ".", d.modTime, 0)
+		d.unset.add("mode", setMode(fd, ark.UnixMode(d.mode)))
+		d.unset.add("times", setTimes(fd, ".", d.modTime, 0))
 		_ = unix.Close(fd)
+		if err := d.unset.err(filepath.Join(s.root, filepath.FromSlash(d.path))); err != nil {
+			warnings = append(warnings, err)
+		}
 	}
 	s.dirs = nil
 	s.owned = false
@@ -414,7 +477,7 @@ func (s *fileSink) Close() error {
 		_ = s.dir.Close()
 		s.dir = nil
 	}
-	return failed
+	return errors.Join(append(warnings, failed)...)
 }
 
 // parent opens the directory that holds the entry at the slash path p of the
@@ -532,13 +595,23 @@ func removeAt(dirfd int, name string) {
 	}
 }
 
-// setTimes sets atime and mtime of name in the directory dirfd to t, best
-// effort. The zero time leaves them alone, as [os.Chtimes] does.
-func setTimes(dirfd int, name string, t time.Time, flags int) {
+// The calls that set an entry's metadata, which a test swaps for one that
+// fails.
+var (
+	setOwner   = unix.Fchown
+	setMode    = unix.Fchmod
+	setTimesAt = unix.UtimesNanoAt
+)
+
+// setTimes sets atime and mtime of name in the directory dirfd to t. The zero
+// time leaves them alone, as [os.Chtimes] does.
+func setTimes(dirfd int, name string, t time.Time, flags int) error {
 	if t.IsZero() {
-		return
+		return nil
 	}
-	if ts, err := unix.TimeToTimespec(t); err == nil {
-		_ = unix.UtimesNanoAt(dirfd, name, []unix.Timespec{ts, ts}, flags)
+	ts, err := unix.TimeToTimespec(t)
+	if err != nil {
+		return err
 	}
+	return setTimesAt(dirfd, name, []unix.Timespec{ts, ts}, flags)
 }

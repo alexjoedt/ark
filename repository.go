@@ -365,6 +365,7 @@ func (r *Repository) Restore(
 		FilesRestored: stats.FilesRestored,
 		BytesRestored: stats.BytesRestored,
 		Skipped:       stats.Skipped,
+		Warnings:      stats.Warnings,
 	}, nil
 }
 

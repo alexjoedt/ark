@@ -574,7 +574,7 @@ func reportVolumeRestore(
 	}
 	pr.Done(out.R("files", "%s", out.Count(res.FilesRestored)),
 		out.R("size", "%s", out.Bytes(res.BytesRestored)))
-	skipped := warnSkipped(p, res.Skipped)
+	skipped, warnings := warnAll(p, res.Skipped), warnAll(p, res.Warnings)
 
 	var jerr error
 	if p.Mode().JSON {
@@ -584,12 +584,16 @@ func reportVolumeRestore(
 			"files_restored": res.FilesRestored,
 			"bytes_restored": res.BytesRestored,
 			"skipped":        skipped,
+			"warnings":       warnings,
 		})
 	}
 	if err != nil {
 		return fmt.Errorf("docker restore %s: %w", id, err)
 	}
-	return jerr
+	if jerr != nil {
+		return jerr
+	}
+	return restoreExit(res)
 }
 
 // backupVolume is the volume docker backup works on: the argument, else the

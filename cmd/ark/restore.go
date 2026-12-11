@@ -91,30 +91,44 @@ func restoreCommand() *cli.Command {
 			if os.Geteuid() != 0 {
 				p.Notef("owners were not set: only root can set them")
 			}
-			skipped := warnSkipped(p, res.Skipped)
+			skipped, warnings := warnAll(p, res.Skipped), warnAll(p, res.Warnings)
 
 			if p.Mode().JSON {
-				return p.JSON(map[string]any{
+				if err := p.JSON(map[string]any{
 					"snapshot_id":    snap.ID,
 					"files_restored": res.FilesRestored,
 					"bytes_restored": res.BytesRestored,
 					"skipped":        skipped,
-				})
+					"warnings":       warnings,
+				}); err != nil {
+					return err
+				}
 			}
-			return nil
+			return restoreExit(res)
 		},
 	}
 }
 
-// warnSkipped warns about each entry a restore skipped and returns their
-// messages for --json, an empty list when none was skipped.
-func warnSkipped(p *out.Printer, skipped []error) []string {
-	msgs := make([]string, 0, len(skipped))
-	for _, err := range skipped {
-		p.Warnf("%v", err)
+// warnAll warns about each entry a restore skipped or restored without all
+// of its metadata and returns their messages for --json, an empty list when
+// there are none. They explain exit 7, so --quiet shows them.
+func warnAll(p *out.Printer, errs []error) []string {
+	msgs := make([]string, 0, len(errs))
+	for _, err := range errs {
+		p.WarnAlwaysf("%v", err)
 		msgs = append(msgs, err.Error())
 	}
 	return msgs
+}
+
+// restoreExit is exit 7 for a restore that skipped an entry or left metadata
+// unset: only a restore that put back everything as stored exits 0, owners
+// without root aside.
+func restoreExit(res *ark.RestoreResult) error {
+	if len(res.Skipped) > 0 || len(res.Warnings) > 0 {
+		return exitcode.Warned()
+	}
+	return nil
 }
 
 // cacheSize parses --cache. "0" disables the cache, which ParseBytes alone

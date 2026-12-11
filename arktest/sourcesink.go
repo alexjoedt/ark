@@ -53,6 +53,12 @@ const (
 // such a location. The location is whatever names one medium for the
 // implementation, a directory for arkfs and a volume name for arkdocker.
 //
+// Every entry belongs to the user running the suite, so the Sink sets all of
+// its metadata: an error wrapping ark.ErrEntryMetadata, from Receive or
+// Close, fails the suite, except for an extended attribute the medium does
+// not take, which skips the Xattrs test. Such an error from Receive still
+// means the entry was created and its reader consumed.
+//
 //	func TestSourceSinkConformance(t *testing.T) {
 //		arktest.RunSourceSinkTests(t, ark.SourceTypeFile,
 //			func(t *testing.T, loc string) ark.Source { ... },
@@ -139,14 +145,23 @@ func writeSkipping(
 		if e.Type == ark.FileTypeRegular {
 			r = io.LimitReader(bytes.NewReader([]byte(e.Content)), info.Size)
 		}
-		if err := sink.Receive(ctx, info, r); errors.Is(err, ark.ErrEntrySkipped) && r == nil {
+		err := sink.Receive(ctx, info, r)
+		switch {
+		case errors.Is(err, ark.ErrEntrySkipped) && r == nil:
 			skipped[e.Path] = err
-		} else if err != nil {
+		case errors.Is(err, ark.ErrEntryMetadata) && len(e.Xattrs) > 0:
+			_ = sink.Close()
+			t.Skipf("the medium does not take the extended attributes: %v", err)
+		case errors.Is(err, ark.ErrEntryMetadata):
+			t.Fatalf("Sink.Receive(%s) left metadata of an entry the user owns unset: %v", e.Path, err)
+		case err != nil:
 			t.Fatalf("Sink.Receive(%s): %v", e.Path, err)
 		}
 	}
 
-	if err := sink.Close(); err != nil {
+	if err := sink.Close(); errors.Is(err, ark.ErrEntryMetadata) {
+		t.Fatalf("Sink.Close left metadata of an entry the user owns unset: %v", err)
+	} else if err != nil {
 		t.Fatalf("Sink.Close: %v", err)
 	}
 	return location, skipped

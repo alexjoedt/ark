@@ -47,6 +47,14 @@ var (
 	// RestoreResult.Skipped.
 	ErrEntrySkipped = errors.New("ark: entry skipped")
 
+	// ErrEntryMetadata is wrapped by a Sink that created an entry, with its
+	// content, but could not set all of its metadata, such as its mode, its
+	// times or an extended attribute. Receive returns it for the entry it was
+	// handed, Close joins one per entry whose metadata it applies last, such as
+	// the mode and mtime of a directory. Restore counts the entry as restored,
+	// goes on and lists it in RestoreResult.Warnings.
+	ErrEntryMetadata = errors.New("ark: entry metadata not set")
+
 	// ErrEntryChanged is wrapped by a Source whose file changed between the
 	// walk and its read. An open func returning it means the walk's entry is
 	// gone (swapped for another inode or type, or removed): the backup drops

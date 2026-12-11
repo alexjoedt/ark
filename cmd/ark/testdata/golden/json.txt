@@ -107,7 +107,8 @@ no matches
   "bytes_restored": 10,
   "files_restored": 2,
   "skipped": [],
-  "snapshot_id": "<id1>"
+  "snapshot_id": "<id1>",
+  "warnings": []
 }
 --- stderr
 owners were not set: only root can set them

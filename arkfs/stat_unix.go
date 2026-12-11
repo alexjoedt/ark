@@ -36,7 +36,7 @@ var errNoRoot = errors.New("arkfs: owner not set without root")
 // either.
 func fchown(fd, uid, gid int) error {
 	if os.Geteuid() == 0 {
-		return unix.Fchown(fd, uid, gid)
+		return setOwner(fd, uid, gid)
 	}
 	var st unix.Stat_t
 	return unowned(unix.Fstat(fd, &st), &st, uid, gid)

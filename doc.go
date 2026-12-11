@@ -114,6 +114,14 @@
 // returns an error wrapping ErrEntrySkipped:
 // the restore goes on and lists the error in RestoreResult.Skipped.
 //
+// A sink that created an entry but could not set all of its metadata, its
+// mode, times or an extended attribute, returns an error wrapping
+// ErrEntryMetadata from Receive, once per entry, after it consumed r. What it
+// sets only in Close, such as the mode and mtime of a directory, it reports
+// there: Close joins one error per entry with [errors.Join], each naming the
+// entry. The restore counts such an entry as restored and lists the error in
+// RestoreResult.Warnings; any other error from Close fails the restore.
+//
 // Prove both with the conformance suites in package arktest, which a foreign
 // Source and Sink are expected to pass:
 //

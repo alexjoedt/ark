@@ -291,6 +291,11 @@ type RestoreResult struct {
 	// wrapping ErrEntrySkipped, in restore order. Each names the entry's
 	// path; the restore of every other entry went on.
 	Skipped []error
+	// Warnings holds one error per entry the sink restored without all of
+	// its metadata, wrapping ErrEntryMetadata, in the order the sink reported
+	// them. Each names the entry's path; such an entry counts in
+	// FilesRestored and BytesRestored.
+	Warnings []error
 }
 
 // PruneResult is returned by Prune. A dry run fills it with what the same

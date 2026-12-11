@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
@@ -347,4 +349,111 @@ func TestRestoreSaysOnceThatOwnersWereNotSet(t *testing.T) {
 	if code != 0 || strings.Contains(stderr, line) {
 		t.Errorf("restore -q: exit %d, stderr %q; want exit 0 and no owner line", code, stderr)
 	}
+}
+
+// xattrSource is one file with an extended attribute Linux refuses to set.
+type xattrSource struct{}
+
+const refusedXattr = "system.ark-refused"
+
+func (xattrSource) Meta() ark.SourceMeta {
+	return ark.SourceMeta{Name: "xattr", Type: ark.SourceTypeFile}
+}
+
+func (xattrSource) Walk(_ context.Context, fn ark.WalkFunc) error {
+	info := ark.FileInfo{Path: "f", Size: 4, Mode: 0o644, Type: ark.FileTypeRegular,
+		UID: os.Getuid(), GID: os.Getgid(), Xattrs: map[string][]byte{refusedXattr: []byte("v")}}
+	return fn(info, func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("keep")), nil })
+}
+
+// TestRestoreWarnsOfMetadataItCannotSet: the file is restored, its xattr is
+// not; one warning names both, under --quiet too, --json lists it and the
+// exit code is 7.
+func TestRestoreWarnsOfMetadataItCannotSet(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if setxattr(probe, refusedXattr) == nil {
+		t.Skipf("the file system takes %s", refusedXattr)
+	}
+	ctx := context.Background()
+	repo := initRepo(t)
+	b, err := arklocal.New(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := ark.Open(ctx, b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := r.Backup(ctx, xattrSource{})
+	if cerr := r.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dest := t.TempDir()
+	code, stdout, stderr := runCaptureAll(t, "-q", "--json", "-r", repo, "restore", string(snap.ID), dest)
+	var res struct {
+		FilesRestored int64 `json:"files_restored"`
+		Skipped       []string
+		Warnings      []string
+	}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("--json %q: %v", stdout, err)
+	}
+	if code != exitcode.Incomplete || res.FilesRestored != 1 || len(res.Warnings) != 1 ||
+		res.Skipped == nil || len(res.Skipped) != 0 {
+		t.Fatalf("exit %d, stdout %q, want 7, one file and one warning", code, stdout)
+	}
+	if strings.Count(stderr, "warning: ") != 1 || !strings.Contains(stderr, "warning: restore: f: ") ||
+		!strings.Contains(stderr, refusedXattr) {
+		t.Errorf("stderr %q, want one warning naming f and %s", stderr, refusedXattr)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "f")); err != nil || string(b) != "keep" {
+		t.Errorf("f holds %q, %v, want its content", b, err)
+	}
+}
+
+// TestRestoreExitsSevenForSkippedEntries: a skipped entry or a warning exits
+// 7, in ark restore and in ark docker restore; a clean result exits 0.
+func TestRestoreExitsSevenForSkippedEntries(t *testing.T) {
+	skipped := fmt.Errorf("restore: skipped null: %w", ark.ErrEntrySkipped)
+	warned := fmt.Errorf("restore: f: %w", ark.ErrEntryMetadata)
+	for _, c := range []struct {
+		name string
+		res  ark.RestoreResult
+		want int
+	}{
+		{"clean", ark.RestoreResult{FilesRestored: 1}, exitcode.OK},
+		{"skipped", ark.RestoreResult{Skipped: []error{skipped}}, exitcode.Incomplete},
+		{"warned", ark.RestoreResult{Warnings: []error{warned}}, exitcode.Incomplete},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if code, _ := exitcode.Of(restoreExit(&c.res)); code != c.want {
+				t.Errorf("restore: exit %d, want %d", code, c.want)
+			}
+			var stdout, stderr bytes.Buffer
+			p := out.NewWriter(out.Mode{JSON: true, Quiet: true}, &stdout, &stderr, nil)
+			err := reportVolumeRestore(p, p.Progress("restore"), "abc", "v", &c.res, nil)
+			if code, _ := exitcode.Of(err); code != c.want {
+				t.Errorf("docker restore: exit %d (%v), want %d", code, err, c.want)
+			}
+			var got struct{ Skipped, Warnings []string }
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || got.Skipped == nil || got.Warnings == nil ||
+				len(got.Skipped)+len(got.Warnings) != len(c.res.Skipped)+len(c.res.Warnings) {
+				t.Errorf("docker restore --json %q, %v", stdout.String(), err)
+			}
+			if n := strings.Count(stderr.String(), "warning: "); n != len(c.res.Skipped)+len(c.res.Warnings) {
+				t.Errorf("docker restore -q: stderr %q, want every warning", stderr.String())
+			}
+		})
+	}
+}
+
+func setxattr(path, name string) error {
+	return unix.Setxattr(path, name, []byte("v"), 0)
 }

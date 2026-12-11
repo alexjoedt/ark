@@ -290,8 +290,8 @@ The complete program is
 | Method | Called | Rule |
 |---|---|---|
 | `Open` | once, before any entry | reject a source type the sink can't restore with an error that wraps `ark.ErrIncompatibleSourceType` |
-| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create |
-| `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open` |
+| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create, and one that wraps `ark.ErrEntryMetadata` for an entry it created without all of its metadata |
+| `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open`; join one error per entry whose metadata it couldn't set with `errors.Join` |
 
 Entries arrive in walk order: parents before children, and a hardlink after its target.
 
@@ -310,6 +310,15 @@ lists one error per such entry, and every other entry is restored. `arkfs` skips
 way when the restore runs without the privilege to create one, and a fifo or device node when the
 target filesystem can't hold it. The volume sink of `arkdocker` skips each fifo or device node the
 daemon doesn't create in the volume the same way.
+
+An entry the sink created, with its content, but without all of its metadata doesn't fail the
+restore either. `Receive` returns an error that wraps `ark.ErrEntryMetadata` and names what
+wasn't set, at most one per entry. What the sink sets only in `Close`, such as a directory's mode
+and mtime, it reports there: `Close` returns `errors.Join` of one error per such entry, each
+naming the entry's path. The restore counts these entries in `FilesRestored` and lists the errors
+in `RestoreResult.Warnings`; any other error from `Close` fails the restore. `arkfs` reports a
+mode, mtime or extended attribute it couldn't set this way, and as root an owner. Without root it
+sets no owner and reports none.
 
 ## Test your source and sink
 
