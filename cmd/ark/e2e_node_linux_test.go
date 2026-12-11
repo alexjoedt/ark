@@ -97,7 +97,7 @@ func nodeCases(t *testing.T, bin, repo string) {
 		t.Helper()
 		var info struct {
 			Stored struct {
-				TreePacks int64 `json:"treepacks"`
+				TreePacks int64 `json:"tree_packs"`
 			} `json:"stored"`
 		}
 		out, _ := run(nil, 0, "info")

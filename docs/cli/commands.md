@@ -385,7 +385,7 @@ backup or fails on it, as prune does.
 | `snapshots` | the number of snapshots |
 | `total_size` | the summed size of the files |
 | `stored_size` | the size of the repository |
-| `stored` | bytes per kind: `datapacks`, `treepacks`, `indexes`, `snapshots`, `keys`, `other` |
+| `stored` | bytes per kind: `data_packs`, `tree_packs`, `indexes`, `snapshots`, `keys`, `other` |
 | `bytes_freed` | with `--exact`: what a prune deletes |
 | `bytes_unused` | with `--exact`: unused bytes that a prune leaves in place |
 

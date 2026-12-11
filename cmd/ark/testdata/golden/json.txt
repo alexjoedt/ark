@@ -199,12 +199,12 @@ owners were not set: only root can set them
 {
   "snapshots": 1,
   "stored": {
-    "datapacks": <bytes>,
+    "data_packs": <bytes>,
     "indexes": <bytes>,
     "keys": <bytes>,
     "other": <bytes>,
     "snapshots": <bytes>,
-    "treepacks": <bytes>
+    "tree_packs": <bytes>
   },
   "stored_size": <bytes>,
   "total_size": 10
@@ -217,12 +217,12 @@ owners were not set: only root can set them
   "bytes_unused": 0,
   "snapshots": 1,
   "stored": {
-    "datapacks": <bytes>,
+    "data_packs": <bytes>,
     "indexes": <bytes>,
     "keys": <bytes>,
     "other": <bytes>,
     "snapshots": <bytes>,
-    "treepacks": <bytes>
+    "tree_packs": <bytes>
   },
   "stored_size": <bytes>,
   "total_size": 10
