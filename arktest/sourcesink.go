@@ -53,6 +53,14 @@ const (
 // such a location. The location is whatever names one medium for the
 // implementation, a directory for arkfs and a volume name for arkdocker.
 //
+// Every entry belongs to the user running the suite, so the Sink sets all of
+// its metadata: an error wrapping ark.ErrEntryMetadata, from Receive or
+// Close, fails the suite. A medium may not take extended attributes: when
+// entries with some meet such an error, the suite writes them again without
+// their extended attributes to a fresh medium, and only an error there
+// fails it; the Xattrs test then skips. Such an error from Receive still
+// means the entry was created and its reader consumed.
+//
 //	func TestSourceSinkConformance(t *testing.T) {
 //		arktest.RunSourceSinkTests(t, ark.SourceTypeFile,
 //			func(t *testing.T, loc string) ark.Source { ... },
@@ -105,7 +113,10 @@ func write(t *testing.T, newSink func(t *testing.T) (ark.Sink, string), meta ark
 
 // writeSkipping is write, except that an entry the sink refuses with an error
 // wrapping ark.ErrEntrySkipped is returned with that error instead of failing
-// the test.
+// the test. Metadata not set on entries with extended attributes, from
+// Receive or Close, has the entries written again to a fresh sink without
+// them: a medium without extended attributes passes that way, and any other
+// metadata the sink does not set fails the test there.
 func writeSkipping(
 	t *testing.T,
 	newSink func(t *testing.T) (ark.Sink, string),
@@ -139,17 +150,52 @@ func writeSkipping(
 		if e.Type == ark.FileTypeRegular {
 			r = io.LimitReader(bytes.NewReader([]byte(e.Content)), info.Size)
 		}
-		if err := sink.Receive(ctx, info, r); errors.Is(err, ark.ErrEntrySkipped) && r == nil {
+		err := sink.Receive(ctx, info, r)
+		switch {
+		case errors.Is(err, ark.ErrEntrySkipped) && r == nil:
 			skipped[e.Path] = err
-		} else if err != nil {
+		case errors.Is(err, ark.ErrEntryMetadata) && hasXattrs(entries):
+			_ = sink.Close()
+			return writeWithoutXattrs(t, newSink, meta, entries, err)
+		case errors.Is(err, ark.ErrEntryMetadata):
+			t.Fatalf("Sink.Receive(%s) left metadata of an entry the user owns unset: %v", e.Path, err)
+		case err != nil:
 			t.Fatalf("Sink.Receive(%s): %v", e.Path, err)
 		}
 	}
 
-	if err := sink.Close(); err != nil {
+	err := sink.Close()
+	switch {
+	case errors.Is(err, ark.ErrEntryMetadata) && hasXattrs(entries):
+		return writeWithoutXattrs(t, newSink, meta, entries, err)
+	case errors.Is(err, ark.ErrEntryMetadata):
+		t.Fatalf("Sink.Close left metadata of an entry the user owns unset: %v", err)
+	case err != nil:
 		t.Fatalf("Sink.Close: %v", err)
 	}
 	return location, skipped
+}
+
+func hasXattrs(entries []entry) bool {
+	return slices.ContainsFunc(entries, func(e entry) bool { return len(e.Xattrs) > 0 })
+}
+
+// writeWithoutXattrs is writeSkipping of entries without their extended
+// attributes, after err reported metadata not set with them.
+func writeWithoutXattrs(
+	t *testing.T,
+	newSink func(t *testing.T) (ark.Sink, string),
+	meta ark.SourceMeta,
+	entries []entry,
+	err error,
+) (string, map[string]error) {
+	t.Helper()
+	t.Logf("writing again without extended attributes, the medium may not take them: %v", err)
+	bare := slices.Clone(entries)
+	for i := range bare {
+		bare[i].Xattrs = nil
+	}
+	return writeSkipping(t, newSink, meta, bare)
 }
 
 // read walks a source and returns what it yielded, keyed by path.
@@ -183,13 +229,16 @@ func read(t *testing.T, newSource func(t *testing.T, location string) ark.Source
 }
 
 // readEntry opens and reads what a Source handed out, checking the contract
-// that only regular files get an open func.
+// that only regular files get an open func. A Source may pass one for another
+// entry only to report that it could not read it (ark.ErrEntryUnreadable);
+// the suite's trees hold no such entry.
 func readEntry(t *testing.T, info ark.FileInfo, open func() (io.ReadCloser, error)) (string, error) {
 	t.Helper()
 
 	if info.Type != ark.FileTypeRegular {
 		if open != nil {
-			t.Errorf("Source yielded an open func for %s, which is a %s", info.Path, info.Type)
+			t.Errorf("Source yielded an open func for %s, a %s the suite can read: open is nil for "+
+				"everything but a regular file and an entry reported as unreadable", info.Path, info.Type)
 		}
 		return "", nil
 	}

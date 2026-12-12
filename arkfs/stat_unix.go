@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"syscall"
@@ -23,9 +24,51 @@ func fileOwner(fi os.FileInfo) (uid, gid int) {
 	return 0, 0
 }
 
+// errNoRoot is the owner result of an entry restored without root that does
+// not belong to its stored owner: nobody asked for another one.
+var errNoRoot = errors.New("arkfs: owner not set without root")
+
+// fchown sets the owner of the open file fd when the restore runs as root,
+// that is with the effective uid 0. Without root it makes no chown call, since
+// only root may give a file away, and reports errNoRoot unless the file
+// already has that owner and group, as a file the restoring user stored
+// themself has. A user who holds CAP_CHOWN without uid 0 restores no owners
+// either.
+func fchown(fd, uid, gid int) error {
+	if os.Geteuid() == 0 {
+		return setOwner(fd, uid, gid)
+	}
+	var st unix.Stat_t
+	return unowned(unix.Fstat(fd, &st), &st, uid, gid)
+}
+
+// fchownat is fchown for name in the directory parent, never through a
+// symlink under that name.
+func fchownat(parent int, name string, uid, gid int) error {
+	if os.Geteuid() == 0 {
+		return unix.Fchownat(parent, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	var st unix.Stat_t
+	return unowned(unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW), &st, uid, gid)
+}
+
+// unowned returns errNoRoot unless st, read with the result statErr, shows
+// the owner uid and the group gid. A failed stat is returned as it is: the
+// owner is unknown, not merely left alone.
+func unowned(statErr error, st *unix.Stat_t, uid, gid int) error {
+	switch {
+	case statErr != nil:
+		return fmt.Errorf("stat: %w", statErr)
+	case int(st.Uid) == uid && int(st.Gid) == gid:
+		return nil
+	default:
+		return errNoRoot
+	}
+}
+
 // ownedMode returns mode as an entry other than a directory may carry it
 // once its owner was set, best effort, with the result owner: changing the
-// owner requires root. Setuid and setgid name the owner and the group, so they
+// owner requires root, and without root it is not tried (errNoRoot). Setuid and setgid name the owner and the group, so they
 // are dropped when those could not be set, as cp does: a restored file must
 // not hand the restoring user's identity to whoever runs it. A directory
 // keeps them: setgid there only passes the directory's group to new children,
@@ -100,6 +143,8 @@ func openWalked(ctx context.Context, path string, walked os.FileInfo) (*os.File,
 		return nil, changed("it is gone")
 	case errors.Is(err, unix.ENXIO):
 		return nil, changed("it is no longer a regular file")
+	case errors.Is(err, fs.ErrPermission):
+		return nil, leftOutError("open", path, err)
 	case err != nil:
 		return nil, fmt.Errorf("arkfs: open %s: %w", path, err)
 	}

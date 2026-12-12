@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 )
@@ -13,6 +14,7 @@ type restoreStats struct {
 	FilesRestored int64
 	BytesRestored int64
 	Skipped       []error
+	Warnings      []error
 	ChunksFetched int64
 	Duration      time.Duration
 }
@@ -82,9 +84,11 @@ func (r *Repository) runRestore(
 		return nil, err
 	}
 
-	if err := sink.Close(); err != nil {
+	warnings, err := sortMetadata(sink.Close())
+	if err != nil {
 		return nil, fmt.Errorf("restore: sink close failed: %w", err)
 	}
+	stats.Warnings = append(stats.Warnings, warnings...)
 
 	stats.ChunksFetched = fetcher.read
 	stats.Duration = time.Since(start)
@@ -101,6 +105,7 @@ func (r *Repository) runRestore(
 		"files", stats.FilesRestored,
 		"bytes", stats.BytesRestored,
 		"skipped", len(stats.Skipped),
+		"warnings", len(stats.Warnings),
 		"duration", stats.Duration,
 	)
 	return &stats, nil
@@ -219,15 +224,19 @@ func receive(
 
 	err := sink.Receive(ctx, fe.FileInfo, rd)
 	switch {
-	case err == nil:
+	case rd == nil && errors.Is(err, ErrEntrySkipped):
+		// An entry without content the sink cannot create, a device node
+		// without the privilege, costs that entry and not the restore. It
+		// goes first: an entry not created has no metadata to warn about.
+		stats.Skipped = append(stats.Skipped, fmt.Errorf("restore: skipped %s: %w", fe.Path, err))
+	case err == nil || errors.Is(err, ErrEntryMetadata):
 		stats.FilesRestored += files
 		if rd != nil {
 			stats.BytesRestored += fe.Size
 		}
-	case rd == nil && errors.Is(err, ErrEntrySkipped):
-		// An entry without content the sink cannot create, a device node
-		// without the privilege, costs that entry and not the restore.
-		stats.Skipped = append(stats.Skipped, fmt.Errorf("restore: skipped %s: %w", fe.Path, err))
+		if err != nil {
+			stats.Warnings = append(stats.Warnings, fmt.Errorf("restore: %s: %w", fe.Path, err))
+		}
 	default:
 		return fmt.Errorf("restore: sink error for %s: %w", fe.Path, err)
 	}
@@ -241,4 +250,39 @@ func receive(
 		BytesDone:   stats.BytesRestored,
 	})
 	return nil
+}
+
+// sortMetadata sorts the error of Sink.Close into the entries it restored
+// without all of their metadata, the leaves wrapping ErrEntryMetadata, and
+// what fails the restore, everything else. An error that wraps the sentinel
+// next to its cause, as [fmt.Errorf] with two %w does, is one leaf. A join
+// wrapped in another error, as [fmt.Errorf] with one %w around [errors.Join]
+// makes, is sorted leaf by leaf, so a failure next to a warning still fails.
+func sortMetadata(err error) (warnings []error, failed error) {
+	var failures []error
+	var sort func(err error)
+	sort = func(err error) {
+		if !errors.Is(err, ErrEntryMetadata) {
+			failures = append(failures, err)
+			return
+		}
+		for e := err; e != nil; e = errors.Unwrap(e) {
+			j, ok := e.(interface{ Unwrap() []error })
+			if !ok {
+				continue
+			}
+			if slices.Contains(j.Unwrap(), ErrEntryMetadata) {
+				break
+			}
+			for _, leaf := range j.Unwrap() {
+				sort(leaf)
+			}
+			return
+		}
+		warnings = append(warnings, fmt.Errorf("restore: %w", err))
+	}
+	if err != nil {
+		sort(err)
+	}
+	return warnings, errors.Join(failures...)
 }

@@ -157,8 +157,9 @@ The complete program is
   snapshot stores its mode, owner, `ModTime` and `Xattrs`. A source that yields none, as
   `ark.NewStreamSource` does, leaves the snapshot without a root entry; nothing is made up for it.
   A root that isn't a directory, or a second one, fails the backup.
-- **The open function.** Pass `nil` for everything but a regular file. For a regular file, the
-  function yields at most `Size` bytes and does no work until it's called.
+- **The open function.** Pass `nil` for everything but a regular file and an entry you report as
+  unreadable. For a regular file, the function yields at most `Size` bytes and does no work until
+  it's called.
 - **How often open is called.** At most once, and never when the parent snapshot already holds the
   file unchanged. The core closes the reader.
 - **A file that changed.** When open finds another file under the name, or none, return an error
@@ -169,6 +170,15 @@ The complete program is
   `SnapshotStats.Warnings`. Any other open or `Close` error fails the backup. A failed `Read` fails
   it too, unless the `Close` that follows returns an error wrapping `ark.ErrEntryChanged`: the entry
   then keeps what the backup stored before the failure.
+- **An entry you aren't allowed to read.** For a regular file, return an error from open that
+  wraps `ark.ErrEntryUnreadable` and the cause. For any other entry, such as a directory you can't
+  list or a name you can't stat, call the callback with the path, the fields you know, and an open
+  function that returns that error. The core calls it once to take the error. Either way the
+  backup leaves the entry out, with every hardlink that names it, and records a warning. Name each
+  path once, as an entry or as unreadable, and yield nothing below an unreadable directory: probe
+  a directory before you yield it. Use the error only for a refusal that belongs to the one entry,
+  such as a missing permission. Return an I/O error as it is, so the backup fails instead of
+  storing a snapshot with holes.
 - **Cancellation.** `Walk` stops with the context's error when the context is cancelled.
 - **Modification time.** A zero `ModTime` means unknown. Such a file never counts as unchanged and
   is read on every backup. Set `ModTime`, and `ChangeTime` and `Inode` where the medium has them,
@@ -280,8 +290,8 @@ The complete program is
 | Method | Called | Rule |
 |---|---|---|
 | `Open` | once, before any entry | reject a source type the sink can't restore with an error that wraps `ark.ErrIncompatibleSourceType` |
-| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create |
-| `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open` |
+| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create, and one that wraps `ark.ErrEntryMetadata` for an entry it created without all of its metadata |
+| `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open`; join one error per entry whose metadata it couldn't set with `errors.Join` |
 
 Entries arrive in walk order: parents before children, and a hardlink after its target.
 
@@ -300,6 +310,15 @@ lists one error per such entry, and every other entry is restored. `arkfs` skips
 way when the restore runs without the privilege to create one, and a fifo or device node when the
 target filesystem can't hold it. The volume sink of `arkdocker` skips each fifo or device node the
 daemon doesn't create in the volume the same way.
+
+An entry the sink created, with its content, but without all of its metadata doesn't fail the
+restore either. `Receive` returns an error that wraps `ark.ErrEntryMetadata` and names what
+wasn't set, at most one per entry. What the sink sets only in `Close`, such as a directory's mode
+and mtime, it reports there: `Close` returns `errors.Join` of one error per such entry, each
+naming the entry's path. The restore counts these entries in `FilesRestored` and lists the errors
+in `RestoreResult.Warnings`; any other error from `Close` fails the restore. `arkfs` reports a
+mode, mtime or extended attribute it couldn't set this way, and as root an owner. Without root it
+sets no owner and reports none.
 
 ## Test your source and sink
 

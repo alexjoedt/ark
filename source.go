@@ -107,8 +107,9 @@ type FileInfo struct {
 
 // WalkFunc is called for each entry produced by a Source.
 //
-// open is nil for every entry except regular files; the caller must check
-// entry.Type. For a regular file, open returns a reader for entry.Size bytes.
+// open is nil for every entry except regular files and entries the source
+// could not read (below); the caller must check entry.Type. For a regular
+// file, open returns a reader for entry.Size bytes.
 // The caller calls open at most once and closes the reader before
 // returning, or never calls it when the parent snapshot already holds the
 // file unchanged. A [ConcurrentSource] lets the caller open and read the
@@ -120,6 +121,15 @@ type FileInfo struct {
 // one when the file changed while it was read; the caller keeps what it read,
 // also when a Read failed before. Either way the caller records a warning and
 // goes on. A Read error alone fails the backup, whatever it wraps.
+//
+// open returns an error wrapping [ErrEntryUnreadable] for a regular file the
+// source is not allowed to open. A source that cannot read an entry of
+// another type, a directory it may not list, or cannot learn the type of
+// one, calls fn with the entry's Path, any other field it knows, and an open
+// that returns such an error, or one wrapping [ErrEntryChanged] when the
+// entry is gone. The caller calls that open once, only to take the error; it
+// drops the entry with a warning and goes on, and fails the backup when open
+// returns anything else.
 type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 
 // Source drives the backup pipeline entry by entry.
@@ -140,13 +150,21 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 //     point of the walk; the snapshot stores its mode, owner, ModTime and
 //     Xattrs. A source that yields none, as a stream does, leaves the
 //     snapshot without a root entry, and nothing is made up for it
-//   - pass open = nil for everything but regular files
+//   - pass open = nil for everything but regular files and the entries it
+//     reports as unreadable
 //   - for regular files, pass an open that yields at most entry.Size bytes
 //     and does no work until it is called; a walk that never calls open
 //     must succeed
 //   - wrap [ErrEntryChanged] from open for a file that is no longer the
 //     walk's entry, and from the reader's Close for one that changed while
 //     it was read, and use it for nothing else
+//   - wrap [ErrEntryUnreadable], with the cause, from open for an entry it
+//     is not allowed to read, and return every failure that is not about
+//     the one entry, such as an I/O error, from Walk or as it is: that
+//     fails the backup instead of storing a snapshot with holes
+//   - name each path at most once, as an entry or as unreadable: nothing
+//     yielded is taken back, so a directory is probed before it is yielded,
+//     and nothing below an unreadable directory is yielded
 //   - be safe for a single concurrent Walk call
 type Source interface {
 	Meta() SourceMeta
@@ -207,6 +225,16 @@ type RewalkSource interface {
 //     content it cannot create, such as a device node without the privilege
 //     to make one; the restore goes on and reports the entry in
 //     RestoreResult.Skipped
+//   - return an error wrapping [ErrEntryMetadata] from Receive for an entry it
+//     created, and whose r it consumed, but could not give all of its
+//     metadata (mode, times, extended attributes, as root the owner); the
+//     restore counts the entry as restored, goes on and reports it in
+//     RestoreResult.Warnings. One such error per entry: what Close applies
+//     later, such as a directory's mode and mtime, Close reports instead,
+//     together with what Receive could not set on that entry
+//   - from Close, join with [errors.Join] one error per entry it could not
+//     finish, each naming the entry's path; those wrapping ErrEntryMetadata
+//     become warnings, any other fails the restore
 type Sink interface {
 	Open(ctx context.Context, meta SourceMeta) error
 	Receive(ctx context.Context, entry FileInfo, r io.Reader) error

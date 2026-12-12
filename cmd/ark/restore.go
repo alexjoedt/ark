@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -24,7 +25,8 @@ func restoreCommand() *cli.Command {
    Restores snapshot <id> (full id or unique prefix) into directory <dest>.
    <dest> is created if missing. Existing files are overwritten.
    Docker volume snapshots are refused here: use ark docker restore, or
-   ark export <id> | tar x to unpack one into a directory.`,
+   ark export <id> | tar x to unpack one into a directory. A stream
+   snapshot is refused too: ark export <id> writes it out.`,
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{
 				Name:    "path",
@@ -63,6 +65,13 @@ func restoreCommand() *cli.Command {
 					snap.ID,
 				)
 			}
+			if snap.SourceType == ark.SourceTypeStream {
+				return fmt.Errorf(
+					"restore %s: snapshot is a stream, not a directory, use ark export %s",
+					snap.ID,
+					snap.ID,
+				)
+			}
 
 			p := printer(cmd)
 			if cmd.Bool("dry-run") {
@@ -85,30 +94,49 @@ func restoreCommand() *cli.Command {
 			pr.Done(out.R("files", "%s", out.Count(res.FilesRestored)),
 				out.R("size", "%s", out.Bytes(res.BytesRestored)),
 				out.R("into", "%s", dest))
-			skipped := warnSkipped(p, res.Skipped)
+			// arkfs sets no owner without root; the count of such entries
+			// is not known, so the line comes with every such restore.
+			if os.Geteuid() != 0 {
+				p.Notef("owners were not set: only root can set them")
+			}
+			skipped, warnings := warnAll(p, res.Skipped), warnAll(p, res.Warnings)
 
 			if p.Mode().JSON {
-				return p.JSON(map[string]any{
+				if err := p.JSON(map[string]any{
 					"snapshot_id":    snap.ID,
 					"files_restored": res.FilesRestored,
 					"bytes_restored": res.BytesRestored,
 					"skipped":        skipped,
-				})
+					"warnings":       warnings,
+				}); err != nil {
+					return err
+				}
 			}
-			return nil
+			return restoreExit(res)
 		},
 	}
 }
 
-// warnSkipped warns about each entry a restore skipped and returns their
-// messages for --json, an empty list when none was skipped.
-func warnSkipped(p *out.Printer, skipped []error) []string {
-	msgs := make([]string, 0, len(skipped))
-	for _, err := range skipped {
-		p.Warnf("%v", err)
+// warnAll warns about each entry a restore skipped or restored without all
+// of its metadata and returns their messages for --json, an empty list when
+// there are none. They explain exit 7, so --quiet shows them.
+func warnAll(p *out.Printer, errs []error) []string {
+	msgs := make([]string, 0, len(errs))
+	for _, err := range errs {
+		p.WarnAlwaysf("%v", err)
 		msgs = append(msgs, err.Error())
 	}
 	return msgs
+}
+
+// restoreExit is exit 7 for a restore that skipped an entry or left metadata
+// unset: only a restore that put back everything as stored exits 0, owners
+// without root aside.
+func restoreExit(res *ark.RestoreResult) error {
+	if len(res.Skipped) > 0 || len(res.Warnings) > 0 {
+		return exitcode.Warned()
+	}
+	return nil
 }
 
 // cacheSize parses --cache. "0" disables the cache, which ParseBytes alone

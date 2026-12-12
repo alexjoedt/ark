@@ -115,8 +115,10 @@ func TestExcludedDirectoryIsNeverRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := walkPaths(t, plain); err == nil {
-		t.Fatal("walk without excludes read the mode 000 directory; the test proves nothing")
+	// Without the pattern the walk names the directory, as unreadable, and
+	// nothing below it.
+	if got, err := walkPaths(t, plain); err != nil || !slices.Equal(got, []string{"keep.txt", "secret"}) {
+		t.Fatalf("walk without excludes yielded %q, %v; the test proves nothing unless it stops at secret", got, err)
 	}
 
 	src, err := arkfs.NewSource(root, arkfs.WithExclude("secret"))

@@ -44,6 +44,7 @@ export default defineConfig({
           { text: 'Overview', link: '/cli/' },
           { text: 'Commands', link: '/cli/commands' },
           { text: 'Profiles', link: '/cli/profiles' },
+          { text: 'JSON output', link: '/cli/json' },
         ],
       },
       {

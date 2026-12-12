@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/iotest"
 
@@ -63,8 +64,8 @@ func TestSinkDropsSetuidAndSetgidWithoutTheOwner(t *testing.T) {
 	}
 	special := os.ModeSetuid | os.ModeSetgid | os.ModeSticky
 	for _, e := range []ark.FileInfo{
-		{Path: "dir", Type: ark.FileTypeDirectory, Mode: special | 0o775},
-		{Path: "file", Type: ark.FileTypeRegular, Mode: os.ModeSetuid | os.ModeSetgid | 0o755},
+		{Path: "dir", Type: ark.FileTypeDirectory, Mode: special | 0o775, UID: 12345, GID: 12345},
+		{Path: "file", Type: ark.FileTypeRegular, Mode: os.ModeSetuid | os.ModeSetgid | 0o755, UID: 12345, GID: 12345},
 	} {
 		if err := sink.Receive(ctx, e, nil); err != nil {
 			t.Fatalf("Receive(%s): %v", e.Path, err)
@@ -80,6 +81,52 @@ func TestSinkDropsSetuidAndSetgidWithoutTheOwner(t *testing.T) {
 		}
 		if got := fi.Mode() &^ os.ModeType; got != want {
 			t.Errorf("%s of root restored with mode %v, want %v", name, got, want)
+		}
+		// Receive and Close reported nothing: a foreign owner is no failure.
+		if uid, _ := fileOwner(fi); uid != os.Getuid() {
+			t.Errorf("%s belongs to uid %d, want the restoring user %d", name, uid, os.Getuid())
+		}
+	}
+}
+
+// TestSinkMakesNoChownCallWithoutRoot: a user may give a file of theirs to
+// another group they are in, so a chown call would succeed here and keep
+// setgid. Without root the sink makes none: the file keeps the group it was
+// created with and loses the bit.
+func TestSinkMakesNoChownCallWithoutRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root sets every owner")
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := slices.IndexFunc(groups, func(g int) bool { return g != os.Getegid() })
+	if other < 0 {
+		t.Skip("the user is in no second group")
+	}
+	f := receiveAll(t, t.TempDir(), ark.FileInfo{Path: "f", Type: ark.FileTypeRegular,
+		Mode: os.ModeSetuid | os.ModeSetgid | 0o755, UID: os.Getuid(), GID: groups[other]})
+	fi, err := os.Lstat(f["f"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, gid := fileOwner(fi); gid == groups[other] {
+		t.Errorf("the file has the stored group %d: the sink called chown", gid)
+	}
+	if got := fi.Mode() &^ os.ModeType; got != 0o755 {
+		t.Errorf("mode %v, want 0755 without setuid and setgid", got)
+	}
+}
+
+// TestRootXattr: the namespaces an unprivileged restore leaves out.
+func TestRootXattr(t *testing.T) {
+	for name, want := range map[string]bool{
+		"security.selinux": true, "security.capability": true, "trusted.overlay.opaque": true,
+		"user.k": false, "system.posix_acl_access": false, "user.security.x": false, "com.apple.quarantine": false,
+	} {
+		if got := rootXattr(name); got != want {
+			t.Errorf("rootXattr(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
@@ -359,5 +406,35 @@ func TestSinkKeepsTheContentAroundAHole(t *testing.T) {
 				t.Errorf("%s, %s: the restored file has %d bytes and differs, want %d", name, mode, len(got), len(want))
 			}
 		}
+	}
+}
+
+// TestSinkSetsEveryOwnerAsRoot: root gives each entry its stored owner and
+// group, and a file keeps setuid with them.
+func TestSinkSetsEveryOwnerAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root sets owners")
+	}
+	const uid, gid = 472, 473
+	paths := receiveAll(t, t.TempDir(),
+		ark.FileInfo{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o755, UID: uid, GID: gid},
+		ark.FileInfo{Path: "d/f", Type: ark.FileTypeRegular, Mode: os.ModeSetuid | 0o755, UID: uid, GID: gid},
+		ark.FileInfo{Path: "d/l", Type: ark.FileTypeSymlink, LinkDest: "f", UID: uid, GID: gid},
+		ark.FileInfo{Path: "d/p", Type: ark.FileTypeFifo, Mode: 0o644, UID: uid, GID: gid},
+	)
+	for name, path := range paths {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u, g := fileOwner(fi); u != uid || g != gid {
+			t.Errorf("%s belongs to %d:%d, want %d:%d", name, u, g, uid, gid)
+		}
+		if name == "d/f" && fi.Mode()&os.ModeSetuid == 0 {
+			t.Errorf("%s lost setuid, mode %v", name, fi.Mode())
+		}
+	}
+	if len(paths) != 4 {
+		t.Errorf("received %d entries, want 4", len(paths))
 	}
 }

@@ -295,10 +295,35 @@ func newApp() *cli.Command {
 			versionCommand(),
 		},
 	}
-	addRemoved(app)
 	setUsageErrors(app)
 	setProfileLoad(app)
+	setNoArgs(app)
 	return app
+}
+
+// setNoArgs makes every leaf command without an ArgsUsage refuse a positional
+// argument with exit 2, before its other Before hooks run. A command that takes
+// arguments names them in ArgsUsage and counts them itself.
+func setNoArgs(cmd *cli.Command) {
+	if len(cmd.Commands) == 0 && cmd.ArgsUsage == "" {
+		own := cmd.Before
+		cmd.Before = func(ctx context.Context, c *cli.Command) (context.Context, error) {
+			if c.NArg() != 0 {
+				hint := ""
+				if c.Name == "init" {
+					hint = "; name the repository with --repo or ARK_REPOSITORY"
+				}
+				return ctx, exitcode.Usagef("%s takes no arguments, got %q%s", c.FullName(), c.Args().First(), hint)
+			}
+			if own == nil {
+				return ctx, nil
+			}
+			return own(ctx, c)
+		}
+	}
+	for _, sub := range cmd.Commands {
+		setNoArgs(sub)
+	}
 }
 
 // setUsageErrors turns flag and argument parse errors into exit 2 on every

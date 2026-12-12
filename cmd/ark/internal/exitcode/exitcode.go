@@ -69,14 +69,14 @@ func Reported() error {
 	}
 }
 
-// Warned returns a silent failure for a backup that stored a snapshot
-// with warnings: the command printed them and the result, the process still
-// exits 7.
+// Warned returns a silent failure for a command that finished with
+// warnings, a backup that stored a snapshot or a restore: the command
+// printed them and the result, the process still exits 7.
 func Warned() error {
 	return &Error{
 		Code:   Incomplete,
 		Kind:   KindIncomplete,
-		Err:    errors.New("backup stored a snapshot with warnings"),
+		Err:    errors.New("finished with warnings"),
 		Silent: true,
 	}
 }

@@ -64,7 +64,7 @@ func printInfo(p *out.Printer, info *ark.RepositoryInfo) error {
 			"total_size":  info.TotalSize,
 			"stored_size": st.Total(),
 			"stored": map[string]int64{
-				"datapacks": st.DataPacks, "treepacks": st.TreePacks, "indexes": st.Indexes,
+				"data_packs": st.DataPacks, "tree_packs": st.TreePacks, "indexes": st.Indexes,
 				"snapshots": st.Snapshots, "keys": st.Keys, "other": st.Other,
 			},
 		}

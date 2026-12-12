@@ -181,6 +181,25 @@ in the parent's tree, also under a path the source no longer has.
 Set `--source` and `--host` to fixed names if either of them isn't stable. Reading everything
 again costs time but little storage, because the chunks are already in the repository.
 
+### A backup exits 7 with `entry unreadable`
+
+The backup stored a snapshot, but left out a file or directory that the user who runs ark isn't
+allowed to read. Each one has a line on stderr:
+
+```
+warning: private/key.pem: arkfs: open /srv/app/private/key.pem: permission denied: ark: entry unreadable
+```
+
+`ark inspect <id>` shows how many entries a snapshot left out, not which. To get rid of the
+warning, do one of the following:
+
+- Run the backup as a user who can read the path, or change the path's permissions.
+- Leave the path out on purpose with `--exclude`. An excluded path is never opened and doesn't
+  warn.
+
+A script that treats every non-zero exit code as a failure must accept 7 if such a snapshot is
+good enough. See [Unreadable files](cli/commands.md#unreadable-files) for what is left out.
+
 ### A backup tries to download a cloud drive
 
 Files that exist only in iCloud or another cloud drive are downloaded when ark reads them. Add

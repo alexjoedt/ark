@@ -23,7 +23,7 @@ var (
 	// Stored sizes of ark info: tree nodes, manifests, key files and locks
 	// hold times, so their length changes from run to run.
 	storedJSON = regexp.MustCompile(
-		`(?m)^(    "(datapacks|treepacks|indexes|snapshots|keys|other)"|  "stored_size"): \d+`,
+		`(?m)^(    "(data_packs|tree_packs|indexes|snapshots|keys|other)"|  "stored_size"): \d+`,
 	)
 	storedRow = regexp.MustCompile(
 		`(?m)^(Stored:|  (data packs|tree packs|indexes|snapshots|keys|other):)(\s+)\S+ \S+$`,
@@ -147,6 +147,9 @@ func goldenRun(t *testing.T, mode string) string {
 }
 
 func TestGoldenOutput(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the goldens hold the line a restore without root prints about owners")
+	}
 	for _, mode := range []string{"--json", "--quiet"} {
 		t.Run(strings.TrimPrefix(mode, "--"), func(t *testing.T) {
 			got := goldenRun(t, mode)

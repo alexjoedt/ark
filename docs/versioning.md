@@ -2,31 +2,27 @@
 
 The repository format is stable: every release from `v0.5.0` on writes repository format
 version 1, and that format is frozen. The Go API and the CLI are stable from the first stable
-release, `v1.1.0`, onward. This page says what may change between releases today, and what is
-promised.
-
-## Today: v0
-
-Until `v1.1.0`, a minor release may break things:
-
-| Area | What may change |
-|---|---|
-| Go API | the exported API of every module, without a deprecation cycle |
-| CLI | flags and `--json` output |
-
-The repository format isn't in this table: it is frozen since `v0.5.0`, see
-[Repository format](#repository-format).
+release, `v1.1.0`, onward. This page says what is promised from `v1.1.0` and what is not.
 
 ## From v1.1.0
 
-The first stable release will be `v1.1.0`. From then on:
+From `v1.1.0` on, a minor or patch release doesn't break any of these:
 
 | Area | Promise |
 |---|---|
 | Go API | follows the Go compatibility rules: minor releases add, only a major release removes |
-| CLI flags | keep their meaning |
-| `--json` output | only gains fields |
+| CLI flags | keep their name, their meaning and the values they accept; a minor release adds flags |
+| `--json` output | keeps every key and its type and only gains fields, see [JSON output](cli/json.md) |
+| Exit codes | keep their meaning, see [Exit codes](cli/index.md#exit-codes); a minor release may move a failure from exit 1 to a new, more specific code, so treat every unknown non-zero code as a failure |
+| Environment variables | the variables in [Environment variables](cli/index.md#environment-variables), including `DOCKER_HOST`, `XDG_CONFIG_HOME`, `TZ` and the hook variables `ARK_PROFILE`, `ARK_COMMAND` and `ARK_ERROR`, keep their name and meaning; a minor release adds variables |
 | `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
+
+Outside the promise are:
+
+- `ark debug` and its output
+- the profiling variables `ARK_CPUPROFILE` and `ARK_MEMPROFILE`
+- human-readable text on stdout and stderr: tables, messages, warnings, progress and logs. Read
+  `--json` and the exit code instead.
 
 The API promise covers the exported API of `ark`, `arkdocker`, `arkfind`, `arkfs`, `arkglob`,
 `arklocal`, `arkmem`, `arkprofile`, `arksftp`, `arktest` and `arkuri`. Packages under `internal/`,
@@ -37,8 +33,6 @@ Interfaces that callers implement (`Backend`, `Source`, `Sink`) never gain metho
 through optional interfaces that the library finds with a type assertion.
 
 Struct literals of ark types should be keyed, because a minor release may add fields.
-
-`ark debug` and its output are outside the promise.
 
 ## Repository format
 

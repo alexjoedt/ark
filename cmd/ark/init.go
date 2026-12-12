@@ -34,9 +34,6 @@ func initCommand() *cli.Command {
 			&cli.StringFlag{Name: "chunk-max", Usage: "maximum chunk `SIZE`", Value: "4MiB"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.NArg() != 0 {
-				return exitcode.Usagef("ark init takes no arguments, set the repository with --repo or ARK_REPOSITORY")
-			}
 			uri, err := repoURI(ctx, cmd)
 			if err != nil {
 				return err

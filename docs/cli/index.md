@@ -13,7 +13,17 @@ Install the binary from a release archive or with Go:
 go install github.com/alexjoedt/ark/cmd/ark@latest
 ```
 
-`ark version` and `ark --version` print the version.
+`ark version` and `ark --version` print the same line:
+
+```
+ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+```
+
+`ark version --json` prints `version`, `commit`, `date`, `go` and `format`, the repository format
+version this build writes. A release build sets them. A `go install pkg@version` build takes only the
+version from the build info; commit and date are `unknown` there, and a build inside a checkout
+takes the commit and the commit time. The version always starts with `v`, a build without
+a module version prints `(devel)`.
 
 ## Repository
 
@@ -166,7 +176,8 @@ Without `--json`:
 
 With `--json`:
 
-- Results go to stdout as JSON, logs to stderr.
+- Results go to stdout as JSON, logs to stderr. [JSON output](json.md) lists the keys of every
+  command.
 - An error is an object on stdout:
 
   ```json
@@ -199,7 +210,7 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | 4 | `not_found`, `ambiguous_id` | snapshot not found, or an ID prefix matches several |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
-| 7 | `incomplete` | `backup` stored a snapshot, but entries changed while it ran, see below |
+| 7 | `incomplete` | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran; `restore` or `docker restore` skipped an entry or couldn't set all of its metadata, see below |
 
 Exit 2 covers:
 
@@ -220,16 +231,24 @@ Exit 5 covers:
 - a `restore` or `prune` needs a chunk or tree that isn't stored
 - a `backup` found its parent's tree damaged, before it stored anything
 
-Exit 7 is for `backup` only: the snapshot is stored, and a file that changed while it was read,
-or was swapped before it was opened, is left out or stored as far as it was read. A backup also
+Exit 7 is for `backup` and `restore`. For `backup`, the snapshot is stored, and a file that changed while it was read,
+or was swapped before it was opened, is left out or stored as far as it was read. A file or
+directory that the user who runs ark isn't allowed to read is left out too, see
+[Unreadable files](commands.md#unreadable-files). A backup also
 exits 7 when it takes no files from a parent: none was found because a manifest was refused or
 unreadable, the parent belongs to another source, or the parent's tree didn't load. A parent
 whose tree pack is damaged exits 5 instead, see
 [`corrupt` objects](../troubleshooting.md#corrupt-objects). `backup` prints one
 `warning: <path>: <reason>` line per entry and one `warning:` line for the parent on stderr, also
 with `--json` and `--quiet`, and `--json` carries them in `warnings`. A backup that fails after it
-saw such entries prints the same lines before its error. `restore` with skipped entries still
-exits 0.
+saw such entries prints the same lines before its error.
+
+`restore` exits 7 when it skipped an entry, a device node without root for example, or restored an
+entry without all of its mode, mtime, extended attributes or, as root, owner; see
+[restore](commands.md#restore). It prints one `warning:` line per entry, also with `--json` and
+`--quiet`, and `--json` carries them in `skipped` and `warnings`. Owners not set without root
+don't count. `docker restore` exits 7 for a skipped entry the same way; its `warnings` stay
+empty.
 
 Ctrl-C, SIGTERM and SIGHUP, which a dropped ssh session sends, stop the command the same way: it
 releases its lock, `docker` restarts the containers it stopped, and ark exits 1. `mount` unmounts

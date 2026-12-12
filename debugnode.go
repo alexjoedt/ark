@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -110,7 +109,7 @@ type debugExtra struct {
 func newDebugEntry(te treeEntry) debugEntry {
 	d := debugEntry{
 		Name: te.Name, NameRaw: rawIfInvalid(te.Name), Type: string(te.Type),
-		Mode: "0" + strconv.FormatUint(uint64(te.Mode), 8), UID: te.UID, GID: te.GID,
+		Mode: fmt.Sprintf("0%03o", te.Mode), UID: te.UID, GID: te.GID,
 		MtimeNs: mtimeNano(te.ModTime), Mtime: te.ModTime.UTC().Format(time.RFC3339Nano), Inode: te.Inode,
 		Tree: te.TreeHash, Target: te.LinkDest, TargetRaw: rawIfInvalid(te.LinkDest),
 	}

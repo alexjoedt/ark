@@ -12,13 +12,10 @@ repository, as a Go library with a CLI on top. A Go program can plug in its own 
 
 **Documentation: <https://alexjoedt.github.io/ark/>**
 
-> [!WARNING]
-> ark is under active development. The Go API and the CLI can still change between releases until
-> `v1.1.0`. The on-disk repository format is stable: version 1 is frozen since `v0.5.0`. A
-> repository that `v0.4.1` or an earlier build, or the retracted `v1.0.0` or `v1.0.1`, created
-> doesn't open with `v0.5.0` or later, see
-> [Versioning](https://alexjoedt.github.io/ark/versioning). Don't rely on ark as your only backup
-> yet.
+> [!NOTE]
+> The on-disk repository format is stable: version 1 is frozen since `v0.5.0`. A repository that
+> `v0.4.1` or an earlier build, or the retracted `v1.0.0` or `v1.0.1`, created doesn't open with
+> `v0.5.0` or later, see [Versioning](https://alexjoedt.github.io/ark/versioning).
 
 ark backs up anything you can walk as a tree of files: a directory, a Docker volume, a database dump,
 an API export. Content is split with FastCDC, stored once, compressed with zstd and encrypted.
@@ -37,6 +34,7 @@ Download the archive for your platform from the
 
 ```bash
 go install github.com/alexjoedt/ark/cmd/ark@latest
+ark version    # ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21...)
 ```
 
 The library:

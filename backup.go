@@ -108,6 +108,8 @@ func (r *Repository) runBackup(
 	var scan *backupScan
 	fileDone := func(path string, read fileRead) {
 		if read.changed != nil {
+			// The message is the one for a changed entry, also for an
+			// unreadable one: a log reader tells them apart by the error.
 			logger.WarnContext(ctx, "entry changed during the backup",
 				"path", path, "dropped", read.dropped, "error", read.changed)
 		}
@@ -157,6 +159,20 @@ func (r *Repository) runBackup(
 		extra[normEntryPath(path)] = pairs
 	}
 	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
+		if open != nil && entry.Type != FileTypeRegular {
+			// The source could not read the entry and says so through open
+			// (WalkFunc). It keeps a place until dropChanged, as a file
+			// dropped at its open does.
+			reason, err := taken.unreadable(entry.Path, open)
+			if err != nil {
+				return err
+			}
+			read := fileRead{changed: reason, dropped: true}
+			fileDone(entry.Path, read)
+			changes[len(scannedEntries)] = read
+			scannedEntries = append(scannedEntries, fileEntry{Path: entry.Path})
+			return nil
+		}
 		entry, err := taken.add(entry)
 		if err != nil {
 			return err
@@ -347,16 +363,22 @@ func (r *Repository) runBackup(
 // returns the rest with one warning per changed entry, in walk order. An entry
 // dropped at open goes, and with it every hardlink that names it or a dropped
 // hardlink, whichever of them the source yielded first; each gets a warning
-// of its own. An entry whose Close reported the change stays, without its
-// ModTime: a later backup then never takes its torn chunks unread (unchanged).
+// of its own, which wraps the sentinel of the entry it led to. An entry whose
+// Close reported the change stays, without its ModTime: a later backup then
+// never takes its torn chunks unread (unchanged).
 func dropChanged(entries []fileEntry, changes map[int]fileRead) ([]fileEntry, []error) {
 	if len(changes) == 0 {
 		return entries, nil
 	}
+	// dropped holds, per path that leaves, the sentinel of the entry at the
+	// head of its hardlink chain.
+	dropped := map[string]error{}
 	var queue []string
 	for i, read := range changes {
 		if read.dropped {
-			queue = append(queue, normEntryPath(entries[i].Path))
+			path := normEntryPath(entries[i].Path)
+			queue = append(queue, path)
+			dropped[path] = dropReason(read.changed)
 		}
 	}
 	links := map[string][]string{}
@@ -367,13 +389,14 @@ func dropChanged(entries []fileEntry, changes map[int]fileRead) ([]fileEntry, []
 			}
 		}
 	}
-	dropped := map[string]bool{}
 	for len(queue) > 0 {
 		path := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
-		if !dropped[path] {
-			dropped[path] = true
-			queue = append(queue, links[path]...)
+		for _, link := range links[path] {
+			if dropped[link] == nil {
+				dropped[link] = dropped[path]
+				queue = append(queue, link)
+			}
 		}
 	}
 
@@ -386,11 +409,11 @@ func dropChanged(entries []fileEntry, changes map[int]fileRead) ([]fileEntry, []
 		case changed:
 			warnings = append(warnings, fmt.Errorf("%s: %w", fe.Path, read.changed))
 			fe.ModTime = time.Time{}
-		case gone:
+		case gone != nil:
 			warnings = append(warnings, fmt.Errorf("%s: hardlink to %s, which was dropped: %w",
-				fe.Path, fe.LinkDest, ErrEntryChanged))
+				fe.Path, fe.LinkDest, gone))
 		}
-		if !gone {
+		if gone == nil {
 			kept = append(kept, fe)
 		}
 	}
@@ -574,15 +597,29 @@ func unchanged(cur, prev FileInfo) bool {
 type fileRead struct {
 	chunks []chunkRef
 	// changed is the source's error wrapping ErrEntryChanged, from open or
-	// from the reader's Close.
+	// from the reader's Close, or ErrEntryUnreadable, from open.
 	changed error
 	// dropped reports that changed came from open: nothing was read and the
 	// entry leaves the snapshot. Otherwise the entry stays, torn.
 	dropped bool
 }
 
-// chunkFile opens a regular file the source yielded and chunks it. An open or
-// Close error wrapping ErrEntryChanged is no failure but read.changed. Such a
+// dropReason returns the sentinel an open error wraps when it makes the backup
+// drop the entry, ErrEntryUnreadable or ErrEntryChanged, and nil for any other
+// error.
+func dropReason(err error) error {
+	switch {
+	case errors.Is(err, ErrEntryUnreadable):
+		return ErrEntryUnreadable
+	case errors.Is(err, ErrEntryChanged):
+		return ErrEntryChanged
+	}
+	return nil
+}
+
+// chunkFile opens a regular file the source yielded and chunks it. An open
+// error wrapping ErrEntryUnreadable, or an open or Close error wrapping
+// ErrEntryChanged, is no failure but read.changed. Such a
 // Close also outranks a failed read: the entry keeps the chunks cut before it.
 // A read error alone fails, whatever it wraps.
 func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, error)) (fileRead, error) {
@@ -590,7 +627,7 @@ func chunkFile(w *chunkWriter, cr *chunker.Chunker, open func() (io.ReadCloser, 
 		return fileRead{}, errors.New("source yielded no reader for a regular file")
 	}
 	rc, err := open()
-	if errors.Is(err, ErrEntryChanged) {
+	if errors.Is(err, ErrEntryChanged) || errors.Is(err, ErrEntryUnreadable) {
 		return fileRead{changed: err, dropped: true}, nil
 	}
 	if err != nil {

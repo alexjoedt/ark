@@ -59,7 +59,7 @@ func checkInfo(t *testing.T, repo string) {
 		for _, n := range got.Stored {
 			sum += n
 		}
-		if len(got.Stored) != 6 || got.Stored["datapacks"] == 0 || got.Stored["keys"] == 0 || sum != got.StoredSize {
+		if len(got.Stored) != 6 || got.Stored["data_packs"] == 0 || got.Stored["keys"] == 0 || sum != got.StoredSize {
 			t.Errorf("%v: stored %v, stored_size %d", args, got.Stored, got.StoredSize)
 		}
 		if (got.BytesUnused != nil) != exact || (got.BytesFreed != nil) != exact {

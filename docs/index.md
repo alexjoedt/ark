@@ -55,4 +55,4 @@ ark keeps deduplicated, compressed and encrypted backups of directories and Dock
 - [Library](library.md): ark from Go, with your own backends, sources, and sinks.
 - [Repository format](format.md): the byte layout of a repository.
 - [Security](SECURITY.md): the threat model.
-- [Versioning](versioning.md): what may change between releases.
+- [Versioning](versioning.md): what is promised between releases.

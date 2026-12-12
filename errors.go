@@ -47,6 +47,14 @@ var (
 	// RestoreResult.Skipped.
 	ErrEntrySkipped = errors.New("ark: entry skipped")
 
+	// ErrEntryMetadata is wrapped by a Sink that created an entry, with its
+	// content, but could not set all of its metadata, such as its mode, its
+	// times or an extended attribute. Receive returns it for the entry it was
+	// handed, Close joins one per entry whose metadata it applies last, such as
+	// the mode and mtime of a directory. Restore counts the entry as restored,
+	// goes on and lists it in RestoreResult.Warnings.
+	ErrEntryMetadata = errors.New("ark: entry metadata not set")
+
 	// ErrEntryChanged is wrapped by a Source whose file changed between the
 	// walk and its read. An open func returning it means the walk's entry is
 	// gone (swapped for another inode or type, or removed): the backup drops
@@ -59,6 +67,17 @@ var (
 	// ErrEntryChanged: the entry then keeps what was stored before the
 	// failure.
 	ErrEntryChanged = errors.New("ark: entry changed during backup")
+
+	// ErrEntryUnreadable is wrapped by a Source for an entry it is not
+	// allowed to read, together with the error that says why. From the open
+	// func of a regular file it means the file cannot be opened; a Source
+	// reports any other entry it cannot read, or one whose type it could
+	// not learn, by passing an open func that returns it (see WalkFunc). The
+	// backup drops the entry and every hardlink naming it, lists it in
+	// Snapshot.Warnings and counts it in SnapshotStats.Warnings. A Source
+	// uses it for a refusal that belongs to the one entry, such as a
+	// missing permission, never for a failure of the medium.
+	ErrEntryUnreadable = errors.New("ark: entry unreadable")
 
 	// ErrCorruptManifest is returned when a snapshot manifest does not
 	// authenticate: it was changed, truncated or moved from another snapshot.

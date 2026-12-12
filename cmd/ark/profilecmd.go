@@ -75,9 +75,6 @@ type profileEntry struct {
 }
 
 func profileList(_ context.Context, cmd *cli.Command) error {
-	if cmd.NArg() != 0 {
-		return exitcode.Usagef("ark profile list takes no arguments")
-	}
 	dir, err := profileDir()
 	if err != nil {
 		return err

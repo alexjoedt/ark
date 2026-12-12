@@ -7,7 +7,7 @@ archives built from the `cmd/ark` tag.
 ## Versioning
 
 Repository format version 1 is frozen since `v0.5.0`; the Go API and the CLI may change until
-`v1.1.0`. What may change between releases, and what is promised, is in
+`v1.1.0`. What is promised from `v1.1.0` on, and what is not, is in
 [Versioning and compatibility](versioning.md).
 
 For the maintainer:
@@ -34,7 +34,7 @@ it: they sit on a detached HEAD, kept alive by the tags. The requires on `main` 
 previous release until a normal PR bumps them (`go mod edit -require` plus `task tidy`), which the
 workspace makes optional.
 
-`cmd/ark` imports internal packages of the root (`internal/debugnode` for `ark debug node`,
+`cmd/ark` imports internal packages of the root (`internal/debugnode` for `ark debug node`, `internal/repoformat` for `ark version`,
 `internal/v1fixture` in a test). That holds only because its tag requires the root at the same
 `vX.Y.Z` and is a main module, so no other build picks a different root for it. A change to such a
 package must keep `cmd/ark` at the same commit building. `arkdocker` is imported by other modules,
@@ -77,7 +77,7 @@ goreleaser runs inside `cmd/ark` (`cmd/ark/.goreleaser.yaml`). It builds the bin
 
 goreleaser OSS cannot strip the `cmd/ark/` prefix from a tag. The release therefore runs under the
 root tag of the same version (`GORELEASER_CURRENT_TAG=vX.Y.Z`) with `--skip=validate`, because that
-tag does not point at HEAD. The GitHub release lands on `vX.Y.Z`, and `ark version` prints `X.Y.Z`.
+tag does not point at HEAD. The GitHub release lands on `vX.Y.Z`, and `ark version` prints `vX.Y.Z`.
 A version with a prerelease suffix such as `0.1.0-rc.1` becomes a GitHub prerelease.
 
 Each archive holds `ark`, `LICENSE` and `README.md`. The release notes start with the upgrade note

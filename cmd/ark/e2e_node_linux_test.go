@@ -76,10 +76,10 @@ func nodeCases(t *testing.T, bin, repo string) {
 		decode(out, &s)
 		return s
 	}
-	restore := func(id string) (string, string) {
+	restore := func(id string, code int) (string, string) {
 		t.Helper()
 		dest := filepath.Join(t.TempDir(), "out")
-		_, stderr := run(nil, 0, "restore", id, dest)
+		_, stderr := run(nil, code, "restore", id, dest)
 		return dest, stderr
 	}
 	check := func() {
@@ -97,7 +97,7 @@ func nodeCases(t *testing.T, bin, repo string) {
 		t.Helper()
 		var info struct {
 			Stored struct {
-				TreePacks int64 `json:"treepacks"`
+				TreePacks int64 `json:"tree_packs"`
 			} `json:"stored"`
 		}
 		out, _ := run(nil, 0, "info")
@@ -121,7 +121,7 @@ func nodeCases(t *testing.T, bin, repo string) {
 			}
 			t.Log("user xattrs unsupported here, the xattr name goes unchecked")
 		}
-		dest, _ := restore(backup(nil, src).ID)
+		dest, _ := restore(backup(nil, src).ID, 0)
 		compareTrees(t, "raw names", nodeTree(t, src), nodeTree(t, dest))
 		if xattrOK {
 			buf := make([]byte, 8)
@@ -151,7 +151,7 @@ func nodeCases(t *testing.T, bin, repo string) {
 				t.Fatalf("source %s is %s, want %s", name, got, perm)
 			}
 		}
-		dest, _ := restore(backup(nil, src).ID)
+		dest, _ := restore(backup(nil, src).ID, 0)
 		compareTrees(t, "mode bits", want, nodeTree(t, dest))
 		check()
 	})
@@ -196,12 +196,17 @@ func nodeCases(t *testing.T, bin, repo string) {
 			mknod(t, filepath.Join(src, "null"), unix.S_IFCHR, 1, 3)
 			mknod(t, filepath.Join(src, "loop"), unix.S_IFBLK, 7, 0)
 		}
-		dest, _ := restore(backup(nil, src).ID)
+		dest, _ := restore(backup(nil, src).ID, 0)
 		compareTrees(t, "special files", nodeTree(t, src), nodeTree(t, dest))
 		check()
 
 		// A snapshot with devices that an unprivileged backup cannot take.
-		dest, stderr := restore(backupDevices(t, repo))
+		// Skipped devices exit 7.
+		code := 7
+		if privileged {
+			code = 0
+		}
+		dest, stderr := restore(backupDevices(t, repo), code)
 		got := nodeTree(t, dest)
 		if got["a.txt"] != "-rw-r--r-- keep" {
 			t.Errorf("a.txt restored as %q", got["a.txt"])

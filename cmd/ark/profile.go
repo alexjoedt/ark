@@ -24,6 +24,19 @@ type loadedProfile struct {
 	dir string
 }
 
+// typeValue is the --type filter. Only the three source types of the ark
+// binary can be named; a snapshot of an embedder's own type is listed without
+// the flag. A bad value is refused before the repository is opened.
+func typeValue(cmd *cli.Command) (ark.SourceType, error) {
+	switch t := ark.SourceType(cmd.String("type")); t {
+	case "", ark.SourceTypeFile, arkdocker.SourceTypeDockerVolume, ark.SourceTypeStream:
+		return t, nil
+	default:
+		return "", exitcode.Usagef("--type %q: want %s, %s or %s",
+			t, ark.SourceTypeFile, arkdocker.SourceTypeDockerVolume, ark.SourceTypeStream)
+	}
+}
+
 // profileNamesSnapshots reports whether the profile names a source, so that
 // snapshots and find narrow to it; forget refuses a profile that names none.
 func profileNamesSnapshots(lp *loadedProfile) bool {
@@ -40,7 +53,7 @@ func profileScope(cmd *cli.Command, lp *loadedProfile, filter *ark.SnapshotFilte
 	}
 	if cmd.String("source") == "" {
 		filter.Source = pf.Source
-		if !cmd.IsSet("type") {
+		if cmd.String("type") == "" {
 			filter.Type = pf.Type
 		}
 	}

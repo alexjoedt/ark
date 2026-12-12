@@ -60,6 +60,12 @@ func TestBackupWarnsOfAFileChangedWhileRead(t *testing.T) {
 			}
 			return os.Chtimes(path, later, later)
 		}, "WALKED"},
+		// A change of the ctime alone is a warning too. This is confirmed and
+		// frozen with the CLI contract: a backup that sees it exits 7.
+		{"ctime only", func(path string) error {
+			time.Sleep(20 * time.Millisecond) // timestamp granularity
+			return os.Chmod(path, 0o640)
+		}, "walked"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

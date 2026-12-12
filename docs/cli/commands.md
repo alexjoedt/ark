@@ -116,6 +116,29 @@ Provider entry.
 Differences from restic: no `!` negation, no `$VAR` expansion in exclude files (`$` stays literal),
 and `/` anchors at the backed-up directory instead of the file system root.
 
+### Unreadable files
+
+A file or directory that the user who runs ark isn't allowed to read doesn't fail the backup. ark
+leaves it out, stores everything else, and exits 7.
+
+- A file that can't be opened is left out, with every hardlink to it.
+- A directory that can't be listed is left out with everything below it.
+- A directory that can be listed but not searched, mode `0600` for example, is stored without
+  its entries. Each entry gets a warning of its own.
+- A name that disappears between the listing of its directory and the read is left out as
+  changed.
+
+Each entry gets one `warning: <path>: <reason>` line on stderr, also with `--json` and `--quiet`.
+The snapshot stores the count: `--json` has it in `stats.warnings` and the lines in `warnings`,
+and `ark inspect` shows it later. The paths themselves aren't stored, so keep the output of the
+run if you need them.
+
+Only a missing permission is skipped. Any other read error, an I/O error for example, fails the
+backup with exit 1 and stores no snapshot, and so does a `<path>` that can't be listed itself. A
+path that matches an exclude pattern is never looked at and gets no warning. A file that the
+parent snapshot already holds unchanged isn't opened, so it stays in the snapshot without a
+warning.
+
 ### Summary
 
 ```
@@ -128,7 +151,7 @@ and `/` anchors at the backed-up directory instead of the file system root.
 | Line | Meaning |
 |---|---|
 | `snapshot` | the short ID of the new snapshot |
-| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent, skipped or warned of (entries that changed while the backup ran) |
+| `files` | regular files, plus every further name of a hardlinked file; the note appears when files were taken unchanged from the parent, skipped or warned of (entries that changed while the backup ran or that it couldn't read) |
 | `size` | the bytes of every regular file in the tree, a file under several names counted once; unchanged files count too |
 | `new` | the raw size of the distinct chunks this run wrote |
 | `stored as` | what those chunks take in the repository, compressed and encrypted |
@@ -174,13 +197,23 @@ the restore doesn't clean up the target.
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
 that would still run through a symlink fails the restore with an error that names the entry.
 
-Owners are restored when the restore may set them, usually as root. An entry other than a
-directory whose owner can't be set loses its setuid and setgid bits, as `cp` does, so a restored
-program doesn't run as the user who restored it. A directory keeps them.
+Owners need root. As root, every entry gets its stored owner and group. Without root, that is
+with an effective user ID other than 0, ark doesn't try to set them: every entry belongs to the
+user who runs the restore, one line on stderr says `owners were not set: only root can set them`,
+and the exit code stays 0. `--quiet` hides the line. Extended attributes that only root can
+write, `security.*` and `trusted.*`, are left out the same way.
 
-Every entry gets its stored mtime, a symlink its own and not that of its target. A filesystem
-that can't set the time of a symlink leaves the link at the time of the restore, and the restore
-succeeds.
+An entry other than a directory that doesn't end up with its stored owner and group loses its
+setuid and setgid bits, as `cp` does, so a restored program doesn't run as the user who restored
+it. A directory keeps them.
+
+Every entry gets its stored mtime, a symlink its own and not that of its target.
+
+An entry whose mode, mtime or extended attributes the restore can't set, or as root its owner, is
+still restored with its content. The restore prints one `warning: restore: <path>: ...` line per
+such entry on stderr, naming what wasn't set, also with `--json` and `--quiet`, and `--json` lists
+the lines under `warnings`. The restore goes on and exits 7. A target filesystem without extended
+attributes warns of every entry that has some. Owners without root don't count: they never warn.
 
 A snapshot stores the content of a sparse file, zeros included, and not where its holes were. The
 restore finds them again: it doesn't write a run of zeros that fills a block of 4096 bytes, so the
@@ -201,8 +234,11 @@ the mode 0755 under the umask.
 
 A device node needs the privilege to create one, usually root, and a fifo or device node needs a
 filesystem that holds them; vfat, exFAT and SMB shares don't. Otherwise the restore skips each such
-entry with a warning on stderr, restores everything else, and exits 0. `--json` lists the skipped
-entries' errors under `skipped`.
+entry with a warning on stderr, also with `--json` and `--quiet`, restores everything else, and
+exits 7. `--json` lists the skipped entries' errors under `skipped`.
+
+A restore exits 0 only when every entry is back as stored, owners without root aside. `--json`
+always carries `skipped` and `warnings`, as empty lists when there are none.
 
 | Flag | Meaning |
 |---|---|
@@ -212,6 +248,9 @@ entries' errors under `skipped`.
 
 Docker volume snapshots are refused. Use [`ark docker restore`](#docker), or unpack one into a
 directory with `ark export <id> | tar x`.
+
+A stream snapshot is refused too, before `<dest>` is made, also with `--dry-run`: `ark export <id>`
+writes its content out. Both refusals exit 1.
 
 ## snapshots
 
@@ -224,11 +263,11 @@ Lists snapshots, newest first.
 | Flag | Meaning |
 |---|---|
 | `--source NAME`, `-s` | only this source name |
-| `--type TYPE` | only this source type: `file`, `docker-volume`, or `stream` |
+| `--type TYPE` | only this source type: `file`, `docker-volume`, or `stream`; any other value exits 2. A snapshot of an embedder's own source type is listed without the flag |
 | `--tag TAG`, `-t` | only snapshots with this tag; repeatable, all must match |
 | `--host NAME` | only this host |
 | `--label KEY=VALUE` | only snapshots with this label; repeatable, all must match |
-| `--last N` | the newest N of every series |
+| `--last N` | the newest N of every series; 0 is no limit, a negative N exits 2 |
 
 With `-P`, only the profile's snapshots are listed. See
 [Which snapshots a profile selects](profiles.md#which-snapshots-a-profile-selects).
@@ -241,6 +280,21 @@ ark ls [--long] <id> [path]
 
 Lists the entries of a snapshot, optionally only those below `path`. It streams, so it works on a
 snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime.
+
+```
+$ ark ls -l 3f9a1c20
+drwxr-xr-x  1000  1000          0 2026-12-11 10:00:00 sub/
+-rw-r--r--  1000  1000       1204 2026-12-11 10:00:00 sub/notes.txt
+lrwxrwxrwx  1000  1000          0 2026-12-11 10:00:00 sub/latest
+-rwsr-xr-x     0     0      51096 2026-12-11 10:00:00 bin/su
+```
+
+The mode starts with the type: `d` directory, `l` symlink, `p` fifo, `c` character device, `b` block
+device, `-` regular file and hardlink, `?` an entry of a type ark does not restore. `s` or `S` replaces the execute character for setuid and
+setgid, `t` or `T` for sticky, as `ls -l` shows them. With `--json` `mode` is a string of octal
+digits, permission and special bits only, as `ark debug node` prints it, at least four characters
+wide: `"0755"`, `"04755"`, `"0000"`.
+`restore --dry-run --json` prints the same.
 
 The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
 [`ark debug node`](#debug) shows it.
@@ -331,7 +385,7 @@ backup or fails on it, as prune does.
 | `snapshots` | the number of snapshots |
 | `total_size` | the summed size of the files |
 | `stored_size` | the size of the repository |
-| `stored` | bytes per kind: `datapacks`, `treepacks`, `indexes`, `snapshots`, `keys`, `other` |
+| `stored` | bytes per kind: `data_packs`, `tree_packs`, `indexes`, `snapshots`, `keys`, `other` |
 | `bytes_freed` | with `--exact`: what a prune deletes |
 | `bytes_unused` | with `--exact`: unused bytes that a prune leaves in place |
 
@@ -595,6 +649,11 @@ volume is created. The contents of an existing one are replaced. The containers 
 
 The root directory of the volume gets the owner, mode and mtime that the snapshot stores, in a new
 volume and in a replaced one. A restore with `--path` leaves the root directory as it is.
+
+A fifo or device node the daemon doesn't create in the volume is skipped with a warning on stderr,
+also with `--json` and `--quiet`, and the restore exits 7. `--json` lists the skipped entries'
+errors under `skipped`, and carries `warnings` as an empty list: the volume is written through tar
+in a container, so ark doesn't learn which metadata it set.
 
 | Flag | Meaning |
 |---|---|

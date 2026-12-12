@@ -31,8 +31,10 @@ type Snapshot struct {
 	Writer string
 
 	// Warnings lists the entries the backup dropped or stored as read because
-	// they changed while it ran, one error per entry in walk order, naming
-	// its path and wrapping ErrEntryChanged. The backup also logs each one
+	// they changed while it ran, and those it dropped because the source
+	// could not read them, one error per entry in walk order, naming its
+	// path and wrapping ErrEntryChanged or ErrEntryUnreadable. The backup
+	// also logs each one
 	// when it sees it. A backup that found no parent because a manifest
 	// refused or could not be read adds one first, wrapping that error.
 	// Only the snapshot Backup returns carries it;
@@ -58,7 +60,8 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // such as sockets. FilesUnchanged counts the regular files a backup took from
 // the parent snapshot without reading them. Warnings counts the entries the
 // backup dropped or stored as read because they changed while it ran
-// (ErrEntryChanged), plus one when it found no parent because a manifest
+// (ErrEntryChanged) and those it dropped because the source could not read
+// them (ErrEntryUnreadable), plus one when it found no parent because a manifest
 // refused or could not be read; a dropped entry counts nowhere else.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
@@ -288,6 +291,11 @@ type RestoreResult struct {
 	// wrapping ErrEntrySkipped, in restore order. Each names the entry's
 	// path; the restore of every other entry went on.
 	Skipped []error
+	// Warnings holds one error per entry the sink restored without all of
+	// its metadata, wrapping ErrEntryMetadata, in the order the sink reported
+	// them. Each names the entry's path; such an entry counts in
+	// FilesRestored and BytesRestored.
+	Warnings []error
 }
 
 // PruneResult is returned by Prune. A dry run fills it with what the same

@@ -321,3 +321,22 @@ func TestRestoreProgressKeepsTotalsAbove31Bits(t *testing.T) {
 		t.Errorf("%d events with FilesTotal and %d with ChunksTotal, want some of each", files, chunks)
 	}
 }
+
+// TestCheckStopsAtAManifestThatDoesNotDecode: a manifest that authenticates
+// and does not decode is no damage, so Check returns it as an unsupported
+// format and not as a corrupt manifest in its result. The CLI exits 1 for it,
+// not 5. This is confirmed and frozen with the CLI contract.
+func TestCheckStopsAtAManifestThatDoesNotDecode(t *testing.T) {
+	ctx := context.Background()
+	repo, id, _ := numbersRepo(t)
+	if err := repo.putSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)}, []byte("garbage")); err != nil {
+		t.Fatalf("putSealed: %v", err)
+	}
+	res, err := repo.Check(ctx)
+	if !errors.Is(err, ErrUnsupportedFormat) || errors.Is(err, ErrCorruptManifest) {
+		t.Errorf("Check = %v, want ErrUnsupportedFormat and not ErrCorruptManifest", err)
+	}
+	if res != nil && len(res.Errors) != 0 {
+		t.Errorf("Check reported %v, want the error alone", res.Errors)
+	}
+}
