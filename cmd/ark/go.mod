@@ -7,7 +7,7 @@ require (
 	github.com/alexjoedt/ark/arkdocker v1.0.0
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/joho/godotenv v1.5.1
-	github.com/moby/moby/api v1.57.0
+	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.3
 	github.com/urfave/cli/v3 v3.14.0
 	golang.org/x/sys v0.50.0
