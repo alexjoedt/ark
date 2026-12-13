@@ -82,7 +82,9 @@ func LocalPath(s string) (string, bool) {
 
 // Check returns the error Open gives for a location it cannot use, such as
 // the scp form host:path or an unknown query parameter, without opening
-// anything. Every such error matches [ErrInvalidLocation].
+// anything. Every such error matches [ErrInvalidLocation]. It is the error
+// Open gives for the location's form, not for a backend that fails to open:
+// an unreachable host or an unreadable directory is found only by Open.
 func Check(s string) error {
 	_, err := resolve(s)
 	return err

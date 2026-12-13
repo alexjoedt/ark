@@ -166,6 +166,9 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		concurrency: runtime.NumCPU() * 2,
 	}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 
@@ -316,6 +319,9 @@ func (r *Repository) ID() string { return r.id }
 func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOption) (*Snapshot, error) {
 	o := &backupOptions{}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(o)
 	}
 	// Nobody would see the totals, so the second walk is not paid for.
@@ -374,6 +380,9 @@ func (r *Repository) Restore(
 	}
 	o := &restoreOptions{}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(o)
 	}
 	o.progress = r.observer(OperationRestore, o.progress)
@@ -559,6 +568,9 @@ func (r *Repository) Forget(
 
 	cfg := &forgetConfig{loc: time.Local}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 	progress := r.observer(OperationForget, nil)
@@ -752,6 +764,9 @@ func WithPruneDryRun() PruneOption { return func(c *pruneConfig) { c.dryRun = tr
 func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResult, error) {
 	cfg := &pruneConfig{}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 	progress := r.observer(OperationPrune, nil)
@@ -906,6 +921,9 @@ func WithCheckReadPacks() CheckOption { return func(c *checkConfig) { c.readPack
 func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResult, error) {
 	var cfg checkConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	progress := r.observer(OperationCheck, nil)

@@ -132,6 +132,9 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 		volumes: make(map[string]*sync.Mutex),
 	}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(e)
 	}
 
@@ -155,6 +158,9 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...BackupOption) (*ark.Snapshot, error) {
 	var cfg backupConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	unlock := e.lockVolume(volume)
@@ -216,6 +222,9 @@ func (e *Engine) RestoreVolume(
 ) (*ark.RestoreResult, error) {
 	var cfg restoreConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	unlock := e.lockVolume(volume)
@@ -279,6 +288,9 @@ func (e *Engine) DryRunVolume(
 ) (*DryRunVolumeResult, error) {
 	var cfg dryRunConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	snap, err := e.repo.Snapshot(ctx, snapshotID)

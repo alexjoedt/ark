@@ -39,6 +39,9 @@ type sourceConfig struct{}
 func NewVolumeSource(client *Client, volume string, opts ...SourceOption) ark.Source {
 	var cfg sourceConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	return newVolumeSource(client, volume, nil)

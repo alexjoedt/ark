@@ -80,6 +80,9 @@ type sinkConfig struct{}
 func NewVolumeSink(client *Client, volume string, opts ...SinkOption) ark.Sink {
 	var cfg sinkConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	return &dockerVolumeSink{client: client, volume: volume}

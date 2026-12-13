@@ -61,6 +61,9 @@ func WithInfoExact() InfoOption { return func(c *infoConfig) { c.exact = true } 
 func (r *Repository) Info(ctx context.Context, opts ...InfoOption) (*RepositoryInfo, error) {
 	cfg := &infoConfig{}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 	progress := nopProgress
