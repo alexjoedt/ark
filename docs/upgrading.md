@@ -90,6 +90,12 @@ The names below exit 2 as unknown. In `v0.5.0` they were hidden and named their 
 | `ark restore --to` | `ark docker restore <id> [volume]` |
 | `ark volumes` | `ark docker volumes` |
 
+### Stop timeout
+
+`ark docker backup --stop-timeout 0` and `ark docker restore --stop-timeout 0` kill the containers
+at once. `v0.5.0` read 0 as unset and gave them 30 seconds. Leave the flag out to keep the 30
+second default.
+
 ### JSON output
 
 | Command | Before | Now |
@@ -120,7 +126,8 @@ Treat every non-zero code you don't handle as a failure; see [Exit codes](cli/in
 
 The [env file](cli/index.md#env-file) has a syntax of its own. `$` is literal, so
 `ARK_PASSWORD=p$HOME` is the password `p$HOME`, where `v0.5.0` expanded `$HOME`. Quotes are
-dropped and escape nothing. A malformed line or a repeated key exits 2. Write each value as it
+dropped and escape nothing. A `#` is part of the value, so `KEY=value # note` sets `value # note`,
+where `v0.5.0` cut an unquoted value at a space followed by `#`. Remove trailing comments. A malformed line or a repeated key exits 2. Write each value as it
 is, without escapes.
 
 ### Text output
