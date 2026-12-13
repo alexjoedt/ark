@@ -181,10 +181,22 @@ minutes after `--lock-wait`.
 | Flag, profile key | Syntax | Examples |
 |---|---|---|
 | `--keep-within`, `--keep-within-hourly`, `--keep-within-daily`, `--keep-within-weekly`, `--keep-within-monthly`, `--keep-within-yearly`, and the `forget` keys of the same names | whole numbers of `y` (years), `m` (months, up to 11), `d` (days) and `h` (hours), each at most once and in that order; no `s`, no minutes | `30d`, `72h`, `1y6m` |
-| `--lock-wait`, `lock-wait` | a Go duration: numbers with `ns`, `us`, `ms`, `s`, `m` (minutes) and `h`, in any order; `0` waits not at all | `30s`, `5m`, `1h30m` |
+| `--lock-wait`, `lock-wait` | a Go duration: numbers with `ns`, `us`, `ms`, `s`, `m` (minutes) and `h`, in any order; `0` waits not at all, and a profile writes it `0s`, since `lock-wait: 0` exits 2 | `30s`, `5m`, `1h30m` |
 | `--stop-timeout`, `backup.stop-timeout` | a Go duration, as `--lock-wait`, in whole seconds, rounded up | `30s`, `2m` |
 
 `--time` is a time, not a duration: see [Backdated snapshots](commands.md#backdated-snapshots).
+
+## Sizes
+
+`--chunk-min`, `--chunk-avg`, `--chunk-max`, and `--cache` take a SIZE: a number, then a unit.
+
+- The number may have a fraction, such as `1.5M`. The result is rounded down to whole bytes and
+  must be at least 1 byte; `--cache 0` is the one exception, it turns the cache off.
+- The unit is `K`, `M`, `G`, `T`, `P`, or `E`, in either case, alone or followed by `B`, `i`, or
+  `iB`. Every unit is binary: `MB`, `M`, and `MiB` each mean 1048576 bytes, never 1000000.
+- A number without a unit, or with `B` alone, is bytes: `4096`.
+- A space between number and unit is allowed: `2 MB`.
+- Anything else exits 2, such as `1e3`, `-1`, or `1x`.
 
 ## Environment variables
 
@@ -202,7 +214,9 @@ minutes after `--lock-wait`.
 | `XDG_CONFIG_HOME` | the base of the profile directory; else `~/.config` |
 | `TZ` | the time zone `ark forget` counts days, weeks, months, and years in |
 
-Profile hooks see `ARK_PROFILE`, `ARK_COMMAND`, and `ARK_ERROR`. See [Hooks](profiles.md#hooks).
+Profile hooks see `ARK_PROFILE`, `ARK_COMMAND`, and `ARK_ERROR`. `ARK_COMMAND` is `backup` for
+`ark backup`, `ark docker backup`, and `ark profile backup`, and `forget` for `ark forget`. See
+[Hooks](profiles.md#hooks).
 
 ## Output
 

@@ -54,6 +54,10 @@ The error object has one key, `error`.
 
 A later release may add a code. Treat a `code` you don't know like `error`: the command failed.
 
+`ark ls`, `ark find`, and `ark restore --dry-run` print one line per entry as they go. When one of
+them fails after it printed some, the error object follows those lines, indented over several lines
+as every error object is, not as one more line.
+
 Some failures print their result and no error object:
 
 - `ark verify`, `ark check`, and `ark repair index` print their report and exit 5 when it lists
@@ -107,13 +111,13 @@ An entry of a snapshot, one line per entry, as `ark ls` and `ark restore --dry-r
 
 | Key | Type | Meaning |
 |---|---|---|
-| `path` | string | the path in the snapshot |
+| `path` | string | the path in the snapshot; a directory's path ends in `/` |
 | `path_raw` | string, optional | the base64 of the path's bytes; only when the path isn't valid UTF-8 |
 | `type` | string | `regular`, `directory`, `symlink`, `hardlink`, `fifo`, `chardev`, `blockdev`, or `unsupported` |
 | `size` | integer | bytes of content |
 | `mode` | string | permission and special bits in octal, `"0755"` |
-| `uid` | integer | the owner's user ID |
-| `gid` | integer | the owner's group ID |
+| `uid` | integer | the owner's user ID; `-1` when the snapshot stores no owner, `4294967295` in the [tree node](../format/tree-node.md) |
+| `gid` | integer | the owner's group ID; `-1` when the snapshot stores no group, as for `uid` |
 | `mtime` | time | the modification time |
 | `link_dest` | string | the link target, `""` for an entry that isn't a link |
 | `link_dest_raw` | string, optional | the base64 of the target's bytes; only when it isn't valid UTF-8 |
@@ -146,7 +150,7 @@ The stored snapshot. `ark profile backup` and `ark docker backup` print the same
 | Key | Type | Meaning |
 |---|---|---|
 | `snapshot_id` | string | the restored snapshot |
-| `files_restored` | integer | entries written |
+| `files_restored` | integer | regular files and hardlinks written; directories, symlinks, and the other types don't count |
 | `bytes_restored` | integer | bytes of content written |
 | `skipped` | array of strings | one message per entry not restored |
 | `warnings` | array of strings | one message per entry restored without all of its metadata |
@@ -184,7 +188,7 @@ stderr.
 | Key | Type | Meaning |
 |---|---|---|
 | `snapshot_id` | string | the snapshot the match is in |
-| `path` | string | the path in the snapshot |
+| `path` | string | the path in the snapshot; a directory's path ends in `/` |
 | `path_raw` | string, optional | the base64 of the path's bytes; only when the path isn't valid UTF-8 |
 | `type` | string | the entry type, as in [Entry](#entry) |
 | `size` | integer | bytes of content |
@@ -224,7 +228,7 @@ Also with `--dry-run`. A policy that removes nothing prints `[]` for `remove`.
 |---|---|---|
 | `dry_run` | boolean | `true` with `--dry-run` |
 | `keep` | array of [Snapshot](#snapshot) | the snapshots kept |
-| `keep[].reasons` | array of strings | the rules that keep it, `[]` for a snapshot kept outside the policy |
+| `keep[].reasons` | array of strings | the rules that keep it, `[]` for a snapshot kept outside the policy; free text for people, such as `daily snapshot` or `has tags [db, prod]`, not values from a fixed set |
 | `remove` | array of [Snapshot](#snapshot) | the snapshots removed, or that would be |
 
 ### ark forget --prune
@@ -371,7 +375,7 @@ An array, `[]` when the daemon has no volume.
 |---|---|---|
 | `snapshot_id` | string | the restored snapshot |
 | `volume` | string | the volume |
-| `files_restored` | integer | entries written |
+| `files_restored` | integer | regular files and hardlinks written; directories, symlinks, and the other types don't count |
 | `bytes_restored` | integer | bytes of content written |
 | `skipped` | array of strings | one message per entry not restored |
 | `warnings` | array of strings | always `[]` |

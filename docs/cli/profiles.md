@@ -264,6 +264,11 @@ The load fails for:
 ## Values
 
 - `$VAR` and `${VAR}` expand in every value except the hooks. An unset variable exits 2.
+- `$$` is one `$`: `comment: cost $$5` stores `cost $5`. A `$` before anything other than a
+  name, `{`, or `$` stays as it is. In the hooks, `$$` reaches the shell unchanged.
+- A key that takes `true` or `false` also takes the YAML 1.1 words `yes`, `on`, and `y` for
+  `true`, and `no`, `off`, and `n` for `false`, each in lower case, with a capital, or in upper
+  case: `no-stop: yes`. A number such as `1` exits 2.
 - In `repo`, `password-file`, `backup.path`, and `backup.exclude-file`, a leading `~` is the home
   directory, and a relative path is relative to the directory of the profile file.
 

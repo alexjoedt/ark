@@ -50,7 +50,8 @@ Writes the repository config and a key file sealed with the password.
   hides the warning; `--json` output doesn't change.
 - The chunk sizes default to 256KiB, 1MiB, and 4MiB. They are stored in the repository and can't
   be changed later.
-- `--chunk-avg` must be a power of two, and `--chunk-max` can be at most 64MiB.
+- `--chunk-avg` must be a power of two, and `--chunk-max` can be at most 64MiB. SIZE is in
+  [Sizes](index.md#sizes).
 
 ## backup
 
@@ -259,7 +260,7 @@ always carries `skipped` and `warnings`, as empty lists when there are none.
 |---|---|
 | `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable; a PREFIX that matches no entry exits 4 and writes nothing |
 | `--dry-run`, `-n` | list what would be restored, write nothing |
-| `--cache SIZE` | the chunk cache during the restore; `0` disables it; default 256MiB |
+| `--cache SIZE` | the chunk cache during the restore; `0` disables it; default 256MiB; see [Sizes](index.md#sizes) |
 
 Docker volume snapshots are refused. Use [`ark docker restore`](#docker), or unpack one into a
 directory with `ark export <id> | tar x`.
