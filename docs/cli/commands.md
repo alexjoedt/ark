@@ -591,8 +591,10 @@ read the rest of a pack: the table at its end, or an object that no snapshot use
 
 - `--read-packs` also reads every pack whole and compares the SHA-256 of its bytes with its name.
   That finds a pack with a changed byte anywhere, a pack that was cut short, and one that grew.
-  Each is reported as an error that names the pack, and the command exits 5. It reads the whole
-  repository, so on a remote repository it downloads all of it.
+  Each is reported as an error that names the pack, and the command exits 5. A pack it can't read,
+  such as for an I/O error, isn't damage: the check goes on, names the pack as not compared, and
+  exits 1 unless it found damage, which exits 5. It reads the whole repository, so on a remote
+  repository it downloads all of it.
 
 Two findings are warnings and don't change the exit code: a pack that no index lists, which an
 unfinished backup leaves behind, and an index object that doesn't open. Prune removes both.

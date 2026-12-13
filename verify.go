@@ -305,8 +305,8 @@ func (s *objectStore) checkSuspects(ctx context.Context, result *CheckResult) er
 }
 
 // readPacks reads every stored pack of s whole and reports each that is not
-// named by the SHA-256 of its bytes, or that cannot be read, with one event
-// per pack it read. A pack that comes back damaged is asked for once more, as
+// named by the SHA-256 of its bytes as an error and each that cannot be read
+// in result.Unread, with one event per pack it read. A pack that comes back damaged is asked for once more, as
 // a rebuild does: a read that came back short looks the same. An object whose
 // name is no pack name is reported unread. A pack checkSuspects reported as
 // not named by its hash and one that is gone since the listing are passed
@@ -344,7 +344,7 @@ func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progre
 					"and an index rebuild takes nothing from it",
 				space.packs, name))
 		case err != nil:
-			result.Errors = append(result.Errors, fmt.Sprintf(
+			result.Unread = append(result.Unread, fmt.Sprintf(
 				"%s object %s was not compared with its name: %v", space.packs, name, err))
 		}
 		progress(space.packs.String()+"/"+name, len(pack))

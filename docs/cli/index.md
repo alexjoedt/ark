@@ -225,7 +225,8 @@ With `--json`:
   ```
 
 - `ark verify`, `ark check`, and `ark repair index` print their report object instead of an error
-  object, and still exit 5 when it lists damage.
+  object, and still exit 5 when it lists damage. `ark check --read-packs` prints it and exits 1
+  when it lists no damage but a pack it couldn't read.
 - `ark profile list` prints its entries, a broken profile with its `error`. When no profile
   loads, it exits 1 without an error object.
 

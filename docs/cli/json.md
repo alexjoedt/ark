@@ -55,7 +55,8 @@ The error object has one key, `error`.
 Some failures print their result and no error object:
 
 - `ark verify`, `ark check`, and `ark repair index` print their report and exit 5 when it lists
-  damage.
+  damage. `ark check --read-packs` prints it and exits 1 when it lists no damage but a pack it
+  couldn't read.
 - `ark backup`, `ark restore`, `ark docker backup`, and `ark docker restore` print their result
   and exit 7 when they left something out; the result carries the warnings.
 - `ark profile list` prints its list and exits 1 when no profile loads.
@@ -268,6 +269,7 @@ Also with `--dry-run`.
 | `snapshots_checked` | integer | snapshots checked |
 | `errors` | array of strings | damage; exit 5 when not empty |
 | `warnings` | array of strings | findings that leave every snapshot intact |
+| `unread` | array of strings | packs `--read-packs` couldn't read, such as for an I/O error, and didn't compare; exit 1 when not empty and `errors` is empty |
 
 ### ark export
 

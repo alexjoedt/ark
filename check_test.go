@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -849,6 +850,51 @@ func TestCheckReadPacksPassesOverAPackThatIsGone(t *testing.T) {
 	}
 	if !naming(res.Errors, "missing chunk") || naming(res.Errors, "datapacks object") {
 		t.Errorf("Check errors %q, want the missing chunks and no finding about a data pack", res.Errors)
+	}
+}
+
+// unreadablePacksBackend fails every whole read of a data pack with an I/O
+// error and serves the range reads a snapshot needs.
+type unreadablePacksBackend struct{ ark.Backend }
+
+func (b unreadablePacksBackend) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
+	if h.Type == ark.DataPackFile {
+		return nil, fmt.Errorf("read %s: input/output error", h.Name)
+	}
+	return b.Backend.Get(ctx, h)
+}
+
+// TestCheckReadPacksListsAPackItCannotReadApart: an I/O error on a pack is no
+// damage. The check goes on, reads the other packs and names the pack in
+// Unread, not in Errors.
+func TestCheckReadPacksListsAPackItCannotReadApart(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	mustBackup(t, openRepo(t, b), smallFiles("app", 3))
+	var read []string
+	repo, err := ark.Open(ctx, unreadablePacksBackend{b}, testPassword,
+		ark.WithProgress(func(e ark.ProgressEvent) {
+			if strings.Contains(e.CurrentPath, "packs/") {
+				read = append(read, e.CurrentPath)
+			}
+		}))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+
+	res, err := repo.Check(ctx, ark.WithCheckReadPacks())
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(res.Errors) != 0 {
+		t.Errorf("Check errors %q, want none: an I/O error is no damage", res.Errors)
+	}
+	if len(res.Unread) != 1 || !naming(res.Unread, "datapacks object", "input/output error") {
+		t.Errorf("Check unread %q, want the one data pack with its I/O error", res.Unread)
+	}
+	if !slices.ContainsFunc(read, func(p string) bool { return strings.HasPrefix(p, "treepacks/") }) {
+		t.Errorf("packs read %q, want the tree packs read after the data pack failed", read)
 	}
 }
 

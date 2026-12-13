@@ -166,6 +166,7 @@ type CheckOption func(*checkConfig)
 type CheckResult struct
 type CheckResult struct, Errors []string
 type CheckResult struct, SnapshotsChecked int64
+type CheckResult struct, Unread []string
 type CheckResult struct, Warnings []string
 type ChunkerConfig struct
 type ChunkerConfig struct, Avg int64

@@ -1255,6 +1255,8 @@ It's off by default.
   short looks the same.
 - A pack that was listed and is gone when it's read is passed over. The next check compares it
   with the index.
+- A pack that can't be read for another reason, such as an I/O error, isn't damage. The check
+  goes on and lists it apart from the errors, as not compared.
 - A pack that the check already reported as not named by its hash, because a referenced blob in
   it didn't open, isn't read or reported a second time.
 - This is on top of the reads above, so the bytes of a referenced blob are read twice.

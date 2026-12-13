@@ -343,8 +343,12 @@ type CheckResult struct {
 	// manifest, tree or chunk that is missing or does not open, a pack the
 	// index lists that is not stored, a pack whose own table disagrees with
 	// the index. With WithCheckReadPacks also a pack that is not named by the
-	// hash of its bytes or could not be read for that.
+	// hash of its bytes.
 	Errors []string
+	// Unread names each pack WithCheckReadPacks could not read for an error
+	// that is no damage, such as an I/O error, with that error. The check
+	// went on; the pack was not compared with its name.
+	Unread []string
 	// Warnings are findings that leave every snapshot intact: a pack no index
 	// lists or an index object that does not open, both of which Prune
 	// removes, a lock that does not open, which Unlock WithUnlockForce removes, or

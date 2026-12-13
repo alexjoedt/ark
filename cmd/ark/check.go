@@ -51,27 +51,40 @@ func checkCommand() *cli.Command {
 				out.R("errors", "%d", len(res.Errors)),
 				out.R("warnings", "%d", len(res.Warnings)))
 
+			// Damage exits 5 and wins over a pack that could not be read,
+			// which leaves the check incomplete and exits 1.
+			unread := fmt.Errorf("%d packs could not be read", len(res.Unread))
 			if p.Mode().JSON {
 				if err := p.JSON(map[string]any{
 					"snapshots_checked": res.SnapshotsChecked,
 					"errors":            nonNil(res.Errors),
 					"warnings":          nonNil(res.Warnings),
+					"unread":            nonNil(res.Unread),
 				}); err != nil {
 					return err
 				}
-				if len(res.Errors) > 0 {
+				switch {
+				case len(res.Errors) > 0:
 					return exitcode.Reported()
+				case len(res.Unread) > 0:
+					return &exitcode.Error{Code: exitcode.Failure, Kind: exitcode.KindError, Err: unread, Silent: true}
 				}
 				return nil
 			}
 			for _, w := range res.Warnings {
 				p.Warnf("%s", w)
 			}
+			for _, u := range res.Unread {
+				p.Warnf("%s", u)
+			}
 			for _, e := range res.Errors {
 				p.Linef("%s", p.Text(e))
 			}
-			if len(res.Errors) > 0 {
+			switch {
+			case len(res.Errors) > 0:
 				return exitcode.Verify(fmt.Errorf("%d problems in %d snapshots", len(res.Errors), res.SnapshotsChecked))
+			case len(res.Unread) > 0:
+				return fmt.Errorf("check: %w", unread)
 			}
 			p.Linef("%d snapshots ok", res.SnapshotsChecked)
 			return nil

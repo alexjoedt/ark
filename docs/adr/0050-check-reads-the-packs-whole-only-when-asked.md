@@ -17,14 +17,17 @@ for it. A scrub command stood in the backlog since the pack format was chosen.
 
 `Check` takes options. `WithCheckReadPacks`, `ark check --read-packs` on the command line, makes
 it read every stored pack of both namespaces whole after the snapshots and compare the SHA-256
-of the bytes with the name. It is off by default. A pack that fails the comparison, or that
-can't be read for it, is an error of the result that names the pack, so the command exits 5.
+of the bytes with the name. It is off by default. A pack that fails the comparison is an error
+of the result that names the pack, so the command exits 5.
 
 - It compares the hash and nothing else: no table is opened and none is compared with the index.
 - A pack no index lists is read too. Damage there says the same about the storage.
 - A pack that fails is read a second time before it is reported, as a rebuild does.
-- A pack that can't be read is a finding, not a failed check: one read error on a remote
-  repository doesn't cost the findings of the hours before it.
+- A pack that can't be read is not a failed check: one read error on a remote repository doesn't
+  cost the findings of the hours before it. It is no damage finding either (amended 2026-12-13,
+  before the tag: it was an error, exit 5): the result lists it in `CheckResult.Unread`, and the
+  command exits 1 when no error was found, 5 when one was. A transient I/O error does not read
+  as damage, and a failure may move from 1 to a more specific code later, never from 5 to 1.
 - A pack that was listed and is gone when it is read is no finding. The pass runs for hours
   under a shared lock, and a pack removed meanwhile is not damaged. `checkSuspects` passes over
   such a pack the same way.
