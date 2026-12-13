@@ -136,9 +136,9 @@ func lsCommand() *cli.Command {
 				return exitcode.Usagef("usage: ark ls [options] <id> [path]")
 			}
 			id := ark.SnapshotID(cmd.Args().Get(0))
-			prefix := strings.Trim(cmd.Args().Get(1), "/")
-			if prefix != "" {
-				prefix += "/"
+			var prefix string
+			if p := restorePaths([]string{cmd.Args().Get(1)}); len(p) == 1 {
+				prefix = p[0] + "/"
 			}
 
 			repo, err := openRepo(ctx, cmd)

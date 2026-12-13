@@ -8,8 +8,10 @@ package arkdocker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -165,7 +167,9 @@ func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.Ba
 // BackupVolume. A container that does not come back is an error naming it:
 // after a restore that succeeded RestoreVolume returns the result and that
 // error, after a failed one no result and an error holding both. A snapshot
-// of another source type fails with ark.ErrIncompatibleSourceType.
+// of another source type fails with ark.ErrIncompatibleSourceType, an unknown
+// snapshot ID or a path of ark.WithRestorePaths not in the snapshot with the
+// error Restore returns; neither creates the volume or stops a container.
 func (e *Engine) RestoreVolume(
 	ctx context.Context,
 	snapshotID ark.SnapshotID,
@@ -176,6 +180,13 @@ func (e *Engine) RestoreVolume(
 	defer unlock()
 
 	e.logger.InfoContext(ctx, "starting volume restore", "volume", volume, "snapshot", snapshotID)
+
+	// An unknown snapshot, a path not in it or another source type fails
+	// before the volume is created or a container stopped.
+	quiet := append(slices.Clone(opts), ark.WithRestoreProgress(func(ark.ProgressEvent) {}))
+	if _, err := e.repo.Restore(ctx, snapshotID, checkSink{}, quiet...); !errors.Is(err, errChecked) {
+		return nil, fmt.Errorf("arkdocker: restore failed for volume %s: %w", volume, err)
+	}
 
 	if err := e.docker.ensureVolume(ctx, volume); err != nil {
 		return nil, fmt.Errorf("arkdocker: preflight failed for %s: %w", volume, err)

@@ -3,6 +3,7 @@ package arkdocker
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -38,6 +39,36 @@ type dockerVolumeSink struct {
 	special map[ark.FileType]bool
 }
 
+// checkSourceType fails with ark.ErrIncompatibleSourceType for a snapshot
+// that is not of a Docker volume.
+func checkSourceType(meta ark.SourceMeta) error {
+	if meta.Type != SourceTypeDockerVolume {
+		return fmt.Errorf("%w: expected %q, got %q",
+			ark.ErrIncompatibleSourceType, SourceTypeDockerVolume, meta.Type)
+	}
+	return nil
+}
+
+// errChecked ends the preflight restore of RestoreVolume at the sink's Open.
+var errChecked = errors.New("arkdocker: restore checked")
+
+// checkSink is the Sink of the preflight in RestoreVolume. Restore resolves
+// the snapshot and checks WithRestorePaths before it opens the sink, so an
+// Open that fails ends it there, before any chunk is read: the source type
+// it checks itself, anything else ends in errChecked.
+type checkSink struct{}
+
+func (checkSink) Open(_ context.Context, meta ark.SourceMeta) error {
+	if err := checkSourceType(meta); err != nil {
+		return err
+	}
+	return errChecked
+}
+
+func (checkSink) Receive(context.Context, ark.FileInfo, io.Reader) error { return errChecked }
+
+func (checkSink) Close() error { return nil }
+
 // NewVolumeSink returns a Sink that restores into the named volume, for
 // callers that compose with ark.Repository directly. Engine.RestoreVolume
 // adds the container stop and restart around it.
@@ -49,9 +80,8 @@ func NewVolumeSink(client *Client, volume string) ark.Sink {
 // Docker restore goroutine. The volume is empty before the first entry
 // arrives, so the probe in Receive never races the clearing.
 func (s *dockerVolumeSink) Open(ctx context.Context, meta ark.SourceMeta) error {
-	if meta.Type != SourceTypeDockerVolume {
-		return fmt.Errorf("%w: expected %q, got %q",
-			ark.ErrIncompatibleSourceType, SourceTypeDockerVolume, meta.Type)
+	if err := checkSourceType(meta); err != nil {
+		return err
 	}
 	if err := s.client.clearVolume(ctx, s.volume); err != nil {
 		return err

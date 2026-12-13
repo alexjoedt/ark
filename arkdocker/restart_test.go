@@ -312,16 +312,21 @@ func TestFailedOperationAndRestartJoin(t *testing.T) {
 	unknown := ark.SnapshotID(strings.Repeat("ab", 16))
 	for _, tc := range []struct {
 		name string
-		run  func(e *Engine) (bool, error)
+		run  func(e *Engine, fd *fakeDaemon) (bool, error)
+		want error
 	}{
-		{"backup", func(e *Engine) (bool, error) {
+		{"backup", func(e *Engine, _ *fakeDaemon) (bool, error) {
 			snap, err := e.BackupVolume(context.Background(), "v", ark.WithParent(unknown))
 			return snap != nil, err
-		}},
-		{"restore", func(e *Engine) (bool, error) {
-			res, err := e.RestoreVolume(context.Background(), unknown, "v")
+		}, ark.ErrNotFound},
+		{"restore", func(e *Engine, fd *fakeDaemon) (bool, error) {
+			snap := backupThroughFake(t, e.repo, []byte("x"))
+			fd.handle("PUT /containers/{id}/archive", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+			res, err := e.RestoreVolume(context.Background(), snap.ID, "v")
 			return res != nil, err
-		}},
+		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fd := newFakeDaemon(t)
@@ -336,7 +341,7 @@ func TestFailedOperationAndRestartJoin(t *testing.T) {
 			})
 			fd.handle("POST /containers/{id}/start", failWebStart)
 
-			ok, err := tc.run(fakeEngine(t, fd))
+			ok, err := tc.run(fakeEngine(t, fd), fd)
 			mu.Lock()
 			defer mu.Unlock()
 			if !stopped {
@@ -345,8 +350,8 @@ func TestFailedOperationAndRestartJoin(t *testing.T) {
 			if ok {
 				t.Error("a failed operation returned a result")
 			}
-			if !errors.Is(err, ark.ErrNotFound) || !strings.Contains(err.Error(), "start web") {
-				t.Fatalf("got %v, want ark.ErrNotFound and an error naming web", err)
+			if err == nil || tc.want != nil && !errors.Is(err, tc.want) || !strings.Contains(err.Error(), "start web") {
+				t.Fatalf("got %v, want %v and an error naming web", err, tc.want)
 			}
 			if strings.Contains(err.Error(), "\n") {
 				t.Errorf("the error spans lines, the CLI and ARK_ERROR carry one: %q", err)
@@ -387,3 +392,50 @@ func TestRestartOutlivesTheStopTimeout(t *testing.T) {
 		t.Errorf("the daemon was asked for a stop timeout of %v s, want the 50ms rounded up to 1", got)
 	}
 }
+
+// TestRestoreVolumeChecksBeforeTheDaemon: a path not in the snapshot, an
+// unknown snapshot and a snapshot of another source type fail before the
+// volume is created or a container stopped.
+func TestRestoreVolumeChecksBeforeTheDaemon(t *testing.T) {
+	fd := newFakeDaemon(t)
+	var mu sync.Mutex
+	var calls []string
+	fd.handle("/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	e := fakeEngine(t, fd)
+	snap := backupThroughFake(t, e.repo, []byte("x"))
+	other, err := e.repo.Backup(context.Background(), otherSource{})
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		id   ark.SnapshotID
+		opts []ark.RestoreOption
+		want error
+	}{
+		{"path not in snapshot", snap.ID, []ark.RestoreOption{ark.WithRestorePaths("typo")}, ark.ErrPathNotFound},
+		{"unknown snapshot", "ffffffff", nil, ark.ErrNotFound},
+		{"other source type", other.ID, nil, ark.ErrIncompatibleSourceType},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := e.RestoreVolume(context.Background(), c.id, "v", c.opts...); !errors.Is(err, c.want) {
+				t.Errorf("RestoreVolume = %v, want %v", err, c.want)
+			}
+		})
+	}
+	if len(calls) != 0 || len(fd.created) != 0 {
+		t.Errorf("the daemon was asked %q and created %d containers, want nothing", calls, len(fd.created))
+	}
+}
+
+// otherSource is an empty source of a type no sink here restores.
+type otherSource struct{}
+
+func (otherSource) Meta() ark.SourceMeta { return ark.SourceMeta{Name: "o", Type: "other"} }
+
+func (otherSource) Walk(context.Context, ark.WalkFunc) error { return nil }

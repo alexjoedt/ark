@@ -153,11 +153,12 @@ func cacheSize(s string) (int64, error) {
 }
 
 // restorePaths trims the slashes a shell completion leaves on --path so the
-// prefixes match the snapshot's own paths. Empty entries are dropped.
+// prefixes match the snapshot's own paths. Empty entries and ".", the
+// root, are dropped, as the library does.
 func restorePaths(paths []string) []string {
 	kept := make([]string, 0, len(paths))
 	for _, s := range paths {
-		if s = strings.Trim(strings.TrimPrefix(s, "./"), "/"); s != "" {
+		if s = strings.Trim(strings.TrimPrefix(s, "./"), "/"); s != "" && s != "." {
 			kept = append(kept, s)
 		}
 	}
