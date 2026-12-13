@@ -272,6 +272,9 @@ func (r *Repository) runBackup(
 		return nil
 	}
 	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
+		if fnErr != nil {
+			return fnErr
+		}
 		err := walkEntry(entry, open)
 		if err != nil && fnErr == nil {
 			fnErr = err

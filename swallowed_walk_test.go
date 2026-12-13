@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/alexjoedt/ark"
@@ -57,5 +58,29 @@ func TestBackupFailsWhenASourceSwallowsFnsError(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// keepGoingSource calls fn for every entry and ends Walk with nil whatever fn
+// returned.
+type keepGoingSource struct{ *changeSource }
+
+func (s keepGoingSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
+	for _, e := range s.changeSource.entries {
+		_ = fn(e.info, nil)
+	}
+	return nil
+}
+
+// TestBackupReportsTheFirstErrorOfAKeepGoingSource: after the first refusal
+// the backup processes nothing more and names that refusal.
+func TestBackupReportsTheFirstErrorOfAKeepGoingSource(t *testing.T) {
+	repo := openConcRepo(t, 4)
+	src := keepGoingSource{&changeSource{entries: []changeEntry{
+		changeFile("../first", "x"), changeFile("../second", "x"),
+	}}}
+	_, err := repo.Backup(context.Background(), src)
+	if err == nil || !strings.Contains(err.Error(), "first") || strings.Contains(err.Error(), "second") {
+		t.Fatalf("Backup = %v, want the error of ../first", err)
 	}
 }
