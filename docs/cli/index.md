@@ -51,6 +51,9 @@ password. `ark docker volumes` opens a repository only when one is configured.
 - A location ark can't use, such as an unknown scheme, `sftp://` without a host, or a query
   parameter that isn't in the table below, exits 2 before anything is opened. `local://` takes no
   query parameters.
+- A URI takes no fragment: `local:///srv/ark#x` exits 2. Write a `#` in the path of a URI as
+  `%23`, as in `local:///srv/ark%23x`; a plain path such as `/srv/ark#x` needs no escape. A query
+  parameter given twice and a query with a `;` exit 2 as well.
 - A colon before the first `/` makes a location remote. A local path that contains a colon needs
   a slash in front of it: `./host:path` or `/srv/a:b`.
 

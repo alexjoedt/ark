@@ -52,6 +52,13 @@ func TestOpenLocalURI(t *testing.T) {
 	openLocal(t, "local://"+dir, dir)
 }
 
+func TestOpenPathWithAHash(t *testing.T) {
+	dir := t.TempDir() + "/p#x"
+	openLocal(t, dir, dir)
+	escaped := t.TempDir()
+	openLocal(t, "local://"+escaped+"/p%23x", escaped+"/p#x")
+}
+
 func TestOpenLocalPathWithAColon(t *testing.T) {
 	t.Chdir(t.TempDir())
 	abs := t.TempDir() + "/a:b"
@@ -167,6 +174,14 @@ func TestOpenRejects(t *testing.T) {
 		{"bad port", "sftp://host:x/srv/ark", "parse repository location"},
 		{"unknown sftp parameter", "sftp://host/srv/ark?identty=/keys/id", `unknown query parameter "identty"`},
 		{"local parameter", "local:///srv/ark?insecure=1", `unknown query parameter "insecure"`},
+		{"local fragment", "local:///srv/ark#x", "takes no fragment"},
+		{"local empty fragment", "local:///srv/ark#", "takes no fragment"},
+		{"sftp fragment", "sftp://host/srv/ark#x", "takes no fragment"},
+		{"sftp fragment after query", "sftp://host/srv/ark?insecure=1#x", "takes no fragment"},
+		{"repeated sftp parameter", "sftp://host/srv/ark?insecure=1&insecure=0", `"insecure" given more than once`},
+		{"semicolon pair", "sftp://host/srv/ark?insecure=1;x=y", "malformed query"},
+		{"semicolon pair local", "local:///srv/ark?a=1;b", "malformed query"},
+		{"bad escape in query", "sftp://host/srv/ark?identity=%zz", "malformed query"},
 	}
 
 	for _, tc := range tests {

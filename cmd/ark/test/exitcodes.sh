@@ -59,6 +59,9 @@ not_found="j['error']['code'] == 'not_found' and j['error']['message']"
 wrong_password="j['error']['code'] == 'wrong_password' and j['error']['message']"
 
 expect 2 "$usage" snapshots
+expect 2 "$usage" -r "local://$repo#frag" snapshots
+expect 2 "$usage" -r "local://$repo?bogus=1;x" snapshots
+expect 2 "$usage" -r "local://$repo?a=1&a=2" snapshots
 expect 2 "$usage" -r "$repo" inspect
 expect 2 "$usage" -r "$repo" restore --bogus "$id" "$tmp/out"
 expect 2 "$usage" -r "$repo" snapshots "$id"

@@ -130,11 +130,20 @@ func invalidf(format string, args ...any) error {
 	return &invalidError{fmt.Errorf("arkuri: "+format, args...)}
 }
 
-// checkQuery refuses a query parameter outside known.
+// checkQuery refuses a query parameter outside known, one given twice and a
+// query [url.ParseQuery] rejects, such as a pair with a semicolon. u.Query
+// would drop such a pair without a word and keep the first of a repeat.
 func checkQuery(u *url.URL, known ...string) error {
-	for key := range u.Query() {
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return invalidf("%s:// malformed query, a semicolon or a bad escape", u.Scheme)
+	}
+	for key, values := range query {
 		if !slices.Contains(known, key) {
 			return invalidf("%s:// unknown query parameter %q", u.Scheme, key)
+		}
+		if len(values) > 1 {
+			return invalidf("%s:// query parameter %q given more than once", u.Scheme, key)
 		}
 	}
 	return nil
@@ -161,6 +170,10 @@ func parse(s string) (string, *url.URL, error) {
 			err = urlErr.Err
 		}
 		return "", nil, invalidf("parse repository location: %w", err)
+	}
+	if strings.Contains(s, "#") {
+		return "", nil, invalidf("%s://: a URI takes no fragment, "+
+			"write %%23 for a # in the path", u.Scheme)
 	}
 	if u.User != nil {
 		if _, ok := u.User.Password(); ok {
