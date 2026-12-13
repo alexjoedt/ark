@@ -200,7 +200,7 @@ func (r *Repository) loadLocks(ctx context.Context) (
 	for _, name := range names {
 		l, err := r.loadLock(ctx, name)
 		switch {
-		case errors.Is(err, ErrNotFound):
+		case errors.Is(err, ErrObjectNotFound):
 			continue // released since the listing
 		case errors.Is(err, ErrUnsupportedFormat) && refused == nil:
 			refused = fmt.Errorf(

@@ -68,7 +68,7 @@ func (b *kvBackend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 	return nil
 }
 
-// Get returns the whole object. A missing object wraps [ark.ErrNotFound].
+// Get returns the whole object. A missing object wraps [ark.ErrObjectNotFound].
 func (b *kvBackend) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
 	data, err := b.load(ctx, h)
 	if err != nil {
@@ -181,7 +181,7 @@ func (b *kvBackend) load(ctx context.Context, h ark.Handle) ([]byte, error) {
 	defer b.mu.RUnlock()
 	data, ok := b.objects[k]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, k)
+		return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, k)
 	}
 	return data, nil
 }

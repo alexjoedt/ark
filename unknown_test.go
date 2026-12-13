@@ -423,8 +423,8 @@ func TestManifestThatDoesNotDecodeIsUnsupported(t *testing.T) {
 			if err != nil || len(res.Remove) != 1 || res.Remove[0].ID != id {
 				t.Fatalf("Forget %s = %+v, %v, want it removed", id, res, err)
 			}
-			if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-				t.Errorf("manifest after Forget: %v, want ErrNotFound", err)
+			if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+				t.Errorf("manifest after Forget: %v, want ErrObjectNotFound", err)
 			}
 			if _, err := repo.Prune(ctx); err != nil {
 				t.Errorf("Prune after the Forget: %v", err)
@@ -461,8 +461,8 @@ func TestManifestIDIsTheObjectName(t *testing.T) {
 	if _, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{id}}); err != nil {
 		t.Fatalf("Forget %s: %v", id, err)
 	}
-	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("manifest after Forget: %v, want ErrNotFound", err)
+	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("manifest after Forget: %v, want ErrObjectNotFound", err)
 	}
 }
 

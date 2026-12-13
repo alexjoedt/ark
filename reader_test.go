@@ -238,8 +238,8 @@ func TestReaderStatAndLinks(t *testing.T) {
 	if _, err := fsys.Open("a/b/nope"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Open(a/b/nope) = %v, want fs.ErrNotExist", err)
 	}
-	if _, err := rd.FS("ffffffffffffffffffffffffffffffff"); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("FS(unknown) = %v, want ErrNotFound", err)
+	if _, err := rd.FS("ffffffffffffffffffffffffffffffff"); !errors.Is(err, ark.ErrSnapshotNotFound) {
+		t.Errorf("FS(unknown) = %v, want ErrSnapshotNotFound", err)
 	}
 }
 

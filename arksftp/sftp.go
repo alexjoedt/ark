@@ -965,7 +965,7 @@ func (b *Backend) open(h ark.Handle) (*sftp.File, error) {
 	f, err := b.client.Open(p)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+			return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return nil, fmt.Errorf("arksftp: open %s: %w", p, err)
 	}
@@ -1204,7 +1204,7 @@ func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) 
 	fi, err := b.stat(ctx, p)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return ark.BlobInfo{}, fmt.Errorf("arksftp: stat %s: %w", h.Name, err)
 	}

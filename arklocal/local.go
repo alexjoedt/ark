@@ -192,7 +192,7 @@ func (b *Backend) open(h ark.Handle) (*os.File, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+			return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return nil, fmt.Errorf("arklocal: open %s: %w", h.Name, err)
 	}
@@ -362,7 +362,7 @@ func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) 
 	fi, err := os.Stat(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return ark.BlobInfo{}, fmt.Errorf("arklocal: stat %s: %w", h.Name, err)
 	}

@@ -380,12 +380,12 @@ func (r *Repository) Restore(
 }
 
 // resolveID turns a full snapshot ID or a unique prefix into the full ID,
-// the name the manifest is stored under. It returns ErrNotFound when nothing
+// the name the manifest is stored under. It returns ErrSnapshotNotFound when nothing
 // matches and ErrAmbiguousID, naming the candidates, when more than one does.
 func (r *Repository) resolveID(ctx context.Context, snapshotID SnapshotID) (SnapshotID, error) {
 	id := string(snapshotID)
 	if id == "" {
-		return "", fmt.Errorf("%w: empty snapshot id", ErrNotFound)
+		return "", fmt.Errorf("%w: empty snapshot id", ErrSnapshotNotFound)
 	}
 	// Every id ark writes is lower case; a pasted upper-case one still resolves.
 	// An exact hit costs one Stat; only a prefix needs the full listing.
@@ -407,7 +407,7 @@ func (r *Repository) resolveID(ctx context.Context, snapshotID SnapshotID) (Snap
 
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("%w: %s", ErrNotFound, id)
+		return "", fmt.Errorf("%w: %s", ErrSnapshotNotFound, id)
 	case 1:
 		return SnapshotID(matches[0]), nil
 	default:

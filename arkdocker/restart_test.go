@@ -318,7 +318,7 @@ func TestFailedOperationAndRestartJoin(t *testing.T) {
 		{"backup", func(e *Engine, _ *fakeDaemon) (bool, error) {
 			snap, err := e.BackupVolume(context.Background(), "v", WithBackupOptions(ark.WithParent(unknown)))
 			return snap != nil, err
-		}, ark.ErrNotFound},
+		}, ark.ErrSnapshotNotFound},
 		{"restore", func(e *Engine, fd *fakeDaemon) (bool, error) {
 			snap := backupThroughFake(t, e.repo, []byte("x"))
 			fd.handle("PUT /containers/{id}/archive", func(w http.ResponseWriter, _ *http.Request) {
@@ -419,7 +419,7 @@ func TestRestoreVolumeChecksBeforeTheDaemon(t *testing.T) {
 		want error
 	}{
 		{"path not in snapshot", snap.ID, []ark.RestoreOption{ark.WithRestorePaths("typo")}, ark.ErrPathNotFound},
-		{"unknown snapshot", "ffffffff", nil, ark.ErrNotFound},
+		{"unknown snapshot", "ffffffff", nil, ark.ErrSnapshotNotFound},
 		{"other source type", other.ID, nil, ark.ErrIncompatibleSourceType},
 	} {
 		t.Run(c.name, func(t *testing.T) {

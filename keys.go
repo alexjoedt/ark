@@ -269,7 +269,7 @@ func loadMasterKey(
 	var changed, unbound, foreign, mismatch, unsupported error
 	for i, name := range names {
 		kf, err := readKeyFile(ctx, b, name)
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrObjectNotFound) {
 			continue // replaced by ChangePassword since the listing
 		}
 		if errors.Is(err, ErrUnsupportedFormat) {
@@ -368,7 +368,7 @@ func kdfKeyFiles(ctx context.Context, b Backend, names []string) (int, error) {
 		}
 		kf, err := readKeyFile(ctx, b, name)
 		switch {
-		case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnsupportedFormat):
+		case errors.Is(err, ErrObjectNotFound), errors.Is(err, ErrUnsupportedFormat):
 		case err != nil:
 			return 0, err
 		case kf.KDF != kdfNone:

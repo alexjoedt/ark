@@ -130,16 +130,17 @@ type Backend interface {
 	// Put must not read r after it returns.
 	Put(ctx context.Context, h Handle, r io.Reader) error
 
-	// Get retrieves a reader for the object stored under h.
-	// Callers must close the returned ReadCloser.
+	// Get retrieves a reader for the object stored under h. A missing
+	// object returns an error wrapping [ErrObjectNotFound]. Callers must
+	// close the returned ReadCloser.
 	Get(ctx context.Context, h Handle) (io.ReadCloser, error)
 
 	// GetRange returns exactly length bytes of the object stored under h,
 	// starting at offset, without reading the bytes before offset. A zero
 	// length returns no bytes once the object exists. A range that ends past
 	// the object returns an error wrapping [io.ErrUnexpectedEOF], never a
-	// short result; a missing object returns [ErrNotFound]; a negative offset
-	// or length is an error.
+	// short result; a missing object returns an error wrapping
+	// [ErrObjectNotFound]; a negative offset or length is an error.
 	GetRange(ctx context.Context, h Handle, offset, length int64) ([]byte, error)
 
 	// Exists returns true if the object identified by h is present.
@@ -162,7 +163,8 @@ type Backend interface {
 	// stored size. If fn returns an error, List stops and returns it.
 	List(ctx context.Context, t HandleType, fn func(BlobInfo) error) error
 
-	// Stat returns metadata for the object stored under h.
+	// Stat returns metadata for the object stored under h. A missing
+	// object returns an error wrapping [ErrObjectNotFound].
 	Stat(ctx context.Context, h Handle) (BlobInfo, error)
 
 	// Close releases any resources held by the backend.

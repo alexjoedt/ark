@@ -8,7 +8,7 @@ import (
 
 // SnapshotID names a snapshot. A full ID is 32 lowercase hex characters. A
 // method or option that takes one also accepts a unique prefix of it, in
-// upper or lower case, and fails with ErrNotFound or ErrAmbiguousID when it
+// upper or lower case, and fails with ErrSnapshotNotFound or ErrAmbiguousID when it
 // names no snapshot or more than one. Chunk names and lock names are plain strings.
 type SnapshotID string
 

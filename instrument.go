@@ -34,7 +34,7 @@ type BackendStats struct {
 // its reader is closed, so its Duration covers reading the object and an error
 // while reading counts as a Get error; a reader that is never closed shows in
 // Calls only. Errors counts calls that returned a non-nil error, including
-// ErrNotFound and an error a List callback returned. Duration is the sum over
+// ErrObjectNotFound and an error a List callback returned. Duration is the sum over
 // all calls, so concurrent calls can make it exceed wall time. Bytes is set
 // for Put (bytes the backend read from the caller), Get (bytes the caller
 // read from the object) and GetRange (bytes returned) only.

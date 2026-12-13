@@ -49,7 +49,7 @@ func (b *stubBackend) Get(_ context.Context, h Handle) (io.ReadCloser, error) {
 	defer b.mu.Unlock()
 	data, ok := b.objects[stubKey(h)]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, h.Name)
+		return nil, fmt.Errorf("%w: %s", ErrObjectNotFound, h.Name)
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
@@ -59,7 +59,7 @@ func (b *stubBackend) GetRange(_ context.Context, h Handle, offset, length int64
 	defer b.mu.Unlock()
 	data, ok := b.objects[stubKey(h)]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, h.Name)
+		return nil, fmt.Errorf("%w: %s", ErrObjectNotFound, h.Name)
 	}
 	if offset < 0 || length < 0 || offset > int64(len(data)) || length > int64(len(data))-offset {
 		return nil, io.ErrUnexpectedEOF
@@ -104,7 +104,7 @@ func (b *stubBackend) Stat(_ context.Context, h Handle) (BlobInfo, error) {
 	defer b.mu.Unlock()
 	data, ok := b.objects[stubKey(h)]
 	if !ok {
-		return BlobInfo{}, fmt.Errorf("%w: %s", ErrNotFound, h.Name)
+		return BlobInfo{}, fmt.Errorf("%w: %s", ErrObjectNotFound, h.Name)
 	}
 	return BlobInfo{Name: h.Name, Size: int64(len(data))}, nil
 }

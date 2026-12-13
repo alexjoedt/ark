@@ -189,11 +189,11 @@ func TestMissingObject(t *testing.T) {
 	b := New()
 	h := ark.Handle{Type: ark.TreeFile, Name: "absent"}
 
-	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Get = %v, want ErrNotFound", err)
+	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("Get = %v, want ErrObjectNotFound", err)
 	}
-	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Stat = %v, want ErrNotFound", err)
+	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("Stat = %v, want ErrObjectNotFound", err)
 	}
 	if ok, err := b.Exists(ctx, h); ok || err != nil {
 		t.Errorf("Exists = %v, %v; want false, nil", ok, err)

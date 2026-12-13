@@ -129,7 +129,7 @@ func verifyChunks(
 	}
 	// A chunk no index lists, or whose pack is gone, is missing. An index
 	// that does not load says nothing about any chunk, also when the failure
-	// wraps ErrNotFound: an index object that was listed and is gone.
+	// wraps ErrObjectNotFound: an index object that was listed and is gone.
 	wanted := make(map[[sha256.Size]byte][]packEntry)
 	for blob := range refs {
 		if v, ok := settled[blob]; ok {
@@ -162,7 +162,7 @@ func verifyChunks(
 				record(e.name, chunkChecked)
 			case errors.Is(err, store.space.corruptErr):
 				record(e.name, chunkCorrupt)
-			case errors.Is(err, ErrNotFound):
+			case errors.Is(err, store.space.missingErr):
 				record(e.name, chunkMissing)
 			default:
 				return fmt.Errorf("verify: failed to read chunk %x: %w", e.name, err)
@@ -259,7 +259,7 @@ func (s *objectStore) checkSuspects(ctx context.Context, result *CheckResult) er
 	space := s.space
 	for _, pack := range slices.Sorted(maps.Keys(s.suspects)) {
 		whole, err := readWhole(ctx, s.backend, Handle{Type: space.packs, Name: pack})
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrObjectNotFound) {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -335,7 +335,7 @@ func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progre
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err() //nolint:wrapcheck // the caller's own cancellation
-		case errors.Is(err, ErrNotFound):
+		case errors.Is(err, ErrObjectNotFound):
 			continue
 		case errors.Is(err, space.corruptErr):
 			result.Errors = append(result.Errors, fmt.Sprintf(

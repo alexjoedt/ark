@@ -81,7 +81,7 @@ func (b *Backend) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) 
 	data, ok := b.objects[k]
 	b.mu.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+		return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 	}
 	return io.NopCloser(bytes.NewReader(bytes.Clone(data))), nil
 }
@@ -104,7 +104,7 @@ func (b *Backend) GetRange(ctx context.Context, h ark.Handle, offset, length int
 	defer b.mu.RUnlock()
 	data, ok := b.objects[k]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+		return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 	}
 	if offset > int64(len(data)) || length > int64(len(data))-offset {
 		return nil, fmt.Errorf("arkmem: range %d+%d of %s (%d bytes): %w",
@@ -194,7 +194,7 @@ func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) 
 	data, ok := b.objects[k]
 	b.mu.RUnlock()
 	if !ok {
-		return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+		return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 	}
 	return ark.BlobInfo{Name: h.Name, Size: int64(len(data))}, nil
 }

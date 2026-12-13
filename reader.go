@@ -111,7 +111,7 @@ func (rd *Reader) Snapshots(ctx context.Context, filter SnapshotFilter) ([]*Snap
 }
 
 // FS returns the file system of one snapshot. snapshotID is a full snapshot
-// ID or a unique prefix; an unknown one wraps ErrNotFound. The file system
+// ID or a unique prefix; an unknown one wraps ErrSnapshotNotFound. The file system
 // stays usable until the Reader is closed, also when the snapshot is
 // forgotten in the meantime. The session loads each index once, at its first
 // read, so a snapshot stored after that may hold trees and chunks it does not

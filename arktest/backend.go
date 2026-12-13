@@ -307,11 +307,11 @@ func testMissingObject(t *testing.T, newBackend func(*testing.T) ark.Backend) {
 	b := newBackend(t)
 	h := ark.Handle{Type: ark.TreeFile, Name: objectName(ark.TreeFile, "absent")}
 
-	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Get of an absent object = %v, want ark.ErrNotFound", err)
+	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("Get of an absent object = %v, want ark.ErrObjectNotFound", err)
 	}
-	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Stat of an absent object = %v, want ark.ErrNotFound", err)
+	if _, err := b.Stat(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("Stat of an absent object = %v, want ark.ErrObjectNotFound", err)
 	}
 	if ok, err := b.Exists(ctx, h); err != nil {
 		t.Errorf("Exists of an absent object: %v", err)
@@ -390,15 +390,15 @@ func testGetRange(t *testing.T, newBackend func(*testing.T) ark.Backend) {
 		}
 
 		for _, r := range [][2]int64{{-1, 5}, {0, -1}} {
-			if _, err := b.GetRange(ctx, h, r[0], r[1]); err == nil || errors.Is(err, ark.ErrNotFound) {
+			if _, err := b.GetRange(ctx, h, r[0], r[1]); err == nil || errors.Is(err, ark.ErrObjectNotFound) {
 				t.Errorf("%v: GetRange(%d, %d) = %v, want an invalid range error", typ, r[0], r[1], err)
 			}
 		}
 
 		missing := ark.Handle{Type: typ, Name: objectName(typ, "range-absent")}
 		for _, length := range []int64{0, 10} {
-			if _, err := b.GetRange(ctx, missing, 0, length); !errors.Is(err, ark.ErrNotFound) {
-				t.Errorf("%v: GetRange of an absent object, length %d = %v, want ark.ErrNotFound",
+			if _, err := b.GetRange(ctx, missing, 0, length); !errors.Is(err, ark.ErrObjectNotFound) {
+				t.Errorf("%v: GetRange of an absent object, length %d = %v, want ark.ErrObjectNotFound",
 					typ, length, err)
 			}
 		}
@@ -544,7 +544,7 @@ func testConcurrentMixed(t *testing.T, newBackend func(*testing.T) ark.Backend) 
 		})
 		wg.Go(func() {
 			rc, err := b.Get(ctx, h)
-			if errors.Is(err, ark.ErrNotFound) {
+			if errors.Is(err, ark.ErrObjectNotFound) {
 				return // not written yet
 			}
 			if err != nil {

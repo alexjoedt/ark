@@ -94,11 +94,11 @@ func TestUnknownIDIsNotFound(t *testing.T) {
 	ctx := context.Background()
 	repo := openRepo(t, arkmem.New())
 
-	if _, err := repo.Snapshot(ctx, "nosuchsnapshot"); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Snapshot of an unknown id returned %v, want ErrNotFound", err)
+	if _, err := repo.Snapshot(ctx, "nosuchsnapshot"); !errors.Is(err, ark.ErrSnapshotNotFound) {
+		t.Errorf("Snapshot of an unknown id returned %v, want ErrSnapshotNotFound", err)
 	}
-	if _, err := repo.Snapshot(ctx, ""); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Snapshot of an empty id returned %v, want ErrNotFound", err)
+	if _, err := repo.Snapshot(ctx, ""); !errors.Is(err, ark.ErrSnapshotNotFound) {
+		t.Errorf("Snapshot of an empty id returned %v, want ErrSnapshotNotFound", err)
 	}
 }
 
@@ -272,8 +272,15 @@ func TestWithParentOverridesTheDerivedParent(t *testing.T) {
 		t.Errorf("WithParent set %s, want %s", third.ParentID, first.ID)
 	}
 
-	if _, err := repo.Backup(ctx, stubSource{name: "app"}, ark.WithParent("nosuch")); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("WithParent of an unknown id returned %v, want ErrNotFound", err)
+	if _, err := repo.Backup(
+		ctx,
+		stubSource{name: "app"},
+		ark.WithParent("nosuch"),
+	); !errors.Is(
+		err,
+		ark.ErrSnapshotNotFound,
+	) {
+		t.Errorf("WithParent of an unknown id returned %v, want ErrSnapshotNotFound", err)
 	}
 }
 

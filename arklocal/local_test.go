@@ -176,8 +176,8 @@ func TestListReportsSizesAndDelete(t *testing.T) {
 	if err := b.Delete(ctx, h); err != nil {
 		t.Errorf("Delete of a missing object: %v", err)
 	}
-	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
+	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("Get after Delete = %v, want ErrObjectNotFound", err)
 	}
 }
 

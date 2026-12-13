@@ -474,8 +474,9 @@ func TestPruneAbortsWhenTheIndexHidesALiveBlob(t *testing.T) {
 			b.take()
 			for _, opts := range [][]ark.PruneOption{{ark.WithPruneDryRun()}, nil} {
 				_, err = repo.Prune(ctx, opts...)
-				if !errors.Is(err, ark.ErrNotFound) || !strings.Contains(fmt.Sprint(err), "index rebuild") {
-					t.Fatalf("Prune = %v, want ErrNotFound advising an index rebuild", err)
+				if (!errors.Is(err, ark.ErrMissingChunk) && !errors.Is(err, ark.ErrMissingTree)) ||
+					!strings.Contains(fmt.Sprint(err), "index rebuild") {
+					t.Fatalf("Prune = %v, want ErrMissingChunk or ErrMissingTree advising an index rebuild", err)
 				}
 			}
 			// The skipped index object hides what it listed from a backup's

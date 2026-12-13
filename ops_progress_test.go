@@ -333,8 +333,8 @@ func TestFailedOperationsReportNoFinalize(t *testing.T) {
 		{ark.OperationVerify, func() error { _, err := repo.Verify(ctx, snaps[0].ID); return err }},
 		{ark.OperationVerify, func() error {
 			_, err := repo.Verify(context.Background(), "ffffffff")
-			if !errors.Is(err, ark.ErrNotFound) {
-				t.Errorf("Verify of a missing snapshot: %v, want ErrNotFound", err)
+			if !errors.Is(err, ark.ErrSnapshotNotFound) {
+				t.Errorf("Verify of a missing snapshot: %v, want ErrSnapshotNotFound", err)
 			}
 			return err
 		}},

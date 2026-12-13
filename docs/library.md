@@ -111,8 +111,12 @@ Wherever a method takes an ID, a unique prefix works too, in upper or lower case
 
 | Prefix matches | Error wraps |
 |---|---|
-| no snapshot | `ark.ErrNotFound` |
+| no snapshot | `ark.ErrSnapshotNotFound` |
 | several snapshots | `ark.ErrAmbiguousID` |
+
+A snapshot that exists and misses data fails with `ark.ErrMissingChunk` or `ark.ErrMissingTree`
+instead. Neither matches `ark.ErrSnapshotNotFound`, so `errors.Is` tells data loss from a mistyped
+ID.
 
 `SnapshotFilter.Match` is the exception. It resolves nothing: called on its own, it compares `IDs`
 with the full, lowercase `Snapshot.ID` exactly.

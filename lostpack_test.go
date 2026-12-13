@@ -121,10 +121,10 @@ func TestUnchangedFileIsReadAgainOnceALoadFoundALostPack(t *testing.T) {
 		},
 		"restore": func(t *testing.T, repo *ark.Repository, snap *ark.Snapshot) {
 			_, err := repo.Restore(ctx, snap.ID, &recordingSink{})
-			if !errors.Is(err, ark.ErrMissingChunk) || !errors.Is(err, ark.ErrNotFound) ||
+			if !errors.Is(err, ark.ErrMissingChunk) || errors.Is(err, ark.ErrSnapshotNotFound) ||
 				strings.Contains(err.Error(), "snapshot not found") {
 				t.Fatalf(
-					"Restore = %v, want ErrMissingChunk that matches ErrNotFound and does not blame the snapshot",
+					"Restore = %v, want ErrMissingChunk that does not blame the snapshot",
 					err,
 				)
 			}
@@ -637,9 +637,9 @@ func TestPruneStopsOnATreeOfALostPack(t *testing.T) {
 
 	packs := objectNames(t, b, ark.DataPackFile)
 	_, err := repo.Prune(ctx)
-	if !errors.Is(err, ark.ErrNotFound) || !strings.Contains(err.Error(), "the pack that held it is lost") ||
+	if !errors.Is(err, ark.ErrMissingTree) || !strings.Contains(err.Error(), "the pack that held it is lost") ||
 		strings.Contains(err.Error(), "index rebuild restores") {
-		t.Fatalf("Prune = %v, want ErrNotFound saying the pack is lost and not advising an index rebuild", err)
+		t.Fatalf("Prune = %v, want ErrMissingTree saying the pack is lost and not advising an index rebuild", err)
 	}
 	if got := objectNames(t, b, ark.DataPackFile); !slices.Equal(got, packs) {
 		t.Errorf("data packs after the prune = %v, want %v untouched", got, packs)
@@ -769,20 +769,20 @@ type vanishingPacksBackend struct{ ark.Backend }
 
 func (b vanishingPacksBackend) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
 	if h.Type == ark.DataPackFile {
-		return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+		return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 	}
 	return b.Backend.Get(ctx, h)
 }
 
 func (b vanishingPacksBackend) GetRange(ctx context.Context, h ark.Handle, offset, length int64) ([]byte, error) {
 	if h.Type == ark.DataPackFile {
-		return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+		return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 	}
 	return b.Backend.GetRange(ctx, h, offset, length)
 }
 
 // TestAPackGoneAfterTheLoadIsAMissingChunk: the restore names the chunk as
-// missing, not the snapshot, though the backend answered ErrNotFound.
+// missing, not the snapshot, though the backend answered ErrObjectNotFound.
 func TestAPackGoneAfterTheLoadIsAMissingChunk(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
@@ -794,8 +794,54 @@ func TestAPackGoneAfterTheLoadIsAMissingChunk(t *testing.T) {
 	}
 	defer repo.Close()
 	_, err = repo.Restore(ctx, snap.ID, &recordingSink{})
-	if !errors.Is(err, ark.ErrMissingChunk) || !errors.Is(err, ark.ErrNotFound) || errors.Is(err, ark.ErrMissingTree) ||
-		!strings.Contains(err.Error(), "is not stored") || strings.Contains(err.Error(), "snapshot not found") {
+	if !errors.Is(err, ark.ErrMissingChunk) || errors.Is(err, ark.ErrSnapshotNotFound) ||
+		errors.Is(err, ark.ErrMissingTree) || !strings.Contains(err.Error(), "is not stored") ||
+		strings.Contains(err.Error(), "snapshot not found") {
 		t.Fatalf("Restore = %v, want ErrMissingChunk naming the pack that is not stored", err)
 	}
+}
+
+// TestDataLossIsNoUnknownSnapshot: Restore, Export and Verify of a snapshot
+// whose chunk is gone tell the loss from an id no snapshot has, under
+// [errors.Is] alone.
+func TestDataLossIsNoUnknownSnapshot(t *testing.T) {
+	ctx := context.Background()
+	b := arkmem.New()
+	repo := openRepo(t, b)
+	snap := mustBackup(t, repo, smallFiles("app", 3))
+	deletePackOf(t, b, repo, ark.BlobFile, blobNames(t, repo, ark.BlobFile)[0])
+	const unknown = ark.SnapshotID("ffffffffffffffffffffffffffffffff")
+
+	lost := func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, ark.ErrMissingChunk) || errors.Is(err, ark.ErrSnapshotNotFound) {
+			t.Errorf("err = %v, want ErrMissingChunk and not ErrSnapshotNotFound", err)
+		}
+	}
+	notFound := func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, ark.ErrSnapshotNotFound) || errors.Is(err, ark.ErrMissingChunk) ||
+			errors.Is(err, ark.ErrMissingTree) {
+			t.Errorf("err = %v, want ErrSnapshotNotFound and no missing chunk or tree", err)
+		}
+	}
+
+	t.Run("restore", func(t *testing.T) {
+		_, err := repo.Restore(ctx, snap.ID, &recordingSink{})
+		lost(t, err)
+		_, err = repo.Restore(ctx, unknown, &recordingSink{})
+		notFound(t, err)
+	})
+	t.Run("export", func(t *testing.T) {
+		lost(t, repo.Export(ctx, snap.ID, io.Discard))
+		notFound(t, repo.Export(ctx, unknown, io.Discard))
+	})
+	t.Run("verify", func(t *testing.T) {
+		res, err := repo.Verify(ctx, snap.ID)
+		if err != nil || res.OK || len(res.MissingChunks) == 0 {
+			t.Errorf("Verify = %+v, %v, want the missing chunk listed and no error", res, err)
+		}
+		_, err = repo.Verify(ctx, unknown)
+		notFound(t, err)
+	})
 }

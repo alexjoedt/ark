@@ -509,8 +509,10 @@ func TestRebuildIndexRestoresALostIndex(t *testing.T) {
 	if check := mustCheck(t, repo); len(check.Errors) != len(sources) {
 		t.Fatalf("Check without an index reports %v, want one error per snapshot", check.Errors)
 	}
-	if _, err := repo.Prune(ctx); !errors.Is(err, ark.ErrNotFound) || !strings.Contains(err.Error(), "index rebuild") {
-		t.Fatalf("Prune without an index = %v, want ErrNotFound advising an index rebuild", err)
+	_, err := repo.Prune(ctx)
+	if (!errors.Is(err, ark.ErrMissingChunk) && !errors.Is(err, ark.ErrMissingTree)) ||
+		!strings.Contains(err.Error(), "index rebuild") {
+		t.Fatalf("Prune without an index = %v, want ErrMissingChunk or ErrMissingTree advising an index rebuild", err)
 	}
 
 	putForeignLock(t, repo, false)
@@ -624,8 +626,8 @@ func TestRebuildIndexKeepsWhatTheOldIndexKnowsOfADamagedPack(t *testing.T) {
 		t.Errorf("Verify without the old index = %+v, want all 6 chunks of the damaged pack missing", vr)
 	}
 	sink := &recordingSink{}
-	if _, err := repo.Restore(ctx, snap.ID, sink); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Restore = %v, want ErrNotFound", err)
+	if _, err := repo.Restore(ctx, snap.ID, sink); !errors.Is(err, ark.ErrMissingChunk) {
+		t.Errorf("Restore = %v, want ErrMissingChunk", err)
 	}
 	for p, got := range sink.written {
 		if got != "" && got != src.files[p] {

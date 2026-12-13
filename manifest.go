@@ -405,7 +405,8 @@ var errManifestUndecodable = errors.New("manifest does not decode")
 // ErrUnsupportedFormat. So does one that opens under a name that is not a
 // snapshot ID of this format, that names both or neither of root and
 // root_tree, or whose JSON does not decode: no build of it wrote that object,
-// and no damage authenticates.
+// and no damage authenticates. One that is not stored fails with
+// ErrSnapshotNotFound.
 func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest, error) {
 	data, err := r.getSealed(ctx, Handle{Type: SnapshotFile, Name: string(id)})
 	if errors.Is(err, errSealBroken) {
@@ -418,8 +419,11 @@ func (r *Repository) loadManifest(ctx context.Context, id SnapshotID) (*manifest
 	if errors.Is(err, errTooLarge) {
 		return nil, fmt.Errorf("snapshot %s: %w; a forget of this id removes it unread", id, err)
 	}
+	if errors.Is(err, ErrObjectNotFound) {
+		return nil, fmt.Errorf("%w: %s", ErrSnapshotNotFound, id)
+	}
 	if err != nil {
-		return nil, err // wraps ErrNotFound as appropriate
+		return nil, err
 	}
 	// Judged after the tag, like an unknown format byte: only a holder of the
 	// key can have stored it there.
@@ -485,7 +489,7 @@ func (r *Repository) readManifests(ctx context.Context, passOver bool, strict ..
 	var manifests []*manifest
 	err := r.backend.List(ctx, SnapshotFile, func(info BlobInfo) error {
 		m, err := r.loadManifest(ctx, SnapshotID(info.Name))
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrSnapshotNotFound) {
 			return nil
 		}
 		if passOver && errors.Is(err, errTooLarge) && !slices.Contains(strict, SnapshotID(info.Name)) {
