@@ -169,7 +169,7 @@ func TestBackupRefusesAMisreportedEntry(t *testing.T) {
 }
 
 // TestBackupStoresNothingWhenNoEntryIsRead: a backup that dropped entries and
-// kept none below its root fails and stores no snapshot, which retention would
+// kept no file below its root fails and stores no snapshot, which retention would
 // count like the good one before it. A source that is honestly empty, and one
 // whose only file changed but stayed, still store their snapshot.
 func TestBackupStoresNothingWhenNoEntryIsRead(t *testing.T) {
@@ -184,6 +184,7 @@ func TestBackupStoresNothingWhenNoEntryIsRead(t *testing.T) {
 		f.openErr = err
 		return f
 	}
+	symlink := changeEntry{info: ark.FileInfo{Path: "l", Mode: 0o777, Type: ark.FileTypeSymlink, LinkDest: "x"}}
 	torn := changeFile("a", "torn")
 	torn.closeErr = fmt.Errorf("size changed: %w", ark.ErrEntryChanged)
 	tests := []struct {
@@ -194,6 +195,17 @@ func TestBackupStoresNothingWhenNoEntryIsRead(t *testing.T) {
 		{"every directory unreadable", []changeEntry{root, dir("a", denied), dir("b", denied)}, ark.ErrEntryUnreadable},
 		{"every file unreadable", []changeEntry{root, file("x", denied), changeLink("l", "x")}, ark.ErrEntryUnreadable},
 		{"every entry gone", []changeEntry{dir("a", gone)}, ark.ErrEntryChanged},
+		{
+			"a readable directory of unreadable files",
+			[]changeEntry{root, dir("d", nil), file("d/x", denied), file("d/y", denied)},
+			ark.ErrEntryUnreadable,
+		},
+		{
+			"a symlink beside an unreadable file",
+			[]changeEntry{root, file("x", denied), symlink},
+			ark.ErrEntryUnreadable,
+		},
+		{"an empty file beside an unreadable file", []changeEntry{root, file("x", denied), changeFile("e", "")}, nil},
 		{"honestly empty", []changeEntry{root}, nil},
 		{"no entry at all", nil, nil},
 		{"one torn file kept", []changeEntry{root, torn}, nil},

@@ -327,11 +327,13 @@ func warnSetAside(p *out.Printer, res *ark.ForgetResult) {
 			"forget keeps it and counts it in no rule, name its id to remove it",
 			out.ShortID(s.ID), timeAndHost(s))
 	}
-	// A kept snapshot that lacks entries its backup could not read counts in
-	// the rules like any other, so the plan names it.
+	// A kept snapshot whose backup warned may lack entries and counts in the
+	// rules like any other, so the plan names it. The stored count also holds
+	// a parent the backup did not use, which leaves the snapshot complete.
 	for _, s := range res.Keep {
 		if s.Stats.Warnings > 0 {
-			p.Warnf("snapshot %s (%s) is kept and carries %s: entries its backup could not read are missing",
+			p.Warnf("snapshot %s (%s) is kept and carries %s from its backup: "+
+				"entries left out or cut short, or a parent not used",
 				out.ShortID(s.ID), timeAndHost(s), out.Warnings(s.Stats.Warnings))
 		}
 	}

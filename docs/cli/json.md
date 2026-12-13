@@ -86,7 +86,7 @@ A snapshot, as `ark snapshots`, `ark inspect`, `ark import`, and `ark forget` pr
 | `stats.total_dirs` | integer | directories in the snapshot |
 | `stats.skipped` | integer | entries the format doesn't store |
 | `stats.files_unchanged` | integer, optional | files taken from the parent unread; left out when `0` |
-| `stats.warnings` | integer, optional | entries left out or cut short; left out when `0` |
+| `stats.warnings` | integer, optional | entries left out or cut short, plus 1 for a parent not used; left out when `0` |
 | `stats.total_size` | integer | bytes of file content |
 | `stats.stored_size` | integer | bytes the new chunks take in packs |
 | `stats.new_chunks_raw_size` | integer | bytes of new chunks before compression |

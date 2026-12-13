@@ -202,13 +202,15 @@ good enough. See [Unreadable files](cli/commands.md#unreadable-files) for what i
 
 `ark snapshots` marks such a snapshot in its `WARN` column. Retention counts it like any other:
 `forget --keep-last 1` keeps it over an older complete one, and warns that the kept snapshot
-carries warnings. Check the warnings before a `forget --prune` removes the complete snapshot.
+carries warnings. Check the warnings before a `forget --prune` removes the complete snapshot. The
+count also holds a parent the backup didn't use, which leaves the snapshot complete; the output
+of the backup run says which.
 
 ### A backup exits 1 with `nothing is stored`
 
-The backup left out every entry below the backed-up path, most often because every directory in
-it turned unreadable, and stored no snapshot. An empty snapshot would otherwise take the place of
-the last good one under `forget --keep-last`. The error names how many entries were left out and
+The backup read no file below the backed-up path, most often because every directory or every
+file in it turned unreadable, and stored no snapshot. A snapshot without files would otherwise
+take the place of the last good one under `forget --keep-last`. The error names how many entries were left out and
 the first of them. Fix the permissions, or run the backup as a user who can read the path, and run
 it again.
 
