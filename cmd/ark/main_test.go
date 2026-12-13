@@ -1546,14 +1546,24 @@ func TestBackupTime(t *testing.T) {
 		t.Errorf("parent after a dated backup = %q, want the newest by time %q", next.ParentID, first.ID)
 	}
 
-	for _, bad := range []string{"", "yesterday", "2015-06-01T12:30:15Z", "2999-01-01 00:00:00"} {
+	// The created_at that --json prints goes back in as --time, in any zone.
+	again := backup("--time", dated.CreatedAt.UTC().Format(time.RFC3339Nano), src)
+	if !again.CreatedAt.Equal(dated.CreatedAt) {
+		t.Errorf("--time with a created_at stored %s, want %s", again.CreatedAt, dated.CreatedAt)
+	}
+	zoned := backup("--time", "2015-06-01T12:30:15+02:00", src)
+	if want := time.Date(2015, 6, 1, 10, 30, 15, 0, time.UTC); !zoned.CreatedAt.Equal(want) {
+		t.Errorf("--time with an offset stored %s, want %s", zoned.CreatedAt, want)
+	}
+
+	for _, bad := range []string{"", "yesterday", "2015-06-01T12:30:15", "2999-01-01 00:00:00", "2999-01-01T00:00:00Z"} {
 		if code, out := runCapture(t, "--json", "-r", repo, "backup", "--time", bad, src); code != 2 {
 			t.Errorf("--time %q: exit %d, want 2: %s", bad, code, out)
 		}
 	}
 	code, out := runCapture(t, "-r", repo, "snapshots")
-	if code != 0 || strings.Count(out, "2015-06-01 12:30:15") != 1 || strings.Count(out, "\n") != 4 {
-		t.Errorf("snapshots: exit %d, want a header and three rows, one at 2015-06-01 12:30:15: %s", code, out)
+	if code != 0 || strings.Count(out, "2015-06-01 12:30:15") < 2 || strings.Count(out, "\n") != 6 {
+		t.Errorf("snapshots: exit %d, want a header and five rows, two at 2015-06-01 12:30:15: %s", code, out)
 	}
 }
 
@@ -1730,6 +1740,100 @@ func TestCheckReadPacksReportsAPackThatDoesNotHashToItsName(t *testing.T) {
 			}
 			if len(cr.Errors) != 1 || !strings.Contains(cr.Errors[0], name) {
 				t.Errorf("check --read-packs --json errors %q, want one naming %q", cr.Errors, name)
+			}
+		})
+	}
+}
+
+// TestCheckReadPacksExitsByWhatItFound: a pack that cannot be read leaves the
+// check incomplete, exit 1, and the check goes on; a missing or damaged pack
+// is damage, exit 5, which wins when one run finds both.
+func TestCheckReadPacksExitsByWhatItFound(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a pack with mode 000")
+	}
+	unreadable := func(p string) error { return os.Chmod(p, 0) }
+	missing := os.Remove
+	damaged := func(p string) error {
+		if err := os.Chmod(p, 0o644); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write([]byte{0})
+		return errors.Join(err, f.Close())
+	}
+	cases := []struct {
+		name string
+		// unused acts on the pack of the forgotten snapshot, used on the other.
+		unused, used func(string) error
+		code         int
+		unread       int
+	}{
+		{"unreadable", unreadable, nil, 1, 1},
+		{"missing", missing, nil, 5, 0},
+		{"damaged", nil, damaged, 5, 0},
+		{"unreadable and damaged", unreadable, damaged, 5, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := initRepo(t)
+			dataPacks := func() []string {
+				packs, _ := filepath.Glob(filepath.Join(repo, "datapacks", "*", "*"))
+				return packs
+			}
+			backup := func(content string) string {
+				src := t.TempDir()
+				if err := os.WriteFile(filepath.Join(src, "f"), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				code, out := runCapture(t, "--json", "-r", repo, "backup", src)
+				var snap struct{ ID string }
+				if err := json.Unmarshal([]byte(out), &snap); err != nil || code != 0 {
+					t.Fatalf("backup: exit %d, stdout %q", code, out)
+				}
+				return snap.ID
+			}
+			gone := backup("forgotten")
+			first := dataPacks()
+			backup("kept")
+			if code, out := runCapture(t, "-r", repo, "forget", "--yes", gone); code != 0 {
+				t.Fatalf("forget: exit %d, stdout %q", code, out)
+			}
+			both := dataPacks()
+			if len(first) != 1 || len(both) != 2 {
+				t.Fatalf("fixture: data packs %v after the first backup, %v after the second", first, both)
+			}
+			other := both[1-slices.Index(both, first[0])]
+			for p, f := range map[string]func(string) error{first[0]: c.unused, other: c.used} {
+				if f != nil {
+					if err := f(p); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			t.Cleanup(func() { _ = os.Chmod(first[0], 0o444) })
+
+			if code, out := runCapture(t, "-r", repo, "check", "--read-packs"); code != c.code {
+				t.Errorf("check --read-packs: exit %d, want %d, stdout %q", code, c.code, out)
+			}
+			code, out := runCapture(t, "--json", "-r", repo, "check", "--read-packs")
+			var cr struct {
+				Errors []string `json:"errors"`
+				Unread []string `json:"unread"`
+			}
+			if err := json.Unmarshal([]byte(out), &cr); err != nil || code != c.code {
+				t.Fatalf("check --read-packs --json: exit %d, want %d, stdout %q", code, c.code, out)
+			}
+			if len(cr.Unread) != c.unread || (c.code == 5) != (len(cr.Errors) > 0) {
+				t.Errorf(
+					"check --read-packs --json: errors %q, unread %q, want %d unread",
+					cr.Errors,
+					cr.Unread,
+					c.unread,
+				)
 			}
 		})
 	}

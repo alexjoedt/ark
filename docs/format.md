@@ -629,7 +629,7 @@ follow from the counters and aren't stored.
 | `total_dirs` | number, 0 to 9223372036854775807 | no | directories in the snapshot, the root not counted |
 | `skipped` | number, 0 to 9223372036854775807 | no | entries the source offered and the snapshot leaves out |
 | `files_unchanged` | number, 0 to 9223372036854775807 | yes | files taken from the parent without being read |
-| `warnings` | number, 0 to 9223372036854775807 | yes | entries left out or stored as read because they changed while the backup read them, plus 1 when the backup found no parent because a manifest was refused or unreadable, or used none because the parent belongs to another source or its tree didn't load; absent means 0 |
+| `warnings` | number, 0 to 9223372036854775807 | yes | entries the backup left out or stored as read because they changed while it read them, and entries it left out because the source couldn't read them, a hardlink to a left-out entry included, plus 1 when the backup found no parent because a manifest was refused or unreadable, or used none because the parent belongs to another source or its tree didn't load; absent means 0 |
 | `total_size` | number, 0 to 9223372036854775807 | no | the content size of the regular files, a file under several names counted once |
 | `stored_size` | number, 0 to 9223372036854775807 | no | the sealed size of the chunks this snapshot stored first |
 | `new_chunks_raw_size` | number, 0 to 9223372036854775807 | no | the content size of those chunks |
@@ -1255,6 +1255,8 @@ It's off by default.
   short looks the same.
 - A pack that was listed and is gone when it's read is passed over. The next check compares it
   with the index.
+- A pack that can't be read for another reason, such as an I/O error, isn't damage. The check
+  goes on and lists it apart from the errors, as not compared.
 - A pack that the check already reported as not named by its hash, because a referenced blob in
   it didn't open, isn't read or reported a second time.
 - This is on top of the reads above, so the bytes of a referenced blob are read twice.

@@ -25,6 +25,12 @@ type Match struct {
 	File ark.FileInfo
 }
 
+// Option configures a Find call. No option exists yet; the parameter is there
+// so one can be added without breaking a caller.
+type Option func(*config)
+
+type config struct{}
+
 // Find calls fn for every entry of the snapshots selected by filter whose path
 // matches any of patterns.
 //
@@ -52,6 +58,7 @@ func Find(
 	filter ark.SnapshotFilter,
 	patterns []string,
 	fn func(Match) error,
+	opts ...Option,
 ) error {
 	if len(patterns) == 0 {
 		return fmt.Errorf("arkfind: no pattern: %w", path.ErrBadPattern)
@@ -88,12 +95,13 @@ func Find(
 }
 
 // vanished reports whether err comes from a snapshot that was forgotten after
-// the list was read. A missing tree also reports ErrNotFound, so the snapshot
-// is looked up again before its error is dropped.
+// the list was read: its manifest is gone, or a tree of it a prune removed.
+// A missing tree can be data loss too, so the snapshot is looked up again
+// before its error is dropped.
 func vanished(ctx context.Context, repo *ark.Repository, id ark.SnapshotID, err error) bool {
-	if !errors.Is(err, ark.ErrNotFound) {
+	if !errors.Is(err, ark.ErrSnapshotNotFound) && !errors.Is(err, ark.ErrMissingTree) {
 		return false
 	}
 	_, err = repo.Snapshot(ctx, id)
-	return errors.Is(err, ark.ErrNotFound)
+	return errors.Is(err, ark.ErrSnapshotNotFound)
 }

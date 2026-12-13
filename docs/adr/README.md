@@ -74,3 +74,5 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0057 | [Every reader takes zstd windows up to 8 MiB](0057-every-reader-takes-zstd-windows-up-to-8-mib.md) | accepted | 2026-12-08 |
 | 0058 | [A source reports an unreadable entry in band](0058-a-source-reports-an-unreadable-entry-in-band.md) | accepted | 2026-12-10 |
 | 0059 | [A sink reports metadata it could not set](0059-a-sink-reports-metadata-it-could-not-set.md) | accepted | 2026-12-11 |
+| 0060 | [arkdocker has option types of its own](0060-arkdocker-has-option-types-of-its-own.md) | accepted | 2026-12-13 |
+| 0061 | [A missing object is no missing snapshot](0061-a-missing-object-is-no-missing-snapshot.md) | accepted | 2026-12-13 |

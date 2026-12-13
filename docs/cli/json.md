@@ -55,7 +55,8 @@ The error object has one key, `error`.
 Some failures print their result and no error object:
 
 - `ark verify`, `ark check`, and `ark repair index` print their report and exit 5 when it lists
-  damage.
+  damage. `ark check --read-packs` prints it and exits 1 when it lists no damage but a pack it
+  couldn't read.
 - `ark backup`, `ark restore`, `ark docker backup`, and `ark docker restore` print their result
   and exit 7 when they left something out; the result carries the warnings.
 - `ark profile list` prints its list and exits 1 when no profile loads.
@@ -86,7 +87,7 @@ A snapshot, as `ark snapshots`, `ark inspect`, `ark import`, and `ark forget` pr
 | `stats.total_dirs` | integer | directories in the snapshot |
 | `stats.skipped` | integer | entries the format doesn't store |
 | `stats.files_unchanged` | integer, optional | files taken from the parent unread; left out when `0` |
-| `stats.warnings` | integer, optional | entries left out or cut short; left out when `0` |
+| `stats.warnings` | integer, optional | entries left out or cut short, plus 1 for a parent not used; left out when `0` |
 | `stats.total_size` | integer | bytes of file content |
 | `stats.stored_size` | integer | bytes the new chunks take in packs |
 | `stats.new_chunks_raw_size` | integer | bytes of new chunks before compression |
@@ -268,6 +269,7 @@ Also with `--dry-run`.
 | `snapshots_checked` | integer | snapshots checked |
 | `errors` | array of strings | damage; exit 5 when not empty |
 | `warnings` | array of strings | findings that leave every snapshot intact |
+| `unread` | array of strings | packs `--read-packs` couldn't read, such as for an I/O error, and didn't compare; exit 1 when not empty and `errors` is empty |
 
 ### ark export
 
@@ -309,8 +311,8 @@ Only with a `file` operand. Without one, stdout carries the archive and no JSON.
 | Key | Type | Meaning |
 |---|---|---|
 | `version` | string | the ark version, `v1.1.0` |
-| `commit` | string | the commit it was built from |
-| `date` | string | the commit date |
+| `commit` | string | the commit it was built from; in a release the commit that bumps the requires of the `cmd/ark` tag |
+| `date` | string | the date of that commit, not the time of the build |
 | `go` | string | the Go version it was built with |
 | `format` | integer | the repository format version it writes |
 

@@ -8,8 +8,10 @@ package arkdocker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,7 +37,9 @@ type engineConfig struct {
 }
 
 // Engine orchestrates Docker container lifecycle and delegates actual
-// backup/restore operations to an [ark.Repository].
+// backup/restore operations to an [ark.Repository]. It is safe for concurrent
+// use: operations on one volume run one after another. Close closes its
+// Docker client and leaves the Repository to the caller.
 type Engine struct {
 	repo   *ark.Repository
 	docker *Client
@@ -56,10 +60,11 @@ func WithDockerHost(host string) Option {
 }
 
 // WithStopTimeout sets the graceful container stop timeout, in whole seconds
-// rounded up. Zero keeps the default of 30 seconds.
+// rounded up; without it the timeout is 30 seconds. Zero gives no grace: the
+// daemon kills the containers at once. A negative d keeps the default.
 func WithStopTimeout(d time.Duration) Option {
 	return func(e *Engine) {
-		if d > 0 {
+		if d >= 0 {
 			e.config.StopTimeout = d
 		}
 	}
@@ -77,10 +82,46 @@ func WithHelperImage(ref string) Option {
 	return func(e *Engine) { e.config.HelperImage = ref }
 }
 
-// WithLogger sets the logger for the engine and its client. Without it the engine logs nothing.
+// WithLogger sets the logger for the engine and its client. Without it, or with nil, the engine
+// logs nothing.
 func WithLogger(l *slog.Logger) Option {
-	return func(e *Engine) { e.logger = l }
+	return func(e *Engine) {
+		if l != nil {
+			e.logger = l
+		}
+	}
 }
+
+// BackupOption configures Engine.BackupVolume.
+type BackupOption func(*backupConfig)
+
+type backupConfig struct {
+	ark []ark.BackupOption
+}
+
+// WithBackupOptions passes ark's backup options, such as ark.WithHost or
+// ark.WithTags, to the backup of the volume.
+func WithBackupOptions(opts ...ark.BackupOption) BackupOption {
+	return func(c *backupConfig) { c.ark = append(c.ark, opts...) }
+}
+
+// RestoreOption configures Engine.RestoreVolume.
+type RestoreOption func(*restoreConfig)
+
+type restoreConfig struct {
+	ark []ark.RestoreOption
+}
+
+// WithRestoreOptions passes ark's restore options, such as
+// ark.WithRestorePaths, to the restore into the volume.
+func WithRestoreOptions(opts ...ark.RestoreOption) RestoreOption {
+	return func(c *restoreConfig) { c.ark = append(c.ark, opts...) }
+}
+
+// DryRunOption configures Engine.DryRunVolume. None exists yet.
+type DryRunOption func(*dryRunConfig)
+
+type dryRunConfig struct{}
 
 // New creates a new Engine.
 func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
@@ -94,13 +135,10 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 		o(e)
 	}
 
-	cli, err := NewClient(e.config.DockerHost)
+	cli, err := NewClient(e.config.DockerHost,
+		WithClientHelperImage(e.config.HelperImage), WithClientLogger(e.logger))
 	if err != nil {
 		return nil, err
-	}
-	cli.logger = e.logger
-	if e.config.HelperImage != "" {
-		cli.helperImage = e.config.HelperImage
 	}
 	e.docker = cli
 	return e, nil
@@ -114,11 +152,15 @@ func New(repo *ark.Repository, opts ...Option) (*Engine, error) {
 // returns the snapshot and that error, after a failed one no snapshot and an
 // error holding both. A cancelled ctx still waits for a stop it cut and
 // starts the containers again.
-func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.BackupOption) (*ark.Snapshot, error) {
+func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...BackupOption) (*ark.Snapshot, error) {
+	var cfg backupConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	unlock := e.lockVolume(volume)
 	defer unlock()
 
-	if err := ark.ValidateBackupOptions(opts...); err != nil {
+	if err := ark.ValidateBackupOptions(cfg.ark...); err != nil {
 		return nil, fmt.Errorf("arkdocker: backup failed for volume %s: %w", volume, err)
 	}
 	e.logger.InfoContext(ctx, "starting volume backup", "volume", volume)
@@ -133,7 +175,7 @@ func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.Ba
 
 	var snapshot *ark.Snapshot
 	err = e.withContainersStopped(ctx, volume, func(ctrs []ContainerInfo) error {
-		snap, err := e.repo.Backup(ctx, newVolumeSource(e.docker, volume, ctrs), opts...)
+		snap, err := e.repo.Backup(ctx, newVolumeSource(e.docker, volume, ctrs), cfg.ark...)
 		if err == nil {
 			snapshot = snap
 		}
@@ -163,17 +205,30 @@ func (e *Engine) BackupVolume(ctx context.Context, volume string, opts ...ark.Ba
 // BackupVolume. A container that does not come back is an error naming it:
 // after a restore that succeeded RestoreVolume returns the result and that
 // error, after a failed one no result and an error holding both. A snapshot
-// of another source type fails with ark.ErrIncompatibleSourceType.
+// of another source type fails with ark.ErrIncompatibleSourceType, an unknown
+// snapshot ID or a path of ark.WithRestorePaths not in the snapshot with the
+// error Restore returns; neither creates the volume or stops a container.
 func (e *Engine) RestoreVolume(
 	ctx context.Context,
 	snapshotID ark.SnapshotID,
 	volume string,
-	opts ...ark.RestoreOption,
+	opts ...RestoreOption,
 ) (*ark.RestoreResult, error) {
+	var cfg restoreConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	unlock := e.lockVolume(volume)
 	defer unlock()
 
 	e.logger.InfoContext(ctx, "starting volume restore", "volume", volume, "snapshot", snapshotID)
+
+	// An unknown snapshot, a path not in it or another source type fails
+	// before the volume is created or a container stopped.
+	quiet := append(slices.Clone(cfg.ark), ark.WithRestoreProgress(func(ark.ProgressEvent) {}))
+	if _, err := e.repo.Restore(ctx, snapshotID, checkSink{}, quiet...); !errors.Is(err, errChecked) {
+		return nil, fmt.Errorf("arkdocker: restore failed for volume %s: %w", volume, err)
+	}
 
 	if err := e.docker.ensureVolume(ctx, volume); err != nil {
 		return nil, fmt.Errorf("arkdocker: preflight failed for %s: %w", volume, err)
@@ -181,7 +236,7 @@ func (e *Engine) RestoreVolume(
 
 	var result *ark.RestoreResult
 	err := e.withContainersStopped(ctx, volume, func([]ContainerInfo) error {
-		res, err := e.repo.Restore(ctx, snapshotID, NewVolumeSink(e.docker, volume), opts...)
+		res, err := e.repo.Restore(ctx, snapshotID, NewVolumeSink(e.docker, volume), cfg.ark...)
 		if err == nil {
 			result = res
 		}
@@ -220,7 +275,12 @@ func (e *Engine) DryRunVolume(
 	ctx context.Context,
 	snapshotID ark.SnapshotID,
 	targetVolume string,
+	opts ...DryRunOption,
 ) (*DryRunVolumeResult, error) {
+	var cfg dryRunConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	snap, err := e.repo.Snapshot(ctx, snapshotID)
 	if err != nil {
 		return nil, fmt.Errorf("arkdocker: failed to load snapshot %s: %w", snapshotID, err)

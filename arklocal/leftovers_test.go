@@ -17,7 +17,7 @@ import (
 func TestRemoveTempKeepsAsideFiles(t *testing.T) {
 	ctx := context.Background()
 	b := newBackend(t)
-	root := b.BasePath()
+	root := b.basePath
 	putAll(t, b,
 		ark.Handle{Type: ark.DataPackFile, Name: "aa01"},
 		ark.Handle{Type: ark.LockFile, Name: "l1"},
@@ -99,7 +99,7 @@ func TestRemoveTempKeepsWhatItMayNotRemove(t *testing.T) {
 		t.Skip("root removes any file")
 	}
 	b := newBackend(t)
-	shard := filepath.Join(b.BasePath(), "datapacks", "aa")
+	shard := filepath.Join(b.basePath, "datapacks", "aa")
 	tmp := filepath.Join(shard, ".ark-tmp-1")
 	if err := os.MkdirAll(shard, 0o700); err != nil {
 		t.Fatal(err)
@@ -124,10 +124,10 @@ func TestRemoveTempKeepsWhatItMayNotRemove(t *testing.T) {
 // not be mounted.
 func TestRemoveTempFailsOnADanglingNamespace(t *testing.T) {
 	b := newBackend(t)
-	if err := os.MkdirAll(b.BasePath(), 0o700); err != nil {
+	if err := os.MkdirAll(b.basePath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), filepath.Join(b.BasePath(), "snapshots")); err != nil {
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), filepath.Join(b.basePath, "snapshots")); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.RemoveTemp(context.Background()); err == nil {

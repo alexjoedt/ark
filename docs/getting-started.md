@@ -8,9 +8,11 @@ path or a server you reach over SSH.
 
 Download the archive for your platform from the
 [GitHub releases](https://github.com/alexjoedt/ark/releases), for example
-`ark_Linux_x86_64.tar.gz` or `ark_Darwin_arm64.tar.gz`. Unpack it and put `ark` on your `PATH`.
+`ark_Linux_x86_64.tar.gz` or `ark_Darwin_arm64.tar.gz`. There are archives for Linux and macOS
+(darwin), each on amd64 and arm64. Check the archive against the SHA-256 sums in the release's
+`ark_<version>_checksums.txt`; the archives are not signed. Unpack it and put `ark` on your `PATH`.
 
-If you have Go 1.27.4 or newer, you can build it from source instead:
+If you have Go 1.27.5 or newer, you can build it from source instead:
 
 ```bash
 go install github.com/alexjoedt/ark/cmd/ark@latest
@@ -23,12 +25,16 @@ ark --version
 ```
 
 ```
-ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+ark v1.1.0 (go1.27.5, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
 ```
 
 The line is the version with a leading `v`, the Go version of the build, the build date (the commit
 time for a build from a checkout) and the commit. A build from a checkout without a tag prints `(devel)` or a pseudo-version, and
 `unknown` where nothing is known.
+
+The release notes of every version are on
+[GitHub releases](https://github.com/alexjoedt/ark/releases). Coming from `v0.5.0`, read
+[Upgrading from v0.5.0](upgrading.md) first.
 
 ## Choose a repository and a password
 
@@ -109,9 +115,9 @@ ark snapshots
 ```
 
 ```
-ID        TIME                 SOURCE    TYPE  HOST    SIZE       TAGS
-15370171  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB  daily
-f3261dd9  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB  daily
+ID        TIME                 SOURCE    TYPE  HOST    SIZE       WARN  TAGS
+15370171  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB        daily
+f3261dd9  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB        daily
 ```
 
 Wherever a command takes a snapshot ID, the short form from this list is enough.

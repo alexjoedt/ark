@@ -143,7 +143,7 @@ func BlobPlace(ctx context.Context, r *Repository, typ HandleType, name string) 
 	space := newPackSpace(r.codec, r.key, typ)
 	pack, e, ok, err := newPackIndex(r.backend, space, r.logger).lookup(ctx, name)
 	if err == nil && !ok {
-		err = fmt.Errorf("%w: %s", ErrNotFound, name)
+		err = fmt.Errorf("%w: %s", ErrObjectNotFound, name)
 	}
 	return Handle{Type: space.packs, Name: pack}, int64(e.offset), int64(e.length), err
 }
@@ -291,7 +291,7 @@ func patchEntryHead(
 	}
 	i := slices.IndexFunc(node.Entries, func(e treeEntry) bool { return e.Name == name })
 	if i < 0 {
-		return fmt.Errorf("%w: root entry %s", ErrNotFound, name)
+		return fmt.Errorf("%w: root entry %s", ErrObjectNotFound, name)
 	}
 	// A fifo holds nothing behind its head, so its type byte is the only one
 	// to change. The head has to be in the node once: the same bytes in a
@@ -330,7 +330,7 @@ func PointLinkAt(ctx context.Context, r *Repository, id SnapshotID, name, dest s
 	}
 	i := slices.IndexFunc(node.Entries, func(e treeEntry) bool { return e.Name == name && e.Type == FileTypeHardlink })
 	if i < 0 {
-		return fmt.Errorf("%w: root hardlink %s", ErrNotFound, name)
+		return fmt.Errorf("%w: root hardlink %s", ErrObjectNotFound, name)
 	}
 	node.Entries[i].LinkDest = dest
 	data, err := encodeTreeNode(node)

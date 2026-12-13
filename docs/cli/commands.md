@@ -63,13 +63,13 @@ snapshot ID on stdout.
 
 | Flag | Meaning |
 |---|---|
-| `--tag TAG`, `-t` | add a tag; repeatable |
+| `--tag TAG`, `-t` | add a tag; repeatable; a comma splits the value, so `-t a,b` is two tags; an empty tag exits 2 |
 | `--comment TEXT`, `-c` | free text stored with the snapshot |
 | `--source NAME`, `-s` | the source name; default: the absolute path, or with `-P` the profile's `backup.source` |
 | `--host NAME` | the host; default: the machine's hostname |
 | `--label KEY=VALUE` | record a label; repeatable; see [Labels](../labels.md) |
 | `--parent ID` | use this snapshot as the parent |
-| `--time TIME` | the time of the snapshot instead of now, as `"2006-01-02 15:04:05"` in local time |
+| `--time TIME` | the time of the snapshot instead of now, as `"2006-01-02 15:04:05"` in local time or as RFC 3339, such as `2026-12-11T10:00:00Z` |
 | `--exclude PATTERN`, `-e` | leave out paths that match PATTERN; repeatable |
 | `--exclude-file FILE` | read exclude patterns from FILE; repeatable |
 | `--exclude-cloud-files` | leave out files that exist only in the cloud |
@@ -79,7 +79,10 @@ name, and host. `--parent` overrides it.
 
 ### Backdated snapshots
 
-`--time` dates a backup of data as it was at an earlier time.
+`--time` dates a backup of data as it was at an earlier time. It takes the form `"2006-01-02
+15:04:05"` in local time, or RFC 3339 with its own zone, such as `2026-12-11T10:00:00Z` or
+`2026-12-11T11:00:00+01:00`: the `created_at` that `ark snapshots --json` prints goes back in as
+it is. RFC 3339 without a zone is refused.
 
 - `ark snapshots` shows this time, and `ark forget` counts the snapshot in its hour, day, week,
   month, and year.
@@ -132,6 +135,13 @@ Each entry gets one `warning: <path>: <reason>` line on stderr, also with `--jso
 The snapshot stores the count: `--json` has it in `stats.warnings` and the lines in `warnings`,
 and `ark inspect` shows it later. The paths themselves aren't stored, so keep the output of the
 run if you need them.
+
+A backup that leaves out at least one entry and keeps no file below `<path>` stores no snapshot
+and exits 1, as for a `<path>` that can't be listed: such a snapshot would hold no file content,
+and `forget` would count it like the good one before it. Directories, symlinks and other entries
+kept beside the unreadable files don't count. A `<path>` that is empty, with nothing left out,
+still stores its empty snapshot. One file read beside unreadable directories is enough to store
+the snapshot, with its warnings.
 
 Only a missing permission is skipped. Any other read error, an I/O error for example, fails the
 backup with exit 1 and stores no snapshot, and so does a `<path>` that can't be listed itself. A
@@ -197,11 +207,16 @@ the restore doesn't clean up the target.
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
 that would still run through a symlink fails the restore with an error that names the entry.
 
-Owners need root. As root, every entry gets its stored owner and group. Without root, that is
-with an effective user ID other than 0, ark doesn't try to set them: every entry belongs to the
-user who runs the restore, one line on stderr says `owners were not set: only root can set them`,
-and the exit code stays 0. `--quiet` hides the line. Extended attributes that only root can
-write, `security.*` and `trusted.*`, are left out the same way.
+Owners need root, with one exception. As root, every entry gets its stored owner and group.
+Without root, that is with an effective user ID other than 0, an entry gets its stored owner and
+group only when the stored user ID is the effective user ID of the user who runs the restore and
+the stored group is their effective group or one of their supplementary groups; a chown that then
+fails is a warning, as for the other metadata, unless the filesystem refuses it (`EPERM` or
+`ENOTSUP`, as vfat, exFAT and NFS with root_squash do), which counts as not set. Every other entry
+belongs to the user who runs the restore with the group it was created with: one line on stderr says
+`owners were not set: only root can set them`, and the exit code stays 0. `--quiet` hides the
+line. Extended attributes that only root can write, `security.*` and `trusted.*`, are left out the
+same way.
 
 An entry other than a directory that doesn't end up with its stored owner and group loses its
 setuid and setgid bits, as `cp` does, so a restored program doesn't run as the user who restored
@@ -209,8 +224,8 @@ it. A directory keeps them.
 
 Every entry gets its stored mtime, a symlink its own and not that of its target.
 
-An entry whose mode, mtime or extended attributes the restore can't set, or as root its owner, is
-still restored with its content. The restore prints one `warning: restore: <path>: ...` line per
+An entry whose mode, mtime or extended attributes the restore can't set, or its owner where the restore may set
+it, is still restored with its content. The restore prints one `warning: restore: <path>: ...` line per
 such entry on stderr, naming what wasn't set, also with `--json` and `--quiet`, and `--json` lists
 the lines under `warnings`. The restore goes on and exits 7. A target filesystem without extended
 attributes warns of every entry that has some. Owners without root don't count: they never warn.
@@ -242,7 +257,7 @@ always carries `skipped` and `warnings`, as empty lists when there are none.
 
 | Flag | Meaning |
 |---|---|
-| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable |
+| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable; a PREFIX that matches no entry exits 4 and writes nothing |
 | `--dry-run`, `-n` | list what would be restored, write nothing |
 | `--cache SIZE` | the chunk cache during the restore; `0` disables it; default 256MiB |
 
@@ -269,6 +284,11 @@ Lists snapshots, newest first.
 | `--label KEY=VALUE` | only snapshots with this label; repeatable, all must match |
 | `--last N` | the newest N of every series; 0 is no limit, a negative N exits 2 |
 
+The `WARN` column shows how many warnings the backup stored, empty when there were none: one for
+each entry left out or cut short, see [Unreadable files](#unreadable-files), and one for a parent
+it didn't use, which leaves the snapshot complete. The backup's output says which. `--json` has
+the count in `stats.warnings`.
+
 With `-P`, only the profile's snapshots are listed. See
 [Which snapshots a profile selects](profiles.md#which-snapshots-a-profile-selects).
 
@@ -279,7 +299,9 @@ ark ls [--long] <id> [path]
 ```
 
 Lists the entries of a snapshot, optionally only those below `path`. It streams, so it works on a
-snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime.
+snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime. A `path` that no entry is
+at or below exits 4, `find` without a hit exits 0, and so does `ls` of a path that is a file, which
+lists nothing.
 
 ```
 $ ark ls -l 3f9a1c20
@@ -297,7 +319,7 @@ wide: `"0755"`, `"04755"`, `"0000"`.
 `restore --dry-run --json` prints the same.
 
 The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
-[`ark debug node`](#debug) shows it.
+[`ark debug node`](#debug-node) shows it.
 
 Names are raw bytes. On a terminal, `ls` and `find` write every byte that isn't valid UTF-8 and
 every byte of a control or format character (such as a bidi override or a zero-width space) or a
@@ -405,7 +427,7 @@ only lists the flags and how the command behaves.
 |---|---|---|
 | `--keep-last` | N | the N newest snapshots |
 | `--keep-hourly`, `--keep-daily`, `--keep-weekly`, `--keep-monthly`, `--keep-yearly` | N | the newest snapshot of each of the N most recent hours, days, weeks, months, or years that have one |
-| `--keep-within` | DURATION | every snapshot younger than DURATION |
+| `--keep-within` | DURATION | every snapshot younger than DURATION; `m` is months, so `5m` is five months, see [Durations](index.md#durations) |
 | `--keep-within-hourly`, `--keep-within-daily`, `--keep-within-weekly`, `--keep-within-monthly`, `--keep-within-yearly` | DURATION | the newest snapshot of every hour, day, week, month, or year younger than DURATION |
 | `--keep-tag` | TAG[,TAG...] | every snapshot that carries all tags of the list; repeatable |
 
@@ -460,6 +482,11 @@ ark forget --keep-last 5 --keep-tag pinned
 - **Future snapshots.** A snapshot dated after the time of the run is kept, and `forget` warns
   about it on stderr. See
   [Snapshots dated in the future](../retention.md#snapshots-dated-in-the-future).
+- **Warnings.** A snapshot whose backup warned counts in every rule like any other. `forget`
+  warns on stderr about each such snapshot it keeps, and its removal lines add the count, so a
+  snapshot that may lack files doesn't quietly displace a complete one. The count also holds a
+  parent the backup didn't use, which leaves the snapshot complete; the backup's output says
+  which. See [Unreadable files](#unreadable-files).
 - **Missing tree.** A snapshot whose tree isn't stored is kept and counted in no rule, and
   `forget` warns about it on stderr. See
   [Snapshots whose tree is missing](../retention.md#snapshots-whose-tree-is-missing).
@@ -564,8 +591,10 @@ read the rest of a pack: the table at its end, or an object that no snapshot use
 
 - `--read-packs` also reads every pack whole and compares the SHA-256 of its bytes with its name.
   That finds a pack with a changed byte anywhere, a pack that was cut short, and one that grew.
-  Each is reported as an error that names the pack, and the command exits 5. It reads the whole
-  repository, so on a remote repository it downloads all of it.
+  Each is reported as an error that names the pack, and the command exits 5. A pack it can't read,
+  such as for an I/O error, isn't damage: the check goes on, names the pack as not compared, and
+  exits 1 unless it found damage, which exits 5. It reads the whole repository, so on a remote
+  repository it downloads all of it.
 
 Two findings are warnings and don't change the exit code: a pack that no index lists, which an
 unfinished backup leaves behind, and an index object that doesn't open. Prune removes both.
@@ -636,7 +665,7 @@ that isn't running a minute later exits 1 after the snapshot is printed.
 |---|---|
 | `--tag`, `--comment`, `--label`, `--host`, `--parent`, `--time` | as for [`ark backup`](#backup) |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `0` kills it at once, a negative value exits 2; `m` is minutes, see [Durations](index.md#durations) |
 
 The host defaults to this machine's hostname, or to the daemon's own name for a remote
 `--docker-host`.
@@ -657,11 +686,11 @@ in a container, so ark doesn't learn which metadata it set.
 
 | Flag | Meaning |
 |---|---|
-| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable |
+| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable; a PREFIX that matches no entry exits 4 before a container is stopped |
 | `--dry-run`, `-n` | show the affected containers and whether data is replaced |
 | `--yes`, `-y` | skip the confirmation prompt |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `0` kills it at once, a negative value exits 2; `m` is minutes, see [Durations](index.md#durations) |
 
 Refuses a snapshot whose source type isn't `docker-volume`.
 

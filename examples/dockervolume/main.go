@@ -57,7 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	snap, err := engine.BackupVolume(ctx, volume, ark.WithHost(host))
+	snap, err := engine.BackupVolume(ctx, volume, arkdocker.WithBackupOptions(ark.WithHost(host)))
 	if err != nil {
 		log.Fatal(err)
 	}

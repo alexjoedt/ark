@@ -48,10 +48,16 @@ type Reader struct {
 	once   sync.Once
 }
 
+// ReaderOption configures an OpenReader call. No option exists yet; the
+// parameter is there so one can be added without breaking a caller.
+type ReaderOption func(*readerConfig)
+
+type readerConfig struct{}
+
 // OpenReader takes the shared lock and returns a read session that holds it
 // until Close. The lock blocks Prune for the session's lifetime; see Reader.
 // Canceling ctx ends the session's reads, Close still has to be called.
-func (r *Repository) OpenReader(ctx context.Context) (*Reader, error) {
+func (r *Repository) OpenReader(ctx context.Context, opts ...ReaderOption) (*Reader, error) {
 	lockCtx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return nil, err
@@ -111,7 +117,7 @@ func (rd *Reader) Snapshots(ctx context.Context, filter SnapshotFilter) ([]*Snap
 }
 
 // FS returns the file system of one snapshot. snapshotID is a full snapshot
-// ID or a unique prefix; an unknown one wraps ErrNotFound. The file system
+// ID or a unique prefix; an unknown one wraps ErrSnapshotNotFound. The file system
 // stays usable until the Reader is closed, also when the snapshot is
 // forgotten in the meantime. The session loads each index once, at its first
 // read, so a snapshot stored after that may hold trees and chunks it does not

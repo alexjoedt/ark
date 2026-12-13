@@ -124,8 +124,8 @@ writer, every accepted risk included.
   and Verify fail with the namespace's sentinel, Check lists it under errors, no restore returns
   different bytes and no Verify reports OK: `TestTamperedObjectsAreRejected`.
 - An index object under the same mutations is skipped, so the chunks or trees it lists count as
-  missing: Restore and Verify fail with `ErrNotFound` or report the chunk missing, Check lists it
-  under errors, and prune deletes nothing while a snapshot references a blob no index lists:
+  missing: Restore and Verify fail with `ErrMissingChunk` or `ErrMissingTree`, or report the
+  chunk missing, Check lists it under errors, and prune deletes nothing while a snapshot references a blob no index lists:
   `TestTamperedObjectsAreRejected`, `TestPruneAbortsWhenTheIndexHidesALiveBlob`.
 - The blob table of a pack under the same mutations is refused, also when the pack is stored
   under the name its changed bytes hash to: RebuildIndex names the pack unreadable and takes no
@@ -177,7 +177,7 @@ writer, every accepted risk included.
   with `ErrCorruptConfig`, also after ChangePassword, and so does a master key without
   `config_hash`: `TestTamperedConfigIsRejected`, `TestOpenRejectsAMasterKeyWithoutConfigHash`.
 - A replayed snapshot manifest restores exactly the bytes its snapshot held, never newer ones;
-  after a prune it fails with `ErrNotFound` on its root tree: `TestReplayedManifestRestoresOnlyItsOwnBytes`.
+  after a prune it fails with `ErrMissingTree` on its root tree: `TestReplayedManifestRestoresOnlyItsOwnBytes`.
 - An old config put back beside the current key files fails Open with `ErrCorruptConfig`:
   `TestReplayedConfigOpensOnlyWithItsKeyFile`.
 

@@ -103,7 +103,7 @@ func (g featureGate) refuse(a access) error {
 func checkFeatures(ctx context.Context, b Backend, codec *objectCodec, key *masterKey) (featureGate, error) {
 	h := Handle{Type: ConfigFile, Name: featuresName}
 	rc, err := b.Get(ctx, h)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrObjectNotFound) {
 		return featureGate{}, nil
 	}
 	if err != nil {
@@ -320,7 +320,7 @@ func configHash(data []byte) string {
 func readRepositoryConfig(ctx context.Context, b Backend) ([]byte, error) {
 	rc, err := b.Get(ctx, Handle{Type: ConfigFile, Name: configName})
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrObjectNotFound) {
 			return nil, ErrNotInitialized
 		}
 		return nil, fmt.Errorf("ark: failed to read the repository config: %w", err)

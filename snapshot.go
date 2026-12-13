@@ -8,7 +8,7 @@ import (
 
 // SnapshotID names a snapshot. A full ID is 32 lowercase hex characters. A
 // method or option that takes one also accepts a unique prefix of it, in
-// upper or lower case, and fails with ErrNotFound or ErrAmbiguousID when it
+// upper or lower case, and fails with ErrSnapshotNotFound or ErrAmbiguousID when it
 // names no snapshot or more than one. Chunk names and lock names are plain strings.
 type SnapshotID string
 
@@ -36,7 +36,9 @@ type Snapshot struct {
 	// path and wrapping ErrEntryChanged or ErrEntryUnreadable. The backup
 	// also logs each one
 	// when it sees it. A backup that found no parent because a manifest
-	// refused or could not be read adds one first, wrapping that error.
+	// refused or could not be read, or used none because the parent belongs
+	// to another source or its tree did not load, adds one first, wrapping
+	// that error.
 	// Only the snapshot Backup returns carries it;
 	// the repository stores the count in Stats.Warnings, so Snapshots returns
 	// it nil.
@@ -62,7 +64,8 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // backup dropped or stored as read because they changed while it ran
 // (ErrEntryChanged) and those it dropped because the source could not read
 // them (ErrEntryUnreadable), plus one when it found no parent because a manifest
-// refused or could not be read; a dropped entry counts nowhere else.
+// refused or could not be read, or used none because the parent belongs to
+// another source or its tree did not load; a dropped entry counts nowhere else.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
 // bytes of the regular files, so the content of a hardlinked file counts once.
@@ -262,9 +265,10 @@ func WithRestoreProgress(fn ProgressFunc) RestoreOption {
 }
 
 // WithRestorePaths restores only the entries under the given paths. Prefixes
-// are matched against the snapshot's own paths, and a path that leads nowhere
-// in the snapshot restores nothing. The walk is pruned before any chunk is
-// read, so the skipped part costs nothing.
+// are matched against the snapshot's own paths. Restore returns an error
+// wrapping [ErrPathNotFound], and writes nothing, when one of the paths
+// matches no entry, however many others do. The walk is pruned before any
+// chunk is read, so the skipped part costs nothing.
 func WithRestorePaths(paths ...string) RestoreOption {
 	return func(o *restoreOptions) { o.paths = paths }
 }
@@ -342,8 +346,12 @@ type CheckResult struct {
 	// manifest, tree or chunk that is missing or does not open, a pack the
 	// index lists that is not stored, a pack whose own table disagrees with
 	// the index. With WithCheckReadPacks also a pack that is not named by the
-	// hash of its bytes or could not be read for that.
+	// hash of its bytes.
 	Errors []string
+	// Unread names each pack WithCheckReadPacks could not read for an error
+	// that is no damage, such as an I/O error, with that error. The check
+	// went on; the pack was not compared with its name.
+	Unread []string
 	// Warnings are findings that leave every snapshot intact: a pack no index
 	// lists or an index object that does not open, both of which Prune
 	// removes, a lock that does not open, which Unlock WithUnlockForce removes, or

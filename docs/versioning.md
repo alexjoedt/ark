@@ -14,7 +14,8 @@ From `v1.1.0` on, a minor or patch release doesn't break any of these:
 | CLI flags | keep their name, their meaning and the values they accept; a minor release adds flags |
 | `--json` output | keeps every key and its type and only gains fields, see [JSON output](cli/json.md) |
 | Exit codes | keep their meaning, see [Exit codes](cli/index.md#exit-codes); a minor release may move a failure from exit 1 to a new, more specific code, so treat every unknown non-zero code as a failure |
-| Environment variables | the variables in [Environment variables](cli/index.md#environment-variables), including `DOCKER_HOST`, `XDG_CONFIG_HOME`, `TZ` and the hook variables `ARK_PROFILE`, `ARK_COMMAND` and `ARK_ERROR`, keep their name and meaning; a minor release adds variables |
+| Environment variables | the variables in [Environment variables](cli/index.md#environment-variables), including `DOCKER_HOST`, `XDG_CONFIG_HOME`, `TZ` and the hook variables `ARK_PROFILE`, `ARK_COMMAND` and `ARK_ERROR`, keep their name and meaning; a minor release adds variables. The syntax of the [env file](cli/index.md#env-file) is inside the promise too. `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY` and `DOCKER_API_VERSION` are read by the Docker SDK, not by ark: ark keeps handing them to it, and they mean what the Docker client makes of them |
+| Profile keys | the keys of a [profile](cli/profiles.md#keys) keep their name and mean what the flag of the same name means; a minor release adds keys |
 | `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
 
 Outside the promise are:
@@ -29,10 +30,19 @@ The API promise covers the exported API of `ark`, `arkdocker`, `arkfind`, `arkfs
 `cmd/`, `examples/` and `scripts/` aren't importable or aren't part of the library, and aren't
 covered.
 
-Interfaces that callers implement (`Backend`, `Source`, `Sink`) never gain methods. They grow
-through optional interfaces that the library finds with a type assertion.
+Interfaces that callers implement (`Backend`, `Source`, `Sink`, `Leftovers`, `ConcurrentSource`
+and `RewalkSource`) never gain methods. They grow through optional interfaces that the library
+finds with a type assertion.
+
+For the conformance suites in `arktest` only the signatures of `RunBackendTests`,
+`RunSourceSinkTests` and `RunStreamTests` are promised. A minor release may add conformance
+checks, so an implementation that passes today can fail a check after an upgrade; the new check
+names a clause of the documented contract. Subtest names aren't promised.
 
 Struct literals of ark types should be keyed, because a minor release may add fields.
+
+What changed between `v0.5.0` and `v1.1.0`, and what to write instead, is in
+[Upgrading from v0.5.0](upgrading.md).
 
 ## Repository format
 

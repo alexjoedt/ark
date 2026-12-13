@@ -15,7 +15,8 @@ repository, as a Go library with a CLI on top. A Go program can plug in its own 
 > [!NOTE]
 > The on-disk repository format is stable: version 1 is frozen since `v0.5.0`. A repository that
 > `v0.4.1` or an earlier build, or the retracted `v1.0.0` or `v1.0.1`, created doesn't open with
-> `v0.5.0` or later, see [Versioning](https://alexjoedt.github.io/ark/versioning).
+> `v0.5.0` or later. The Go API, CLI flags, `--json` output, exit codes and environment variables
+> are stable from `v1.1.0` on. See [Versioning](https://alexjoedt.github.io/ark/versioning).
 
 ark backs up anything you can walk as a tree of files: a directory, a Docker volume, a database dump,
 an API export. Content is split with FastCDC, stored once, compressed with zstd and encrypted.
@@ -30,12 +31,17 @@ an API export. Content is split with FastCDC, stored once, compressed with zstd 
 ## Install
 
 Download the archive for your platform from the
-[GitHub releases](https://github.com/alexjoedt/ark/releases), or build the CLI from source:
+[GitHub releases](https://github.com/alexjoedt/ark/releases): Linux and macOS (darwin), each on
+amd64 and arm64. Every release has a SHA-256 checksums file beside the archives; the archives are
+not signed. Or build the CLI from source:
 
 ```bash
 go install github.com/alexjoedt/ark/cmd/ark@latest
-ark version    # ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21...)
+ark version    # ark v1.1.0 (go1.27.5, 2026-12-11T10:00:00Z, 3b01c21...)
 ```
+
+Release notes are on [GitHub releases](https://github.com/alexjoedt/ark/releases). Coming from
+`v0.5.0`, see [Upgrading from v0.5.0](https://alexjoedt.github.io/ark/upgrading).
 
 The library:
 

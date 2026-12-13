@@ -43,3 +43,11 @@ the object that carries one. The format version changes only when none of the mo
 version 1 grows" in `docs/format.md` can carry the change, and every later release reads version 1
 (0051). The key file has a version of its own (0049): `v1.0.0` and `v1.0.1` wrote key file version
 1 like `v0.4.1`, so the repositories of those releases are refused as ones of an earlier build.
+
+Amended 2026-12-13, before the tag: the fifth decision split in two. The on-disk format froze
+first, with `v0.5.0`, the first release that writes repository format version 1 (0048); every
+release since reads what an earlier one from `v0.5.0` on wrote. `v1.1.0` stays the first stable
+release and freezes the rest: the Go API, CLI flags, `--json` output, exit codes and environment
+variables. `docs/versioning.md` states the promise and what lies outside it, `docs/upgrading.md`
+the breaks between `v0.5.0` and `v1.1.0`. "Nothing is stable until `v1.1.0`" above holds for the
+API and the CLI only.

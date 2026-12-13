@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -47,6 +47,10 @@ func (r *Repository) runRestore(
 		report(e)
 	}
 	opts.progress(ProgressEvent{Phase: PhaseLoad})
+
+	if err := r.checkRestorePaths(ctx, m, opts.paths); err != nil {
+		return nil, err
+	}
 
 	meta := SourceMeta{
 		Name:     m.SourceName,
@@ -109,6 +113,45 @@ func (r *Repository) runRestore(
 		"duration", stats.Duration,
 	)
 	return &stats, nil
+}
+
+// errAllMatched stops the walk of checkRestorePaths once every path matched.
+var errAllMatched = errors.New("every path matched")
+
+// checkRestorePaths returns an error wrapping ErrPathNotFound for the first of
+// paths that matches no entry of the snapshot. A path that normalizes to the
+// empty string, the root, is no restriction (newPathFilter) and always
+// matches.
+func (r *Repository) checkRestorePaths(ctx context.Context, m *manifest, paths []string) error {
+	filter := newPathFilter(paths)
+	if filter.all() {
+		return nil
+	}
+	missing := map[string]string{} // normalized path to the path as given
+	for _, p := range paths {
+		if n := normEntryPath(p); n != "" {
+			missing[n] = p
+		}
+	}
+	_, trees := r.stores()
+	err := walkSnapshot(ctx, trees, m, filter, nil, func(fe fileEntry) error {
+		delete(missing, normEntryPath(fe.Path))
+		if len(missing) == 0 {
+			return errAllMatched
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errAllMatched) {
+		return err
+	}
+	for _, p := range paths {
+		for _, orig := range missing {
+			if orig == p {
+				return fmt.Errorf("restore: %w: %q", ErrPathNotFound, p)
+			}
+		}
+	}
+	return nil
 }
 
 // openEntry is one entry of the snapshot with its content stream opened ahead
@@ -229,7 +272,7 @@ func receive(
 		// without the privilege, costs that entry and not the restore. It
 		// goes first: an entry not created has no metadata to warn about.
 		stats.Skipped = append(stats.Skipped, fmt.Errorf("restore: skipped %s: %w", fe.Path, err))
-	case err == nil || errors.Is(err, ErrEntryMetadata):
+	case err == nil || errors.Is(err, ErrEntryMetadata) && metadataOnly(err):
 		stats.FilesRestored += files
 		if rd != nil {
 			stats.BytesRestored += fe.Size
@@ -238,6 +281,11 @@ func receive(
 			stats.Warnings = append(stats.Warnings, fmt.Errorf("restore: %s: %w", fe.Path, err))
 		}
 	default:
+		// Metadata leaves next to a failure are dropped, as sortMetadata
+		// drops them for Close: the failure alone fails the restore.
+		if _, failed := sortMetadata(err); failed != nil {
+			err = failed
+		}
 		return fmt.Errorf("restore: sink error for %s: %w", fe.Path, err)
 	}
 
@@ -252,12 +300,23 @@ func receive(
 	return nil
 }
 
+// metadataOnly reports whether err holds nothing but [ErrEntryMetadata]
+// leaves, so a Receive error that joins one with a real failure is not one.
+func metadataOnly(err error) bool {
+	_, failed := sortMetadata(err)
+	return failed == nil
+}
+
+// wrapErrorsType is the type [fmt.Errorf] returns for two or more %w.
+var wrapErrorsType = reflect.TypeOf(fmt.Errorf("%w%w", ErrEntryMetadata, ErrEntryMetadata))
+
 // sortMetadata sorts the error of Sink.Close into the entries it restored
 // without all of their metadata, the leaves wrapping ErrEntryMetadata, and
-// what fails the restore, everything else. An error that wraps the sentinel
-// next to its cause, as [fmt.Errorf] with two %w does, is one leaf. A join
-// wrapped in another error, as [fmt.Errorf] with one %w around [errors.Join]
-// makes, is sorted leaf by leaf, so a failure next to a warning still fails.
+// what fails the restore, everything else. An error from [fmt.Errorf] with
+// two or more %w wraps the sentinel, however deep, next to its cause and is
+// one leaf. Any other error wrapping several, [errors.Join] among them, also
+// below a single %w, is sorted leaf by leaf, so a failure next to a warning
+// still fails, even next to the bare sentinel.
 func sortMetadata(err error) (warnings []error, failed error) {
 	var failures []error
 	var sort func(err error)
@@ -271,7 +330,7 @@ func sortMetadata(err error) (warnings []error, failed error) {
 			if !ok {
 				continue
 			}
-			if slices.Contains(j.Unwrap(), ErrEntryMetadata) {
+			if reflect.TypeOf(e) == wrapErrorsType {
 				break
 			}
 			for _, leaf := range j.Unwrap() {

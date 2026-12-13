@@ -64,10 +64,24 @@ expect 2 "$usage" -r "$repo" restore --bogus "$id" "$tmp/out"
 expect 2 "$usage" -r "$repo" snapshots "$id"
 expect 4 "$not_found" -r "$repo" inspect nope
 expect 4 "$not_found" -r "$repo" verify nope
+expect 4 "$not_found" -r "$repo" ls "$id" nosuch
+expect 4 "$not_found" -r "$repo" restore --dry-run --path nosuch "$id" "$tmp/nosuch-out"
+expect 4 "$not_found" -r "$repo" restore --path nosuch "$id" "$tmp/nosuch-out"
 expect 6 "$wrong_password" --password-file "$tmp/wrong" -r "$repo" snapshots
 expect 2 "$usage" --insecure-no-password -r "$repo" snapshots
 expect 2 "$usage" -r "$repo" repair
 expect 2 "$usage" -r "$repo" repair indx
+expect 2 "$usage" -r "$repo" --concurrency 0 snapshots
+expect 2 "$usage" -r "$repo" --concurrency -3 snapshots
+expect 2 "$usage" -r "$repo" --lock-wait -1s snapshots
+expect 2 "$usage" -r "$repo" docker backup --stop-timeout -5s v
+expect 2 "$usage" -r "$tmp/new" init --chunk-min 0
+expect 2 "$usage" -r "$repo" backup -t '' "$src"
+expect 2 "$usage" help nosuch
+expect 2 "$usage" docker help nosuch
+expect 2 "$usage" -r ftp://h/p snapshots
+expect 2 "$usage" -r 'sftp://h/p?insecure=2' snapshots
+expect 2 "$usage" -r 'sftp://h/p?identty=/k' snapshots
 
 # a file the user may not read is left out with a warning: the snapshot is
 # stored and the exit code is 7; root reads the file, so it has no such case
@@ -79,6 +93,14 @@ if [ "$(id -u)" != 0 ]; then
 	"$ark" -r "$tmp/repo7" init > /dev/null
 	expect 7 "j['stats']['total_files'] == 1 and j['stats']['warnings'] == 1 and len(j['warnings']) == 1" \
 		-r "$tmp/repo7" backup "$tmp/src7"
+	# a backup that could read no entry below its root stores nothing and
+	# exits 1, so retention never counts it against the snapshot before
+	mkdir -p "$tmp/src1/locked"
+	printf 'secret' > "$tmp/src1/locked/b.txt"
+	chmod 000 "$tmp/src1/locked"
+	expect 1 "j['error']['code'] == 'error' and 'nothing is stored' in j['error']['message']" \
+		-r "$tmp/repo7" backup "$tmp/src1"
+	chmod 700 "$tmp/src1/locked"
 fi
 
 # a restore that cannot set an xattr restores the file, warns and exits 7; so
@@ -155,6 +177,21 @@ elif [ "$got" != 1 ] || [ -n "$(ls "$repo/locks")" ]; then
 	fail=1
 else
 	echo "ok: SIGHUP -> 1, lock released"
+fi
+
+# a full device as stdout: the text of a listing is cut short, so exit 1 as
+# the --json form does
+if [ -w /dev/full ]; then
+	set +e
+	"$ark" -r "$repo" snapshots > /dev/full 2>/dev/null
+	got=$?
+	set -e
+	if [ "$got" != 1 ]; then
+		echo "FAIL: ark snapshots > /dev/full: exit $got, want 1" >&2
+		fail=1
+	else
+		echo "ok: snapshots > /dev/full -> 1"
+	fi
 fi
 
 # a reader that goes away (SIGPIPE): exit 1, nothing on stderr, lock gone;

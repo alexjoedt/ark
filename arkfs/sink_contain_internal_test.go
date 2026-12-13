@@ -460,7 +460,7 @@ func TestSinkRestoresIntoTheRootDirectory(t *testing.T) {
 		ark.FileInfo
 		content string
 	}{
-		{ark.FileInfo{Path: "./", Type: ark.FileTypeDirectory, Mode: 0o700, ModTime: mtime}, ""},
+		{ark.FileInfo{Path: ".", Type: ark.FileTypeDirectory, Mode: 0o700, ModTime: mtime}, ""},
 		{ark.FileInfo{Path: rel + "/d", Type: ark.FileTypeDirectory, Mode: 0o750, ModTime: mtime}, ""},
 		{ark.FileInfo{Path: rel + "/d/f", Type: ark.FileTypeRegular, Mode: 0o640, ModTime: mtime}, "content"},
 		{ark.FileInfo{Path: rel + "/d/l", Type: ark.FileTypeSymlink, LinkDest: "f"}, ""},

@@ -92,7 +92,7 @@ if err != nil {
 	return err
 }
 defer eng.Close()
-_, err = eng.BackupVolume(ctx, p.Backup.Volume, p.BackupOptions()...)
+_, err = eng.BackupVolume(ctx, p.Backup.Volume, arkdocker.WithBackupOptions(p.BackupOptions()...))
 ```
 
 Pass `arkdocker.WithDockerHost(p.DockerHost)`. Without it, the engine uses `DOCKER_HOST` or the

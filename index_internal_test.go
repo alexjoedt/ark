@@ -885,9 +885,9 @@ func TestIndexTamperedObjectsAreRejected(t *testing.T) {
 			if err := x.read(ctx, name, &indexTable{}); err != nil {
 				t.Fatalf("read the unchanged index object: %v", err)
 			}
-			if err := x.read(ctx, strings.Repeat("0", 64), &indexTable{}); !errors.Is(err, ErrNotFound) ||
+			if err := x.read(ctx, strings.Repeat("0", 64), &indexTable{}); !errors.Is(err, ErrObjectNotFound) ||
 				errors.Is(err, ErrCorruptIndex) {
-				t.Errorf("read a missing index object: %v, want ErrNotFound", err)
+				t.Errorf("read a missing index object: %v, want ErrObjectNotFound", err)
 			}
 
 			// sealed returns content as an index object that authenticates

@@ -72,10 +72,14 @@ func newChunkWriter(ctx context.Context, store *objectStore, workers int) *chunk
 
 // put schedules c for storage. It blocks while every worker is busy, which
 // bounds the chunk data held in memory, and returns the first error any
-// earlier write hit.
+// earlier write hit. Once the context ended it returns its error, also for a
+// chunk already stored, so a run of known chunks stops promptly.
 func (w *chunkWriter) put(c chunker.Chunk) error {
 	if err := w.failure(); err != nil {
 		return err
+	}
+	if err := w.ctx.Err(); err != nil {
+		return w.fail(err)
 	}
 	w.mu.Lock()
 	if _, ok := w.seen[c.Hash]; ok {

@@ -72,8 +72,10 @@ func RunSourceSinkTests(
 	typ ark.SourceType,
 	newSource func(t *testing.T, location string) ark.Source,
 	newSink func(t *testing.T) (ark.Sink, string),
+	opts ...Option,
 ) {
 	t.Helper()
+	apply(opts)
 
 	// The sink is opened under the pair's own type; a sink that only accepts
 	// its own source type is asked with the one it knows.

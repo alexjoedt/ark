@@ -30,7 +30,6 @@ const (
 	KindAmbiguousID   = "ambiguous_id"
 	KindVerifyFailed  = "verify_failed"
 	KindWrongPassword = "wrong_password"
-	KindIncomplete    = "incomplete"
 )
 
 // Error pins an exit code and a JSON code to an error. Unwrap keeps
@@ -75,7 +74,6 @@ func Reported() error {
 func Warned() error {
 	return &Error{
 		Code:   Incomplete,
-		Kind:   KindIncomplete,
 		Err:    errors.New("finished with warnings"),
 		Silent: true,
 	}
@@ -99,10 +97,9 @@ func Of(err error) (int, string) {
 	switch {
 	case errors.Is(err, ark.ErrRepoLocked):
 		return Locked, KindLocked
-	// Before ErrNotFound, which these two match as well.
 	case errors.Is(err, ark.ErrMissingChunk), errors.Is(err, ark.ErrMissingTree):
 		return VerifyFailed, KindVerifyFailed
-	case errors.Is(err, ark.ErrNotFound):
+	case errors.Is(err, ark.ErrSnapshotNotFound), errors.Is(err, ark.ErrPathNotFound):
 		return NotFound, KindNotFound
 	case errors.Is(err, ark.ErrAmbiguousID):
 		return NotFound, KindAmbiguousID

@@ -108,8 +108,8 @@ Each key means what the flag of the same name means. See
 | `password-file` | a file that holds the password |
 | `password-env` | the name of the environment variable that holds the password |
 | `insecure-no-password` | `true` for a repository without a password |
-| `lock-wait` | a duration, as `--lock-wait` |
-| `concurrency` | a number, as `--concurrency` |
+| `lock-wait` | a duration, as `--lock-wait`: `5m` is five minutes |
+| `concurrency` | a number of 1 or more, as `--concurrency` |
 | `docker-host` | the Docker daemon, as `--docker-host` |
 
 ### `backup`
@@ -120,14 +120,14 @@ Each key means what the flag of the same name means. See
 | `source` | the source name, as `--source` |
 | `volume` | a Docker volume to back up instead of a directory |
 | `host` | the host, as `--host` |
-| `tag` | a list of tags |
+| `tag` | a list of tags; an empty tag is refused |
 | `comment` | text |
 | `label` | a map of labels, as in `label: {app: docs}` |
 | `exclude` | a list of patterns |
 | `exclude-file` | a list of files |
 | `exclude-cloud-files` | `true` or `false` |
 | `no-stop` | volume profiles: `true` leaves the containers running |
-| `stop-timeout` | volume profiles: how long a container gets to stop; default 30s, whole seconds, rounded up |
+| `stop-timeout` | volume profiles: how long a container gets to stop; default 30s, whole seconds, rounded up; `0` keeps the default, `--stop-timeout 0` kills at once |
 | `run-before`, `run-after`, `run-after-fail`, `run-finally` | [hooks](#hooks) |
 
 - A `--label` flag adds to the profile's labels and wins for a key in both. See

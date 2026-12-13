@@ -33,7 +33,9 @@ type SourceMeta struct {
 	Excludes []string
 }
 
-// FileType represents the type of a filesystem entry.
+// FileType represents the type of a filesystem entry. A later release may add
+// types: a Sink returns an error wrapping [ErrEntrySkipped] for one it does not
+// handle, and a switch over FileType has a default branch that does so.
 type FileType string
 
 const (
@@ -212,7 +214,7 @@ type RewalkSource interface {
 // always arrives after the entry it points at.
 //
 // The root directory's own entry arrives first, as a FileTypeDirectory entry
-// with the path "./", when the snapshot stores one and the restore is not
+// with the path ".", when the snapshot stores one and the restore is not
 // limited to some paths (WithRestorePaths). A sink applies it only to a target
 // the restore owns, such as a directory it created; any other target keeps
 // its own metadata, and a sink without a root directory ignores the entry.
@@ -231,7 +233,11 @@ type RewalkSource interface {
 //     restore counts the entry as restored, goes on and reports it in
 //     RestoreResult.Warnings. One such error per entry: what Close applies
 //     later, such as a directory's mode and mtime, Close reports instead,
-//     together with what Receive could not set on that entry
+//     together with what Receive could not set on that entry. A Receive
+//     error wraps ErrEntrySkipped, wraps ErrEntryMetadata, or wraps neither
+//     and fails the restore; one that joins ErrEntryMetadata with another
+//     failure fails it too, as it does from Close, while one from
+//     [fmt.Errorf] with two %w, the sentinel next to its cause, is one warning
 //   - from Close, join with [errors.Join] one error per entry it could not
 //     finish, each naming the entry's path; those wrapping ErrEntryMetadata
 //     become warnings, any other fails the restore

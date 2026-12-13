@@ -96,7 +96,7 @@ and `Sync`.
 | Field | Holds |
 |---|---|
 | `Calls` | how often the method ran |
-| `Errors` | how many calls returned an error, `ark.ErrNotFound` included |
+| `Errors` | how many calls returned an error, `ark.ErrObjectNotFound` included |
 | `Duration` | the time spent in the method, summed over all calls; concurrent calls can make it exceed wall time |
 | `Bytes` | the bytes moved; set for `Put`, `Get`, and `GetRange` only |
 

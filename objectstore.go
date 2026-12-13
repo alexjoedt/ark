@@ -286,7 +286,7 @@ func (r *Repository) getSealed(ctx context.Context, h Handle) ([]byte, error) {
 }
 
 // readSealed reads and opens the object under h, a kind of objectMaxima.
-// Errors wrap ErrNotFound from the backend, errSealBroken for an object that
+// Errors wrap ErrObjectNotFound from the backend, errSealBroken for an object that
 // was changed or moved, and ErrUnsupportedFormat for one under a format byte
 // this build does not know or above its maximum, stored or decompressed.
 func readSealed(ctx context.Context, b Backend, c *objectCodec, key *[32]byte, h Handle) ([]byte, error) {
@@ -528,7 +528,7 @@ func (s *objectStore) checked(pack string, e packEntry, data []byte, err error) 
 		if s.suspects != nil && errors.Is(err, s.space.corruptErr) {
 			s.suspects[pack] = append(s.suspects[pack], e)
 		}
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrObjectNotFound) {
 			// The pack was stored when the index was loaded and is gone now.
 			err = fmt.Errorf("ark: failed to read %s object %x: %w: %s object %s is not stored",
 				s.space.blobs, e.name, s.space.missingErr, s.space.packs, pack)

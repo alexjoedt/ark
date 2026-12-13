@@ -47,7 +47,8 @@ if err != nil {
 	return err
 }
 defer eng.Close()
-snap, err := eng.BackupVolume(ctx, "postgres_data", ark.WithHost("db1"))
+snap, err := eng.BackupVolume(ctx, "postgres_data",
+	arkdocker.WithBackupOptions(ark.WithHost("db1")))
 if err != nil {
 	return err
 }
@@ -55,15 +56,34 @@ _, err = eng.RestoreVolume(ctx, snap.ID, "postgres_copy")
 ```
 
 - The daemon comes from `DOCKER_HOST`, or from `arkdocker.WithDockerHost`.
+- ark's own options go in through `arkdocker.WithBackupOptions` and `arkdocker.WithRestoreOptions`.
+- The helper containers run `busybox:stable`. `arkdocker.WithHelperImage` picks another image, for
+  a mirror. It needs a POSIX `sh` with `rm`.
 - `RestoreVolume` creates a missing volume.
 - `RestoreVolume` replaces the contents of an existing volume. The running containers that use it
   are stopped for the restore and started again afterward. Restore into a new volume name unless
   replacing the data is the point.
+- An unknown snapshot, a path of `ark.WithRestorePaths` that is not in the snapshot or a snapshot
+  of another source type fails `RestoreVolume` before it creates the volume or stops a container.
 - Both wait up to a minute for the containers to run again. A container that fails to start, exits
   again or isn't running by then is an error naming it. That includes a container started with
   `docker run --rm`, which Docker removes when it stops. When the backup or restore itself
   succeeded, the snapshot or the `RestoreResult` comes back beside that error, so check the result
   before the error. When both failed, the result is nil and the error holds both.
+
+To compose with the repository yourself, build a `Client` and pass it to `arkdocker.NewVolumeSource`
+or `arkdocker.NewVolumeSink`. Nothing stops the containers that use the volume then:
+
+```go
+cli, err := arkdocker.NewClient("", arkdocker.WithClientHelperImage("mirror.example.com/busybox:stable"))
+if err != nil {
+	return err
+}
+defer cli.Close()
+snap, err := repo.Backup(ctx, arkdocker.NewVolumeSource(cli, "postgres_data"))
+```
+
+`arkdocker.WithClientLogger` gives the client a logger. Without one, it logs nothing.
 
 ## A byte stream
 
@@ -262,11 +282,11 @@ func (s *zipSink) Receive(_ context.Context, e ark.FileInfo, r io.Reader) error 
 		}
 		_, err = io.Copy(w, r)
 		return err
-	case ark.FileTypeSymlink, ark.FileTypeHardlink, ark.FileTypeFifo, ark.FileTypeCharDevice,
-		ark.FileTypeBlockDevice, ark.FileTypeUnsupported:
-		// Links, fifos and devices are left out of the archive.
+	default:
+		// Links, fifos and devices, and any type a later release adds, are
+		// left out of the archive.
+		return ark.ErrEntrySkipped
 	}
-	return nil
 }
 
 // Close runs once after a successful Open, also after a failed Receive or a
@@ -290,16 +310,16 @@ The complete program is
 | Method | Called | Rule |
 |---|---|---|
 | `Open` | once, before any entry | reject a source type the sink can't restore with an error that wraps `ark.ErrIncompatibleSourceType` |
-| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create, and one that wraps `ark.ErrEntryMetadata` for an entry it created without all of its metadata |
+| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create and for a type it doesn't know (a later release may add types, so a `switch` over `FileType` needs a `default` that does), and one that wraps `ark.ErrEntryMetadata` for an entry it created without all of its metadata |
 | `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open`; join one error per entry whose metadata it couldn't set with `errors.Join` |
 
 Entries arrive in walk order: parents before children, and a hardlink after its target.
 
-The root directory's own entry arrives first, as a directory with the path `./`, when the snapshot
+The root directory's own entry arrives first, as a directory with the path `.`, when the snapshot
 stores one and the restore isn't limited with `ark.WithRestorePaths`. Apply it only to a target
 the restore owns, such as a directory the sink created. Any other target keeps its own mode, owner
 and times, and a sink without a root directory ignores the entry. `Repository.Walk` yields the
-entry the same way, first and under `./`.
+entry first too, under `./`, since every directory carries a trailing slash there.
 
 The `arkfs` sink applies it to a directory that its `Open` created, and sets mode and mtime in
 `Close`. The `arkdocker` sink replaces what the volume holds, so it applies owner, mode and mtime
@@ -317,8 +337,9 @@ wasn't set, at most one per entry. What the sink sets only in `Close`, such as a
 and mtime, it reports there: `Close` returns `errors.Join` of one error per such entry, each
 naming the entry's path. The restore counts these entries in `FilesRestored` and lists the errors
 in `RestoreResult.Warnings`; any other error from `Close` fails the restore. `arkfs` reports a
-mode, mtime or extended attribute it couldn't set this way, and as root an owner. Without root it
-sets no owner and reports none.
+mode, mtime or extended attribute it couldn't set this way, and an owner it may set: any as root,
+without root a file of the user's own and a group they are in, unless the filesystem refuses that
+chown with `EPERM` or `ENOTSUP`. Any other owner it leaves alone and reports none.
 
 ## Test your source and sink
 

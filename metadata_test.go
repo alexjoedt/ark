@@ -17,6 +17,8 @@ type metadataSink struct {
 	recordingSink
 	warnOn   map[string]bool
 	skipOn   map[string]bool
+	failOn   map[string]error
+	errOn    map[string]error
 	closeErr error
 }
 
@@ -26,6 +28,12 @@ func (s *metadataSink) Receive(ctx context.Context, info ark.FileInfo, r io.Read
 	}
 	if s.warnOn[info.Path] {
 		return fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata)
+	}
+	if err := s.failOn[info.Path]; err != nil {
+		return errors.Join(fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), err)
+	}
+	if err := s.errOn[info.Path]; err != nil {
+		return err
 	}
 	if s.skipOn[info.Path] {
 		return fmt.Errorf("node: %w (%w)", fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), ark.ErrEntrySkipped)
@@ -65,6 +73,23 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 			want: []string{"a/two.bin: mode not set"},
 		},
 		{
+			name:     "from receive, next to a failure",
+			sink:     &metadataSink{failOn: map[string]error{"a/two.bin": broken}},
+			wantFail: true,
+		},
+		{
+			name:     "from receive, joined with the bare sentinel",
+			sink:     &metadataSink{errOn: map[string]error{"a/two.bin": errors.Join(ark.ErrEntryMetadata, broken)}},
+			wantFail: true,
+		},
+		{
+			name: "from receive, the cause next to a wrapped sentinel",
+			sink: &metadataSink{errOn: map[string]error{
+				"a/two.bin": fmt.Errorf("chmod: %w (%w)", broken, fmt.Errorf("mode: %w", ark.ErrEntryMetadata)),
+			}},
+			want: []string{"a/two.bin: chmod: directory b: lost"},
+		},
+		{
 			name: "from close, joined",
 			sink: &metadataSink{closeErr: errors.Join(dirWarning("b"), dirWarning("a"))},
 			want: []string{"directory b", "directory a"},
@@ -77,6 +102,11 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 		{
 			name:     "from close, next to a failure",
 			sink:     &metadataSink{closeErr: errors.Join(dirWarning("a"), broken)},
+			wantFail: true,
+		},
+		{
+			name:     "from close, joined with the bare sentinel",
+			sink:     &metadataSink{closeErr: errors.Join(ark.ErrEntryMetadata, broken)},
 			wantFail: true,
 		},
 		{
@@ -121,5 +151,44 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// typeSink restores directories and regular files only and skips every other
+// type, as the documented sample Sink does with its default branch.
+type typeSink struct{ metadataSink }
+
+func (s *typeSink) Receive(ctx context.Context, info ark.FileInfo, r io.Reader) error {
+	if info.Type == ark.FileTypeDirectory || info.Type == ark.FileTypeRegular {
+		return s.metadataSink.Receive(ctx, info, r)
+	}
+	return ark.ErrEntrySkipped
+}
+
+// TestRestoreListsAnEntryOfATypeTheSinkDoesNotKnow: a sink that returns
+// ErrEntrySkipped for a type it does not handle costs that entry, not the
+// restore, so a later release may add a FileType.
+func TestRestoreListsAnEntryOfATypeTheSinkDoesNotKnow(t *testing.T) {
+	ctx := context.Background()
+	repo := openRepo(t, newCountingBackend())
+	entries := []ark.FileInfo{
+		{Path: ".", Type: ark.FileTypeDirectory, Mode: 0o755},
+		{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644, Size: 1},
+		{Path: "p", Type: ark.FileTypeFifo, Mode: 0o644},
+	}
+	snap, err := repo.Backup(ctx, entrySource{opened: new(int), entries: entries})
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	res, err := repo.Restore(ctx, snap.ID, &typeSink{})
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if len(res.Skipped) != 1 || !errors.Is(res.Skipped[0], ark.ErrEntrySkipped) ||
+		!strings.Contains(res.Skipped[0].Error(), "p") {
+		t.Errorf("Skipped = %v, want the fifo p", res.Skipped)
+	}
+	if res.FilesRestored != 1 {
+		t.Errorf("FilesRestored = %d, want the one file", res.FilesRestored)
 	}
 }

@@ -38,10 +38,10 @@ import (
 //	trees      Restore and Verify fail with ErrCorruptTree, Check lists the
 //	           snapshot under Errors
 //	dataindex  the object is skipped, so its chunks are missing: Restore
-//	           fails with ErrNotFound, Verify lists the chunk in MissingChunks
+//	           fails with ErrMissingChunk, Verify lists the chunk in MissingChunks
 //	           with OK false, Check lists it under Errors
 //	treeindex  the object is skipped, so its tree nodes are missing: Restore
-//	           and Verify fail with ErrNotFound, Check lists the snapshot
+//	           and Verify fail with ErrMissingTree, Check lists the snapshot
 //	           under Errors
 //	snapshots  Snapshots, Restore and Verify fail with ErrCorruptManifest,
 //	           Check lists the snapshot under Errors
@@ -573,7 +573,7 @@ var tamperNamespaces = []tamperNamespace{
 func missingChunk(t *testing.T, f *tamperFixture, _ string) {
 	t.Helper()
 	chunk := ark.ObjectName(f.repo, []byte(victimContent))
-	assertRestoreFails(t, f, ark.ErrNotFound)
+	assertRestoreFails(t, f, ark.ErrMissingChunk)
 	res, err := f.repo.Verify(context.Background(), f.victim.ID)
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
@@ -587,8 +587,8 @@ func missingChunk(t *testing.T, f *tamperFixture, _ string) {
 // missingTree is missingChunk for the root tree node of the victim snapshot.
 func missingTree(t *testing.T, f *tamperFixture, _ string) {
 	t.Helper()
-	assertRestoreFails(t, f, ark.ErrNotFound)
-	assertVerifyFails(t, f, ark.ErrNotFound)
+	assertRestoreFails(t, f, ark.ErrMissingTree)
+	assertVerifyFails(t, f, ark.ErrMissingTree)
 	assertCheckError(t, f, string(f.victim.ID))
 }
 

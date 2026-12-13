@@ -48,8 +48,8 @@ func TestVerifyingStoreRecomputesTheName(t *testing.T) {
 				t.Errorf("%s: second putNamed stored %d bytes, want 0: %v", typ, size, err)
 			}
 		}
-		if _, err := s.Get(ctx, name); !errors.Is(err, ErrNotFound) {
-			t.Errorf("%s: Get before the index lists the object returned %v, want ErrNotFound", typ, err)
+		if _, err := s.Get(ctx, name); !errors.Is(err, s.space.missingErr) {
+			t.Errorf("%s: Get before the index lists the object returned %v, want %v", typ, err, s.space.missingErr)
 		}
 		if err := session.finish(ctx); err != nil {
 			t.Fatalf("finish: %v", err)
@@ -584,7 +584,7 @@ func TestTreePackWhoseFetchFailedIsFetchedWholeAgain(t *testing.T) {
 }
 
 // TestVerifyDoesNotBlameTheChunkForALostIndexObject: an index object
-// that was listed and is gone fails the load with ErrNotFound, which is no
+// that was listed and is gone fails the load with ErrObjectNotFound, which is no
 // verdict on any chunk.
 func TestVerifyDoesNotBlameTheChunkForALostIndexObject(t *testing.T) {
 	ctx := context.Background()
@@ -604,7 +604,7 @@ func TestVerifyDoesNotBlameTheChunkForALostIndexObject(t *testing.T) {
 	}
 
 	chunks, _ := (&Repository{backend: b, codec: codec, key: key, logger: quietLogger}).stores()
-	b.getErr = fmt.Errorf("%w: the index object", ErrNotFound)
+	b.getErr = fmt.Errorf("%w: the index object", ErrObjectNotFound)
 	result := &VerifyResult{OK: true}
 	blob, _ := parseName(name)
 	refs := map[[sha256.Size]byte]int64{blob: 1}

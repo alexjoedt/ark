@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -51,6 +52,14 @@ func (c *testClock) setStep(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.step = d
+}
+
+// releaseAndWait releases the lock and waits for its keepAlive goroutine:
+// release returns early on an expired lock, and a goroutine that outlives the
+// test reads the interval variables the next test writes.
+func releaseAndWait(ctx context.Context, l *repoLock) {
+	l.release(ctx)
+	<-l.done
 }
 
 // lockRepo opens a repository over a stub backend with a clock the test drives.
@@ -509,7 +518,7 @@ func TestOperationAbortsWhenTheLockCannotBeRefreshed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	b.breakLockWrites()
 	clock.setStep(lockRefreshTimeout)
@@ -576,7 +585,7 @@ func TestRefreshTimeoutRunsFromTheStoredLockObject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	clock.advance(lockRefreshTimeout - acquire)
 
@@ -680,7 +689,7 @@ func TestRefreshAfterALongStopAborts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	clock.advance(lockRefreshTimeout)
 
@@ -706,7 +715,7 @@ func TestResumedHostAbortsBeforeTheNextRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	clock.advance(lockRefreshTimeout)
 
@@ -731,7 +740,7 @@ func TestNoRefreshOnceTheTimeoutPassed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 	first, err := repo.loadLock(ctx, lock.name)
 	if err != nil {
 		t.Fatalf("load lock: %v", err)
@@ -806,7 +815,7 @@ func TestRefreshCountsTheTimeAHostSlept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	// The second refresh starts once the first is stored, so the age runs
 	// from a reading of the clock with a monotonic part.
@@ -825,6 +834,44 @@ func TestRefreshCountsTheTimeAHostSlept(t *testing.T) {
 	select {
 	case <-lockCtx.Done():
 	case <-time.After(2 * time.Second):
+		t.Fatal("the operation runs on after its host slept past the stale age")
+	}
+}
+
+// A refresh reads the clock once. With one reading for the age check and one
+// for the object, a host that slept in between stored the time it slept, which
+// hands a lock others may have broken back to an operation about to abort.
+func TestRefreshReadsTheClockOnce(t *testing.T) {
+	ctx := context.Background()
+	repo, b, clock := lockRepo(t)
+	puts := make(chan struct{}, 1)
+	repo.backend = signalLocks{b, puts}
+	var armed atomic.Bool
+	var armedReadings atomic.Int32
+	repo.clock = func() time.Time {
+		if armed.Load() && armedReadings.Add(1) > 1 {
+			return clock.Now().Add(lockStaleAge)
+		}
+		return clock.Now()
+	}
+
+	restore := lockRefreshInterval
+	lockRefreshInterval = time.Millisecond
+	defer func() { lockRefreshInterval = restore }()
+
+	lockCtx, lock, err := repo.acquire(ctx, false, accessWrite)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer releaseAndWait(ctx, lock)
+
+	// The next reading is the old time, every later one a stale age on.
+	<-puts
+	armed.Store(true)
+
+	select {
+	case <-lockCtx.Done():
+	case <-time.After(5 * time.Second):
 		t.Fatal("the operation runs on after its host slept past the stale age")
 	}
 }

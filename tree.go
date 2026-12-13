@@ -418,9 +418,13 @@ func snapshotRoot(load func(hash string) (*treeNode, error), m *manifest) (root 
 	return node.Entries[0], true, nil
 }
 
-// rootPath is the path the root directory's own entry carries on the way out,
-// to a Sink and to Walk: "." in the form every directory has there.
-const rootPath = "./"
+// rootPath is the path the root directory's own entry carries to a Sink, the
+// name io/fs gives it.
+const rootPath = "."
+
+// walkRootPath is the path Repository.Walk gives the root directory's own
+// entry: "." in the form every directory has there.
+const walkRootPath = "./"
 
 // treeChildren groups entries by their parent directory, "" for the root,
 // and adds the directories a source left out.

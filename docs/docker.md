@@ -57,7 +57,7 @@ ark snapshots --type docker-volume
 
 | Flag | Effect |
 |---|---|
-| `--stop-timeout DURATION` | how long a container gets to stop gracefully before it's killed; default 30s, counted in whole seconds and rounded up |
+| `--stop-timeout DURATION` | how long a container gets to stop gracefully before it's killed; default 30s, counted in whole seconds and rounded up; `0` kills it at once |
 | `--no-stop` | leave the containers running |
 
 Use `--no-stop` only for data that tolerates being copied while it changes. A database usually

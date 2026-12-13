@@ -32,10 +32,14 @@ type openConfig struct {
 // Option configures a Repository at Open time.
 type Option func(*openConfig)
 
-// WithLogger sets the logger for the repository. Without it the repository
-// logs nothing.
+// WithLogger sets the logger for the repository. Without it, or with nil, the
+// repository logs nothing.
 func WithLogger(l *slog.Logger) Option {
-	return func(c *openConfig) { c.logger = l }
+	return func(c *openConfig) {
+		if l != nil {
+			c.logger = l
+		}
+	}
 }
 
 // WithLockWait makes an operation retry a blocked lock for up to d instead of
@@ -79,6 +83,13 @@ func WithConcurrency(n int) Option {
 }
 
 // Repository is the primary entry point for all backup operations.
+//
+// A Repository is safe for concurrent use by several goroutines: operations
+// may run at the same time. Those that take the repository lock exclude each
+// other, and the operations of other processes, as the lock rules say (see
+// WithLockWait). Close must not run while an operation is in flight: call it
+// after every operation has returned. A Repository owns the Backend passed to
+// Open and closes it in Close.
 type Repository struct {
 	backend     Backend
 	codec       *objectCodec
@@ -117,6 +128,9 @@ func (r *Repository) now() time.Time {
 }
 
 // Open opens an existing repository in b.
+//
+// On success the returned Repository owns b: Close closes it, and the caller
+// does not. When Open returns an error the caller still owns b.
 //
 // It reads the config object first and returns ErrNotInitialized when the
 // backend holds none, so Open never creates a repository; use Init for that.
@@ -370,12 +384,12 @@ func (r *Repository) Restore(
 }
 
 // resolveID turns a full snapshot ID or a unique prefix into the full ID,
-// the name the manifest is stored under. It returns ErrNotFound when nothing
+// the name the manifest is stored under. It returns ErrSnapshotNotFound when nothing
 // matches and ErrAmbiguousID, naming the candidates, when more than one does.
 func (r *Repository) resolveID(ctx context.Context, snapshotID SnapshotID) (SnapshotID, error) {
 	id := string(snapshotID)
 	if id == "" {
-		return "", fmt.Errorf("%w: empty snapshot id", ErrNotFound)
+		return "", fmt.Errorf("%w: empty snapshot id", ErrSnapshotNotFound)
 	}
 	// Every id ark writes is lower case; a pasted upper-case one still resolves.
 	// An exact hit costs one Stat; only a prefix needs the full listing.
@@ -397,7 +411,7 @@ func (r *Repository) resolveID(ctx context.Context, snapshotID SnapshotID) (Snap
 
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("%w: %s", ErrNotFound, id)
+		return "", fmt.Errorf("%w: %s", ErrSnapshotNotFound, id)
 	case 1:
 		return SnapshotID(matches[0]), nil
 	default:
@@ -997,6 +1011,12 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	return result, nil
 }
 
+// WalkOption configures a Walk call. No option exists yet; the parameter is
+// there so one can be added without breaking a caller.
+type WalkOption func(*walkConfig)
+
+type walkConfig struct{}
+
 // Walk calls fn for every entry of a snapshot in tree order, parents before
 // children, without materialising the list. snapshotID is a full snapshot
 // ID or a unique prefix. An error from fn ends the walk and is returned.
@@ -1004,7 +1024,12 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 // Directory paths carry a trailing slash, the way tar names them; every other
 // entry carries the plain path a Source yielded. A snapshot whose source
 // yielded its root directory starts with that entry, under the path "./".
-func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error) error {
+func (r *Repository) Walk(
+	ctx context.Context,
+	snapshotID SnapshotID,
+	fn func(FileInfo) error,
+	opts ...WalkOption,
+) error {
 	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err
@@ -1029,7 +1054,7 @@ func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(Fi
 		return fmt.Errorf("walk: %w", err)
 	}
 	if stored {
-		if err := fn(root.fileInfo(rootPath)); err != nil {
+		if err := fn(root.fileInfo(walkRootPath)); err != nil {
 			return err
 		}
 	}

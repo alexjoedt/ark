@@ -122,24 +122,31 @@ type BlobInfo struct {
 // Handle refuses a name [CheckName] refuses with an error wrapping
 // [ErrInvalidName], List never yields such a name, and a method called with a
 // done ctx returns an error wrapping ctx.Err().
+//
+// A backend that wraps another one forwards [Leftovers] itself, as
+// [InstrumentedBackend] does: Prune and Check find it by a type assertion on
+// the Backend they were given, and nothing unwraps a wrapper.
 type Backend interface {
 	// Put stores r under h atomically: a reader never observes a partial
-	// object. Implementations write to a temporary name in the same
-	// namespace and rename it into place. Put is idempotent, an existing
-	// object is replaced. Put need not make the object durable; Sync does.
-	// Put must not read r after it returns.
+	// object, and a Put that fails or is cut off leaves either the object
+	// it replaced or no object, never a prefix of r. Writing to a temporary
+	// name in the same namespace and renaming it into place is one way to
+	// get that; a store with atomic uploads needs no rename. Put is
+	// idempotent, an existing object is replaced. Put need not make the
+	// object durable; Sync does. Put must not read r after it returns.
 	Put(ctx context.Context, h Handle, r io.Reader) error
 
-	// Get retrieves a reader for the object stored under h.
-	// Callers must close the returned ReadCloser.
+	// Get retrieves a reader for the object stored under h. A missing
+	// object returns an error wrapping [ErrObjectNotFound]. Callers must
+	// close the returned ReadCloser.
 	Get(ctx context.Context, h Handle) (io.ReadCloser, error)
 
 	// GetRange returns exactly length bytes of the object stored under h,
 	// starting at offset, without reading the bytes before offset. A zero
 	// length returns no bytes once the object exists. A range that ends past
 	// the object returns an error wrapping [io.ErrUnexpectedEOF], never a
-	// short result; a missing object returns [ErrNotFound]; a negative offset
-	// or length is an error.
+	// short result; a missing object returns an error wrapping
+	// [ErrObjectNotFound]; a negative offset or length is an error.
 	GetRange(ctx context.Context, h Handle, offset, length int64) ([]byte, error)
 
 	// Exists returns true if the object identified by h is present.
@@ -162,7 +169,8 @@ type Backend interface {
 	// stored size. If fn returns an error, List stops and returns it.
 	List(ctx context.Context, t HandleType, fn func(BlobInfo) error) error
 
-	// Stat returns metadata for the object stored under h.
+	// Stat returns metadata for the object stored under h. A missing
+	// object returns an error wrapping [ErrObjectNotFound].
 	Stat(ctx context.Context, h Handle) (BlobInfo, error)
 
 	// Close releases any resources held by the backend.
@@ -181,7 +189,8 @@ type Leftovers interface {
 	// object. Prune calls it while it holds the exclusive lock, so no Put
 	// of an object other than a lock is in flight; a dry run does not. It
 	// skips the locks namespace, where other processes write their locks
-	// and the caller refreshes its own. A file it may not remove is logged
+	// and the caller refreshes its own; a lock temp a killed process left
+	// there stays, harmless, as a stale lock is ignored by expiry. A file it may not remove is logged
 	// and kept, so one user's leftover in a shared repository does not fail
 	// every prune.
 	RemoveTemp(ctx context.Context) error

@@ -39,7 +39,7 @@ func TestPipeBrokenOnlyByStdStreams(t *testing.T) {
 	}
 
 	f := closedPipe(t)
-	std := stdFile{&f}
+	std := stdFile{f: &f, sticky: true}
 	for range 2 {
 		if _, err := std.Write([]byte("x")); !errors.Is(err, syscall.EPIPE) {
 			t.Fatalf("std stream: %v, want EPIPE", err)
@@ -49,9 +49,16 @@ func TestPipeBrokenOnlyByStdStreams(t *testing.T) {
 		t.Fatalf("broken %v, calls %d, want true and 1", PipeBroken(), calls)
 	}
 
+	if err := StdoutError(); !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("StdoutError = %v, want the EPIPE", err)
+	}
+
 	WatchPipe(nil)
 	if PipeBroken() {
 		t.Fatal("WatchPipe kept the mark of the previous run")
+	}
+	if err := StdoutError(); err != nil {
+		t.Fatalf("WatchPipe kept the error of the previous run: %v", err)
 	}
 }
 

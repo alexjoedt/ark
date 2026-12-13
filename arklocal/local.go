@@ -29,7 +29,8 @@ const tmpPrefix = ".ark-tmp-"
 // Compile-time check that *Backend satisfies ark.Backend.
 var _ ark.Backend = (*Backend)(nil)
 
-// Backend implements ark.Backend backed by a directory tree.
+// Backend implements ark.Backend backed by a directory tree. It is safe for
+// concurrent use, and the [ark.Repository] it is opened in closes it.
 type Backend struct {
 	basePath string
 	root     *os.File // the root directory, open for Sync
@@ -54,9 +55,6 @@ func New(dir string) (*Backend, error) {
 	}
 	return &Backend{basePath: dir, root: root}, nil
 }
-
-// BasePath returns the root directory of the local backend.
-func (b *Backend) BasePath() string { return b.basePath }
 
 // namespace returns the directory holding objects of type t.
 func (b *Backend) namespace(t ark.HandleType) (string, error) {
@@ -191,7 +189,7 @@ func (b *Backend) open(h ark.Handle) (*os.File, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+			return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return nil, fmt.Errorf("arklocal: open %s: %w", h.Name, err)
 	}
@@ -361,7 +359,7 @@ func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) 
 	fi, err := os.Stat(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrNotFound, h.Name)
+			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return ark.BlobInfo{}, fmt.Errorf("arklocal: stat %s: %w", h.Name, err)
 	}

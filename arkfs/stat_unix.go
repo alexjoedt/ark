@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -28,15 +29,32 @@ func fileOwner(fi os.FileInfo) (uid, gid int) {
 // not belong to its stored owner: nobody asked for another one.
 var errNoRoot = errors.New("arkfs: owner not set without root")
 
-// fchown sets the owner of the open file fd when the restore runs as root,
-// that is with the effective uid 0. Without root it makes no chown call, since
-// only root may give a file away, and reports errNoRoot unless the file
-// already has that owner and group, as a file the restoring user stored
-// themself has. A user who holds CAP_CHOWN without uid 0 restores no owners
-// either.
-func fchown(fd, uid, gid int) error {
+// mayChown reports whether a restore may give a file the owner uid and the
+// group gid: root may give any, anybody else a file of their own to their
+// effective or one of their supplementary groups.
+func mayChown(uid, gid int) bool {
 	if os.Geteuid() == 0 {
-		return setOwner(fd, uid, gid)
+		return true
+	}
+	if uid != os.Geteuid() {
+		return false
+	}
+	if gid == os.Getegid() {
+		return true
+	}
+	groups, err := os.Getgroups()
+	return err == nil && slices.Contains(groups, gid)
+}
+
+// fchown sets the owner of the open file fd when the restore may (mayChown).
+// Otherwise, or when the filesystem refuses a chown without root (refused), it
+// reports errNoRoot unless the file already has that owner and group. A user
+// who holds CAP_CHOWN without uid 0 is not tried.
+func fchown(fd, uid, gid int) error {
+	if mayChown(uid, gid) {
+		if err := setOwner(fd, uid, gid); !refused(err) {
+			return err
+		}
 	}
 	var st unix.Stat_t
 	return unowned(unix.Fstat(fd, &st), &st, uid, gid)
@@ -45,11 +63,21 @@ func fchown(fd, uid, gid int) error {
 // fchownat is fchown for name in the directory parent, never through a
 // symlink under that name.
 func fchownat(parent int, name string, uid, gid int) error {
-	if os.Geteuid() == 0 {
-		return unix.Fchownat(parent, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW)
+	if mayChown(uid, gid) {
+		if err := unix.Fchownat(parent, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW); !refused(err) {
+			return err
+		}
 	}
 	var st unix.Stat_t
 	return unowned(unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW), &st, uid, gid)
+}
+
+// refused reports whether err is a chown that a filesystem refused to a user
+// without root, as vfat, exFAT, NFS with root_squash and some FUSE
+// filesystems do. Such a restore stays as quiet as one that never tried.
+func refused(err error) bool {
+	return err != nil && os.Geteuid() != 0 &&
+		(errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP))
 }
 
 // unowned returns errNoRoot unless st, read with the result statErr, shows

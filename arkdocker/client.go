@@ -12,7 +12,8 @@ import (
 )
 
 // Client answers volume and container queries and runs the helper containers
-// behind the volume source and sink. Engine.Client returns the engine's.
+// behind the volume source and sink. Engine.Client returns the engine's. A Client
+// is safe for concurrent use; the caller closes one it made with NewClient.
 type Client struct {
 	cli         *dockerclient.Client
 	logger      *slog.Logger
@@ -25,24 +26,47 @@ type Client struct {
 	stopSlack      time.Duration // stopSlack; tests shorten it
 }
 
+// ClientOption configures a Client.
+type ClientOption func(*Client)
+
+// WithClientHelperImage sets the image the helper containers run, for
+// mirrors. It needs a POSIX sh with rm. Empty keeps DefaultHelperImage.
+func WithClientHelperImage(ref string) ClientOption {
+	return func(c *Client) {
+		if ref != "" {
+			c.helperImage = ref
+		}
+	}
+}
+
+// WithClientLogger sets the logger of the client. Without it, or with nil,
+// the client logs nothing.
+func WithClientLogger(l *slog.Logger) ClientOption {
+	return func(c *Client) {
+		if l != nil {
+			c.logger = l
+		}
+	}
+}
+
 // NewClient connects to the daemon at dockerHost. Empty means DOCKER_HOST
 // and friends, then the default socket. An ssh:// address, given or from
 // DOCKER_HOST, is refused: use unix://, npipe:// or tcp://.
-func NewClient(dockerHost string) (*Client, error) {
+func NewClient(dockerHost string, opts ...ClientOption) (*Client, error) {
 	if err := CheckDockerHost(dockerHost); err != nil {
 		return nil, err
 	}
 	// API version negotiation is on by default, so Docker 20.10 and newer work.
-	opts := []dockerclient.Opt{dockerclient.FromEnv}
+	dopts := []dockerclient.Opt{dockerclient.FromEnv}
 	if dockerHost != "" {
-		opts = append(opts, dockerclient.WithHost(dockerHost))
+		dopts = append(dopts, dockerclient.WithHost(dockerHost))
 	}
 
-	cli, err := dockerclient.New(opts...)
+	cli, err := dockerclient.New(dopts...)
 	if err != nil {
 		return nil, fmt.Errorf("arkdocker: failed to create docker client: %w", err)
 	}
-	return &Client{
+	c := &Client{
 		cli:         cli,
 		logger:      slog.New(slog.DiscardHandler),
 		host:        dockerHost,
@@ -52,7 +76,11 @@ func NewClient(dockerHost string) (*Client, error) {
 		restartTimeout: restartTimeout,
 		restartPoll:    restartPoll,
 		stopSlack:      stopSlack,
-	}, nil
+	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c, nil
 }
 
 // CheckDockerHost refuses an ssh:// address: dockerHost, or DOCKER_HOST when

@@ -40,7 +40,9 @@ import (
 // ~ is the home directory (~user fails) and a relative path is taken relative
 // to dir, the profile's directory, so the profile means the same from any
 // working directory. An empty dir leaves relative paths alone. repo, tagged
-// `ark:"location"`, resolves the same way unless it is a URI (holds "://").
+// `ark:"location"`, fails where [arkuri.Check] does and resolves the same way
+// unless it is a URI (holds "://"). concurrency, tagged `ark:"positive"`,
+// fails below 1 when written.
 func Decode(r io.Reader, v any, dir string) error {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
@@ -125,7 +127,10 @@ func decodeStruct(n *yaml.Node, v reflect.Value, path, dir string) error {
 				}
 				return fieldErrorf(val.Line, p, "%s", strings.TrimPrefix(err.Error(), "yaml: "))
 			}
-			if f.location && f.v.String() != "" && !strings.Contains(f.v.String(), "://") {
+			if f.positive && f.v.Int() <= 0 {
+				return fieldErrorf(val.Line, p, "%d: want 1 or more", f.v.Int())
+			}
+			if f.location && f.v.String() != "" {
 				if err := arkuri.Check(f.v.String()); err != nil {
 					return fieldErrorf(val.Line, p, "%v", err)
 				}
@@ -217,12 +222,13 @@ func joinPath(path, key string) string {
 
 // field is a struct field a yaml key decodes into; raw skips variable
 // expansion (`ark:"raw"`), path resolves the value as a path (`ark:"path"`),
-// location as a path unless it is a URI (`ark:"location"`). conflicts lists
+// location as a path unless it is a URI (`ark:"location"`), positive refuses
+// a written integer below 1 (`ark:"positive"`). conflicts lists
 // the keys of the same mapping it cannot stand beside (`conflicts:"a b"`).
 type field struct {
-	v                   reflect.Value
-	raw, path, location bool
-	conflicts           []string
+	v                             reflect.Value
+	raw, path, location, positive bool
+	conflicts                     []string
 }
 
 // checkConflicts refuses a set key next to a set key it conflicts with,
@@ -323,6 +329,7 @@ func collectFields(v reflect.Value, out map[string]field) error {
 			raw:       hasOption(sf.Tag.Get("ark"), "raw"),
 			path:      hasOption(sf.Tag.Get("ark"), "path"),
 			location:  hasOption(sf.Tag.Get("ark"), "location"),
+			positive:  hasOption(sf.Tag.Get("ark"), "positive"),
 			conflicts: strings.Fields(sf.Tag.Get("conflicts")),
 		}
 	}

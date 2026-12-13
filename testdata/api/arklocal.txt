@@ -1,4 +1,3 @@
-func (*Backend) BasePath() string
 func (*Backend) Close() error
 func (*Backend) Delete(context.Context, ark.Handle) error
 func (*Backend) Exists(context.Context, ark.Handle) (bool, error)

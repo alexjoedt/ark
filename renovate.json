@@ -5,5 +5,16 @@
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "automerge": true
-  }
+  },
+  "packageRules": [
+    {
+      "description": [
+        "v3.15.0 makes `ark --help nosuch` print help and exit 0, ark promises exit 2.",
+        "Lift the cap once cmd/ark keeps that exit code on the newer parser."
+      ],
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/urfave/cli/v3"],
+      "allowedVersions": "<=3.14.0"
+    }
+  ]
 }

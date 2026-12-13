@@ -83,13 +83,21 @@ func snapshotsCommand() *cli.Command {
 			for _, s := range snaps {
 				rows = append(rows, []string{
 					out.ShortID(s.ID), out.TimeLong(s.CreatedAt), s.SourceName, string(s.SourceType), s.Host,
-					out.Bytes(s.Stats.TotalSize), strings.Join(s.Tags, ","),
+					out.Bytes(s.Stats.TotalSize), warnCell(s.Stats.Warnings), strings.Join(s.Tags, ","),
 				})
 			}
-			p.Table([]string{"ID", "TIME", "SOURCE", "TYPE", "HOST", "SIZE", "TAGS"}, rows)
+			p.Table([]string{"ID", "TIME", "SOURCE", "TYPE", "HOST", "SIZE", "WARN", "TAGS"}, rows)
 			return nil
 		},
 	}
+}
+
+// warnCell marks a snapshot whose backup left entries out with their count.
+func warnCell(n int64) string {
+	if n == 0 {
+		return ""
+	}
+	return out.Count(n)
 }
 
 // lastPerSeries keeps the newest n snapshots of every series: source type,
@@ -128,9 +136,9 @@ func lsCommand() *cli.Command {
 				return exitcode.Usagef("usage: ark ls [options] <id> [path]")
 			}
 			id := ark.SnapshotID(cmd.Args().Get(0))
-			prefix := strings.Trim(cmd.Args().Get(1), "/")
-			if prefix != "" {
-				prefix += "/"
+			var prefix string
+			if p := restorePaths([]string{cmd.Args().Get(1)}); len(p) == 1 {
+				prefix = p[0] + "/"
 			}
 
 			repo, err := openRepo(ctx, cmd)
@@ -141,13 +149,16 @@ func lsCommand() *cli.Command {
 
 			p := printer(cmd)
 			long := cmd.Bool("long")
+			found := prefix == ""
 			err = repo.Walk(ctx, id, func(f ark.FileInfo) error {
 				if isRootEntry(f) {
 					return nil
 				}
 				if prefix != "" && !strings.HasPrefix(f.Path, prefix) {
+					found = found || f.Path+"/" == prefix
 					return nil
 				}
+				found = true
 				if p.Mode().JSON {
 					return p.JSONLine(newEntryJSON(f))
 				}
@@ -161,6 +172,9 @@ func lsCommand() *cli.Command {
 			})
 			if err != nil {
 				return fmt.Errorf("ls %s: %w", id, err)
+			}
+			if !found {
+				return fmt.Errorf("ls %s: %w: %q", id, ark.ErrPathNotFound, cmd.Args().Get(1))
 			}
 			return nil
 		},

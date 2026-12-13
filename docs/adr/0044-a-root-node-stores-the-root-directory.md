@@ -32,8 +32,10 @@ of the top-level entries. The manifest key `root` names that node.
 - A source that yields no root is rootless: its manifest keeps `root_tree`, and no reader makes
   up a mode, an owner or a time. `StreamSource` is rootless. `SnapshotFS` keeps showing mode 0755
   and the snapshot time for such a root.
-- A reader hands the root to `Sink.Receive` first, under the path `./`, and `Repository.Walk`
-  yields it first. A restore of some paths does not hand it over. A sink applies it only to a
+- A reader hands the root to `Sink.Receive` first, under the path `.` (amended 2026-12-13, before
+  the tag: it was `./`; `.` is what this decision first said and what io/fs and `Reader.FS` call
+  the root), and `Repository.Walk` yields it first, under `./`, the form every directory has
+  there. A restore of some paths does not hand it over. A sink applies it only to a
   target the restore owns; a directory that was there before keeps its own metadata.
 - `total_dirs` does not count the root.
 - An export writes the root as the directory entry at the data prefix, `data/`, and an import
@@ -59,7 +61,7 @@ without a rule of their own.
 Every reader of a manifest resolves the top-level node through one function, `snapshotRoot`, and
 a manifest that names neither key no longer reads as an empty snapshot.
 
-A sink written before this decision receives an entry `./` it did not expect once a source yields
+A sink written before this decision receives an entry `.` it did not expect once a source yields
 a root. The file and the docker volume source yield their root. The file sink applies it to a
 directory its `Open` made and to no other, `/` included; the docker volume sink, which replaces
 what the volume holds, applies it to every volume, through a directory entry named after the mount

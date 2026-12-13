@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,4 +215,78 @@ func TestBackupChunkErrorSameOnBothPaths(t *testing.T) {
 	if msgs[true] != msgs[false] {
 		t.Errorf("parallel error %q, sequential %q", msgs[true], msgs[false])
 	}
+}
+
+// cancelReader yields n zero bytes, so every chunk it makes is the same, and
+// cancels the backup once cancelAt bytes are read. late counts the bytes read
+// after that.
+type cancelReader struct {
+	left, cancelAt int64
+	read           int64
+	late           *atomic.Int64
+	cancel         context.CancelFunc
+}
+
+func (r *cancelReader) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.left))
+	clear(p[:n])
+	r.left -= int64(n)
+	if r.read >= r.cancelAt {
+		r.late.Add(int64(n))
+	}
+	r.read += int64(n)
+	if r.read >= r.cancelAt {
+		r.cancel()
+	}
+	return n, nil
+}
+
+func (r *cancelReader) Close() error { return nil }
+
+func TestBackupOfDeduplicatedDataStopsPromptlyOnCancel(t *testing.T) {
+	const size, cancelAt = 256 << 20, 2 << 20
+	for _, concurrent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("concurrent=%v", concurrent), func(t *testing.T) {
+			repo := openConcRepo(t, 4)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var late atomic.Int64
+			src := &dedupSource{concurrent: concurrent, open: func() (io.ReadCloser, error) {
+				return &cancelReader{left: size, cancelAt: cancelAt, late: &late, cancel: cancel}, nil
+			}, size: size}
+			_, err := repo.Backup(ctx, src)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Backup error %v, want %v", err, context.Canceled)
+			}
+			if got := late.Load(); got > 4<<20 {
+				t.Errorf("%d bytes read after the cancel, want a bounded number", got)
+			}
+			snaps, err := repo.Snapshots(context.Background(), ark.SnapshotFilter{})
+			if err != nil || len(snaps) != 0 {
+				t.Errorf("Snapshots = %d, %v, want none", len(snaps), err)
+			}
+			if locks, err := repo.Locks(context.Background()); err != nil || len(locks) != 0 {
+				t.Errorf("Locks = %v, %v, want none", locks, err)
+			}
+		})
+	}
+}
+
+type dedupSource struct {
+	concurrent bool
+	size       int64
+	open       func() (io.ReadCloser, error)
+}
+
+func (s *dedupSource) Meta() ark.SourceMeta {
+	return ark.SourceMeta{Name: "dedup", Type: ark.SourceTypeFile}
+}
+
+func (s *dedupSource) ConcurrentOpen() bool { return s.concurrent }
+
+func (s *dedupSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
+	return fn(ark.FileInfo{Path: "zeros", Size: s.size, Mode: 0o644, Type: ark.FileTypeRegular}, s.open)
 }

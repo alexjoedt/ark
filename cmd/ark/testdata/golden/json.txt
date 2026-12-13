@@ -78,6 +78,7 @@ no matches
 {
   "errors": [],
   "snapshots_checked": 2,
+  "unread": [],
   "warnings": []
 }
 --- stderr

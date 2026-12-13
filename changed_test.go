@@ -138,9 +138,12 @@ func TestBackupEntryChanged(t *testing.T) {
 				return []changeEntry{
 					{info: ark.FileInfo{Path: "d", Mode: 0o755, Type: ark.FileTypeDirectory}},
 					v, changeLink("d/l1", "d/victim"), changeLink("l2", "d/victim"),
+					// A backup that keeps no file stores nothing.
+					changeFile("keep", ""),
 				}
 			},
-			wantPaths: []string{"d/"},
+			wantPaths: []string{"d/", "keep"},
+			wantFiles: 1,
 			wantWarn:  []string{"d/victim", "d/l1", "l2"},
 		},
 		{

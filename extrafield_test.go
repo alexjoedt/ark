@@ -90,7 +90,7 @@ func TestAnXattrUnderArkIsAnXattrLikeAnyOther(t *testing.T) {
 	same := func(got, want map[string]map[string]string) bool {
 		return maps.EqualFunc(got, want, maps.Equal[map[string]string])
 	}
-	want := map[string]map[string]string{"./": {"ark/x": "\x01"}, "a": file}
+	want := map[string]map[string]string{".": {"ark/x": "\x01"}, "a": file}
 	if got := restoredXattrs(t, repo, snap.ID); !same(got, want) {
 		t.Errorf("restored xattrs %q, want %q", got, want)
 	}

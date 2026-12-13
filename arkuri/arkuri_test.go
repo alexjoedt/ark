@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arksftp"
 )
@@ -28,8 +30,15 @@ func openLocal(t *testing.T, s, want string) {
 	if !ok {
 		t.Fatalf("Open(%q) returned %T, want *arklocal.Backend", s, b)
 	}
-	if local.BasePath() != want {
-		t.Errorf("BasePath = %q, want %q", local.BasePath(), want)
+	probe := ark.Handle{Type: ark.SnapshotFile, Name: "probe"}
+	if err := os.MkdirAll(filepath.Join(want, probe.Type.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(want, probe.Type.String(), probe.Name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.Stat(t.Context(), probe); err != nil {
+		t.Errorf("Open(%q) is not rooted at %q: %v", s, want, err)
 	}
 }
 
@@ -155,6 +164,9 @@ func TestOpenRejects(t *testing.T) {
 		{"scp form with password", "ark:pw@box:srv", "scp form"},
 		{"scp empty host", ":repo", "scp form"},
 		{"scp ipv6 literal", "[::1]:/srv/ark", "scp form"},
+		{"bad port", "sftp://host:x/srv/ark", "parse repository location"},
+		{"unknown sftp parameter", "sftp://host/srv/ark?identty=/keys/id", `unknown query parameter "identty"`},
+		{"local parameter", "local:///srv/ark?insecure=1", `unknown query parameter "insecure"`},
 	}
 
 	for _, tc := range tests {
@@ -166,6 +178,12 @@ func TestOpenRejects(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error is missing %q:\n%v", tc.want, err)
+			}
+			if !errors.Is(err, ErrInvalidLocation) {
+				t.Errorf("Open(%q) = %v, want ErrInvalidLocation", tc.uri, err)
+			}
+			if err := Check(tc.uri); !errors.Is(err, ErrInvalidLocation) {
+				t.Errorf("Check(%q) = %v, want ErrInvalidLocation", tc.uri, err)
 			}
 		})
 	}

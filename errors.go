@@ -4,12 +4,24 @@ import "errors"
 
 // Sentinel errors returned by Repository methods.
 var (
-	// ErrNotFound is returned when a requested snapshot does not exist.
-	ErrNotFound = errors.New("ark: snapshot not found")
+	// ErrSnapshotNotFound is returned when a requested snapshot does not
+	// exist: no snapshot has the id, or none starts with the prefix.
+	ErrSnapshotNotFound = errors.New("ark: snapshot not found")
+
+	// ErrObjectNotFound is returned by Get, Stat and GetRange of a Backend
+	// for an object that is not stored. A Repository does not return it for
+	// a snapshot or a blob: those are ErrSnapshotNotFound, ErrMissingChunk
+	// and ErrMissingTree.
+	ErrObjectNotFound = errors.New("ark: object not found")
 
 	// ErrAmbiguousID is returned when a snapshot id prefix matches more than
 	// one snapshot. The message names the candidates.
 	ErrAmbiguousID = errors.New("ark: snapshot id prefix is ambiguous")
+
+	// ErrPathNotFound is returned by Restore, before it opens the Sink, when
+	// a path of WithRestorePaths matches no entry of the snapshot. The error
+	// names the path; nothing is restored.
+	ErrPathNotFound = errors.New("ark: path not in snapshot")
 
 	// ErrEmptyPolicy is returned by Forget when the policy keeps nothing and
 	// the filter names no ids, which would remove every matching snapshot.
@@ -43,8 +55,8 @@ var (
 
 	// ErrEntrySkipped is wrapped by a Sink that leaves out an entry without
 	// content it cannot create, such as a device node without the privilege
-	// to make one. Restore goes on and lists the entry in
-	// RestoreResult.Skipped.
+	// to make one, or a FileType it does not know. Restore goes on and lists
+	// the entry in RestoreResult.Skipped.
 	ErrEntrySkipped = errors.New("ark: entry skipped")
 
 	// ErrEntryMetadata is wrapped by a Sink that created an entry, with its
@@ -111,12 +123,13 @@ var (
 	ErrCorruptIndex = errors.New("ark: corrupt index object")
 
 	// ErrMissingChunk is returned by Restore, Export, Prune and the reads of a
-	// Reader when a chunk a snapshot needs is not stored. It matches
-	// ErrNotFound too. Verify lists such a chunk in MissingChunks.
-	ErrMissingChunk error = missingError("ark: missing chunk")
+	// Reader when a chunk a snapshot needs is not stored. It matches neither
+	// ErrSnapshotNotFound nor ErrObjectNotFound. Verify lists such a chunk in
+	// MissingChunks.
+	ErrMissingChunk = errors.New("ark: missing chunk")
 
 	// ErrMissingTree is ErrMissingChunk for a tree object.
-	ErrMissingTree error = missingError("ark: missing tree")
+	ErrMissingTree = errors.New("ark: missing tree")
 
 	// ErrInvalidName is wrapped by CheckName, and so by every backend method
 	// that takes a handle, for a name that cannot be an object name.
@@ -169,12 +182,3 @@ var (
 	ErrNotPasswordProtected = errors.New("ark: repository is not password protected: " +
 		"open it without a password only if you created it that way or removed its password")
 )
-
-// missingError is the error of a blob that is not stored. A read of one
-// wrapped the backend's ErrNotFound before the two had errors of their own,
-// so it still matches that.
-type missingError string
-
-func (e missingError) Error() string { return string(e) }
-
-func (missingError) Is(target error) bool { return target == ErrNotFound }

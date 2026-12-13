@@ -16,8 +16,9 @@
 // such as ./host:path.
 //
 // Non-secret sftp options ride as query parameters: known_hosts, identity and
-// insecure. Secrets never appear in a URI; see [arksftp] for the environment
-// variables that carry them.
+// insecure; any other parameter, and any parameter on local://, is refused.
+// Secrets never appear in a URI; see [arksftp] for the environment variables
+// that carry them.
 package arkuri
 
 import (
@@ -25,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +34,12 @@ import (
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arksftp"
 )
+
+// ErrInvalidLocation matches every error for a location string arkuri cannot
+// use: an empty one, the scp form, an unknown scheme, a malformed URI, a
+// missing host or path, or an unknown or invalid query parameter. [Open] and
+// [Check] return it before any backend is touched.
+var ErrInvalidLocation = errors.New("arkuri: invalid repository location")
 
 // Supported URI schemes.
 const (
@@ -46,45 +54,84 @@ func Open(ctx context.Context, s string) (ark.Backend, error) {
 		return nil, err
 	}
 
-	scheme, u, err := parse(s)
+	loc, err := resolve(s)
 	if err != nil {
 		return nil, err
 	}
-
-	switch scheme {
-	case SchemeLocal:
-		dir, err := localPath(u, s)
-		if err != nil {
-			return nil, err
-		}
-		return arklocal.New(dir)
-	case SchemeSFTP:
-		cfg, err := sftpConfig(u)
-		if err != nil {
-			return nil, err
-		}
-		return arksftp.New(ctx, cfg)
-	default:
-		return nil, unsupportedScheme(scheme)
+	if loc.sftp != nil {
+		return arksftp.New(ctx, *loc.sftp)
 	}
+	return arklocal.New(loc.dir)
 }
 
 // LocalPath returns the directory s names when s is a local repository
 // location, and false for any other scheme or an invalid s.
 func LocalPath(s string) (string, bool) {
-	scheme, u, err := parse(s)
-	if err != nil || scheme != SchemeLocal {
+	loc, err := resolve(s)
+	if err != nil || loc.sftp != nil {
 		return "", false
 	}
-	dir, err := localPath(u, s)
-	return dir, err == nil
+	return loc.dir, true
 }
 
-// Check returns the error Open gives for a location it cannot parse, such as
-// the scp form host:path, without opening anything.
+// Check returns the error Open gives for a location it cannot use, such as
+// the scp form host:path or an unknown query parameter, without opening
+// anything. Every such error matches [ErrInvalidLocation].
 func Check(s string) error {
-	_, _, err := parse(s)
+	_, err := resolve(s)
 	return err
+}
+
+// location is a parsed repository location: a local directory, or an sftp
+// configuration when sftp is set.
+type location struct {
+	dir  string
+	sftp *arksftp.Config
+}
+
+// resolve parses s into the backend it names without touching it.
+func resolve(s string) (location, error) {
+	scheme, u, err := parse(s)
+	if err != nil {
+		return location{}, err
+	}
+	switch scheme {
+	case SchemeLocal:
+		dir, err := localPath(u, s)
+		return location{dir: dir}, err
+	case SchemeSFTP:
+		cfg, err := sftpConfig(u)
+		if err != nil {
+			return location{}, err
+		}
+		return location{sftp: &cfg}, nil
+	default:
+		return location{}, unsupportedScheme(scheme)
+	}
+}
+
+// invalidError is an error for a location arkuri cannot use; it matches its
+// cause and [ErrInvalidLocation].
+type invalidError struct{ err error }
+
+func (e *invalidError) Error() string { return e.err.Error() }
+
+func (e *invalidError) Unwrap() []error { return []error{e.err, ErrInvalidLocation} }
+
+// invalidf formats an error that matches [ErrInvalidLocation]; %w wraps a
+// cause as in [fmt.Errorf].
+func invalidf(format string, args ...any) error {
+	return &invalidError{fmt.Errorf("arkuri: "+format, args...)}
+}
+
+// checkQuery refuses a query parameter outside known.
+func checkQuery(u *url.URL, known ...string) error {
+	for key := range u.Query() {
+		if !slices.Contains(known, key) {
+			return invalidf("%s:// unknown query parameter %q", u.Scheme, key)
+		}
+	}
+	return nil
 }
 
 // parse splits s into a scheme and, for URI forms, the parsed URL. A string
@@ -92,7 +139,7 @@ func Check(s string) error {
 // a nil URL.
 func parse(s string) (string, *url.URL, error) {
 	if s == "" {
-		return "", nil, fmt.Errorf("arkuri: empty repository location, %s", supportedForms())
+		return "", nil, invalidf("empty repository location, %s", supportedForms())
 	}
 	if !hasScheme(s) {
 		if err := schemeWithoutSlashes(s); err != nil {
@@ -107,11 +154,11 @@ func parse(s string) (string, *url.URL, error) {
 		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			err = urlErr.Err
 		}
-		return "", nil, fmt.Errorf("arkuri: parse repository location: %w", err)
+		return "", nil, invalidf("parse repository location: %w", err)
 	}
 	if u.User != nil {
 		if _, ok := u.User.Password(); ok {
-			return "", nil, fmt.Errorf("arkuri: %s://: a password must not appear in the URI, "+
+			return "", nil, invalidf("%s://: a password must not appear in the URI, "+
 				"set %s instead", u.Scheme, arksftp.EnvPassword)
 		}
 	}
@@ -130,10 +177,10 @@ func hasScheme(s string) bool { return strings.Contains(s, "://") }
 // sftp path name different directories.
 func schemeWithoutSlashes(s string) error {
 	if strings.HasPrefix(s, SchemeSFTP+":") || strings.HasPrefix(s, SchemeLocal+":") {
-		return fmt.Errorf("arkuri: not a URI, %s", supportedForms())
+		return invalidf("not a URI, %s", supportedForms())
 	}
 	if host, _, ok := strings.Cut(s, ":"); ok && !strings.Contains(host, "/") {
-		return errors.New("arkuri: the location looks like an scp form, which is not supported: " +
+		return invalidf("the location looks like an scp form, which is not supported: " +
 			"write sftp://[user@]host/path, the path absolute on the server " +
 			"(a local path with a colon needs a slash before it, such as ./name:x)")
 	}
@@ -147,10 +194,13 @@ func localPath(u *url.URL, s string) (string, error) {
 		return s, nil
 	}
 	if u.Host != "" {
-		return "", fmt.Errorf("arkuri: local:// takes no host, write local:///%s", strings.TrimPrefix(u.Path, "/"))
+		return "", invalidf("local:// takes no host, write local:///%s", strings.TrimPrefix(u.Path, "/"))
 	}
 	if u.Path == "" {
-		return "", fmt.Errorf("arkuri: local:// needs a path, %s", supportedForms())
+		return "", invalidf("local:// needs a path, %s", supportedForms())
+	}
+	if err := checkQuery(u); err != nil {
+		return "", err
 	}
 	return u.Path, nil
 }
@@ -160,10 +210,13 @@ func localPath(u *url.URL, s string) (string, error) {
 // resolve.
 func sftpConfig(u *url.URL) (arksftp.Config, error) {
 	if u.Hostname() == "" {
-		return arksftp.Config{}, fmt.Errorf("arkuri: sftp:// needs a host, %s", supportedForms())
+		return arksftp.Config{}, invalidf("sftp:// needs a host, %s", supportedForms())
 	}
 	if u.Path == "" || u.Path == "/" {
-		return arksftp.Config{}, fmt.Errorf("arkuri: sftp:// needs a repository path, %s", supportedForms())
+		return arksftp.Config{}, invalidf("sftp:// needs a repository path, %s", supportedForms())
+	}
+	if err := checkQuery(u, "known_hosts", "identity", "insecure"); err != nil {
+		return arksftp.Config{}, err
 	}
 
 	cfg := arksftp.Config{
@@ -176,7 +229,7 @@ func sftpConfig(u *url.URL) (arksftp.Config, error) {
 	if p := u.Port(); p != "" {
 		port, err := strconv.Atoi(p)
 		if err != nil {
-			return arksftp.Config{}, fmt.Errorf("arkuri: sftp:// port %q: %w", p, err)
+			return arksftp.Config{}, invalidf("sftp:// port %q: %w", p, err)
 		}
 		cfg.Port = port
 	}
@@ -187,7 +240,7 @@ func sftpConfig(u *url.URL) (arksftp.Config, error) {
 	if raw := q.Get("insecure"); raw != "" {
 		insecure, err := strconv.ParseBool(raw)
 		if err != nil {
-			return arksftp.Config{}, fmt.Errorf("arkuri: sftp:// insecure=%q: want 1 or 0", raw)
+			return arksftp.Config{}, invalidf("sftp:// insecure=%q: want 1 or 0, or true or false", raw)
 		}
 		cfg.InsecureIgnoreHostKey = insecure
 	}
@@ -197,7 +250,7 @@ func sftpConfig(u *url.URL) (arksftp.Config, error) {
 
 // unsupportedScheme reports a scheme arkuri does not know.
 func unsupportedScheme(scheme string) error {
-	return fmt.Errorf("arkuri: unsupported scheme %q, %s", scheme, supportedForms())
+	return invalidf("unsupported scheme %q, %s", scheme, supportedForms())
 }
 
 // supportedForms names the accepted spellings, for error messages.

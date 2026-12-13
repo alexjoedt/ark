@@ -341,13 +341,18 @@ func runKillHarness(
 
 // noTempLeft fails t if a temporary file of a Put is left in the local
 // repository at dir after a finished prune, which removes the ones killed
-// children left. A remote repository is not walked.
+// children left. The locks namespace is skipped: prune never removes a lock
+// temp (another process may be writing its lock), and a stale lock is
+// already ignored by expiry. A remote repository is not walked.
 func noTempLeft(t *testing.T, dir, point string) {
 	t.Helper()
 	if strings.Contains(dir, "://") {
 		return
 	}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == ark.LockFile.String() {
+			return filepath.SkipDir
+		}
 		if err == nil && strings.HasPrefix(d.Name(), ".ark-tmp-") {
 			t.Errorf("%s: %s left after prune", point, p)
 		}

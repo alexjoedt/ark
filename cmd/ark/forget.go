@@ -45,13 +45,28 @@ func forgetCommand() *cli.Command {
 			&cli.StringFlag{Name: "keep-yearly", Usage: "keep the newest of `N` years, unlimited for all"},
 			&cli.StringFlag{
 				Name:  "keep-within",
-				Usage: "keep everything younger than `DURATION` in years, months, days and hours, e.g. 30d, 72h, 1y6m",
+				Usage: "keep everything younger than `DURATION` in years, months, days and hours, e.g. 30d, 72h, 1y6m (m is months)",
 			},
-			&cli.StringFlag{Name: "keep-within-hourly", Usage: "keep the newest of every hour within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-daily", Usage: "keep the newest of every day within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-weekly", Usage: "keep the newest of every week within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-monthly", Usage: "keep the newest of every month within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-yearly", Usage: "keep the newest of every year within `DURATION`"},
+			&cli.StringFlag{
+				Name:  "keep-within-hourly",
+				Usage: "keep the newest of every hour within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-daily",
+				Usage: "keep the newest of every day within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-weekly",
+				Usage: "keep the newest of every week within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-monthly",
+				Usage: "keep the newest of every month within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-yearly",
+				Usage: "keep the newest of every year within `DURATION`, m is months",
+			},
 			&listFlag{
 				Name:  "keep-tag",
 				Usage: "keep what carries all of `TAG[,TAG...]`, '' for untagged, repeatable: any list keeps",
@@ -327,6 +342,16 @@ func warnSetAside(p *out.Printer, res *ark.ForgetResult) {
 			"forget keeps it and counts it in no rule, name its id to remove it",
 			out.ShortID(s.ID), timeAndHost(s))
 	}
+	// A kept snapshot whose backup warned may lack entries and counts in the
+	// rules like any other, so the plan names it. The stored count also holds
+	// a parent the backup did not use, which leaves the snapshot complete.
+	for _, s := range res.Keep {
+		if s.Stats.Warnings > 0 {
+			p.Warnf("snapshot %s (%s) is kept and carries %s from its backup: "+
+				"entries left out or cut short, or a parent not used",
+				out.ShortID(s.ID), timeAndHost(s), out.Warnings(s.Stats.Warnings))
+		}
+	}
 }
 
 func printForget(cmd *cli.Command, res *ark.ForgetResult) error {
@@ -353,6 +378,10 @@ func printRemoveLines(p *out.Printer, verb string, snaps []*ark.Snapshot) {
 			p.Linef("%s %s (unread manifest)", verb, p.Name(string(s.ID)))
 			continue
 		}
-		p.Linef("%s %s %s (%s)", verb, p.Name(string(s.ID)), out.Time(s.CreatedAt), p.Name(s.SourceName))
+		note := ""
+		if s.Stats.Warnings > 0 {
+			note = ", " + out.Warnings(s.Stats.Warnings)
+		}
+		p.Linef("%s %s %s (%s%s)", verb, p.Name(string(s.ID)), out.Time(s.CreatedAt), p.Name(s.SourceName), note)
 	}
 }

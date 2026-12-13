@@ -16,7 +16,7 @@ go install github.com/alexjoedt/ark/cmd/ark@latest
 `ark version` and `ark --version` print the same line:
 
 ```
-ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+ark v1.1.0 (go1.27.5, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
 ```
 
 `ark version --json` prints `version`, `commit`, `date`, `go` and `format`, the repository format
@@ -48,6 +48,9 @@ password. `ark docker volumes` opens a repository only when one is configured.
 - The path after the host is absolute on the server. `sftp://host/srv/ark` is `/srv/ark`, not a
   path below the login directory.
 - The scp forms `host:path`, `user@host:path`, and `sftp:host:/path` are rejected.
+- A location ark can't use, such as an unknown scheme, `sftp://` without a host, or a query
+  parameter that isn't in the table below, exits 2 before anything is opened. `local://` takes no
+  query parameters.
 - A colon before the first `/` makes a location remote. A local path that contains a colon needs
   a slash in front of it: `./host:path` or `/srv/a:b`.
 
@@ -59,7 +62,7 @@ Options that aren't secret go into the URI as query parameters:
 |---|---|---|
 | `known_hosts=FILE` | the file the host key is checked against | `~/.ssh/known_hosts` |
 | `identity=FILE` | the private key file | see below |
-| `insecure=1` | skip the host key check | off |
+| `insecure=1` | skip the host key check; `1`, `t`, `T`, `true`, `TRUE`, and `True` turn it on, `0`, `f`, `F`, `false`, `FALSE`, and `False` off | off |
 
 A user, port, or identity that the URI leaves out comes from the host's entry in `~/.ssh/config`,
 then from `/etc/ssh/ssh_config`. ark reads `User`, `Port`, `IdentityFile`, and `HostName` there; a
@@ -129,10 +132,28 @@ are the same.
 | `--verbose`, `-v` | debug logs and progress per file |
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
 | `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
-| `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0 |
-| `--concurrency N` | the most repository operations at a time; default twice the CPU count |
+| `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0; a negative value exits 2; `m` is minutes, see [Durations](#durations) |
+| `--concurrency N` | the most repository operations at a time, at least 1; default twice the CPU count |
 
 ### Env file
+
+An env file holds one entry per line:
+
+- `KEY=VALUE`, with `KEY` made of letters, digits and `_` and not starting with a digit, and
+  `export ` allowed in front of `KEY`
+- Blank lines and lines that start with `#` are ignored. There are no inline comments: a `#` in a
+  value is part of it.
+- Space and tabs around an unquoted value are dropped, and the line may end in CRLF.
+- A value wholly enclosed in `'...'` or `"..."` loses the quotes, and what is inside stays as it
+  is, spaces included. There are no escapes and no values over several lines.
+- `$` is a plain character everywhere: `ARK_PASSWORD=p$HOME` sets the password `p$HOME`, and
+  nothing is expanded.
+- The first `=` ends the name, so a value may hold more of them.
+
+Any other line, such as one without `=`, one with a name that doesn't fit or an unclosed quote,
+exits 2 with the file and the line number, never the value. A key that appears twice exits 2 too.
+A variable that is already set in the environment wins over the file. This syntax is part of the
+promise in [Versioning](../versioning.md): a minor release doesn't change what a valid line sets.
 
 An env file can set `ARK_PASSWORD_COMMAND`, so ark refuses one that someone else could have
 written. A missing file, a file that doesn't parse, and the files below exit 2 before any variable
@@ -140,13 +161,27 @@ is set:
 
 - a file writable by the group or by others
 - a file owned by someone other than you or root
-- an entry with a NUL byte in its value
+- a line with a NUL byte in its value
 
 Under `sudo`, you're root, so the env file must belong to root: a file of the user who ran `sudo`
 is refused. A file on a file system without Unix permissions, such as FAT, exFAT, or SMB, reports
 every file as writable by all and is refused, and so is a file mounted into a container from a host
 user other than the container's. Copy the file to a Unix file system you own instead.
 `/dev/null` and other character devices skip the check.
+
+## Durations
+
+Every flag and profile key that takes a duration is in this table. The unit `m` means months in
+the first group and minutes in the second, so `5m` is five months after `--keep-within` and five
+minutes after `--lock-wait`.
+
+| Flag, profile key | Syntax | Examples |
+|---|---|---|
+| `--keep-within`, `--keep-within-hourly`, `--keep-within-daily`, `--keep-within-weekly`, `--keep-within-monthly`, `--keep-within-yearly`, and the `forget` keys of the same names | whole numbers of `y` (years), `m` (months, up to 11), `d` (days) and `h` (hours), each at most once and in that order; no `s`, no minutes | `30d`, `72h`, `1y6m` |
+| `--lock-wait`, `lock-wait` | a Go duration: numbers with `ns`, `us`, `ms`, `s`, `m` (minutes) and `h`, in any order; `0` waits not at all | `30s`, `5m`, `1h30m` |
+| `--stop-timeout`, `backup.stop-timeout` | a Go duration, as `--lock-wait`, in whole seconds, rounded up | `30s`, `2m` |
+
+`--time` is a time, not a duration: see [Backdated snapshots](commands.md#backdated-snapshots).
 
 ## Environment variables
 
@@ -156,7 +191,7 @@ user other than the container's. Copy the file to a Unix file system you own ins
 | `ARK_PASSWORD` | the password itself |
 | `ARK_PASSWORD_FILE` | a file that holds the password, as `--password-file` |
 | `ARK_PASSWORD_COMMAND` | a shell command that prints the password, as `--password-command` |
-| `ARK_INSECURE_NO_PASSWORD` | `1` for a repository without a password |
+| `ARK_INSECURE_NO_PASSWORD` | `1` for a repository without a password; also `t`, `T`, `true`, `TRUE`, or `True`; `0`, `f`, `F`, `false`, `FALSE`, `False`, or empty for one with a password; anything else exits 2 |
 | `ARK_NEW_PASSWORD` | the new password for `ark key passwd` |
 | `ARK_SFTP_PASSWORD` | the SSH password of an `sftp://` repository |
 | `ARK_SFTP_KEY_PASSPHRASE` | the passphrase of an encrypted SSH key file |
@@ -190,7 +225,8 @@ With `--json`:
   ```
 
 - `ark verify`, `ark check`, and `ark repair index` print their report object instead of an error
-  object, and still exit 5 when it lists damage.
+  object, and still exit 5 when it lists damage. `ark check --read-packs` prints it and exits 1
+  when it lists no damage but a pack it couldn't read.
 - `ark profile list` prints its entries, a broken profile with its `error`. When no profile
   loads, it exits 1 without an error object.
 
@@ -204,17 +240,20 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | Exit code | JSON `code` | Meaning |
 |---|---|---|
 | 0 | | success |
-| 1 | `error` | any other failure |
+| 1 | `error` | any other failure, also a write to stdout that fails, such as to a full device or a closed pipe |
 | 2 | `usage` | usage error, see below |
 | 3 | `locked` | the repository is locked by another process |
-| 4 | `not_found`, `ambiguous_id` | snapshot not found, or an ID prefix matches several |
+| 4 | `not_found`, `ambiguous_id` | snapshot not found, an ID prefix matches several, or a path of `ls` or `restore --path` matches nothing in the snapshot |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
-| 7 | `incomplete` | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran; `restore` or `docker restore` skipped an entry or couldn't set all of its metadata, see below |
+| 7 | | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran; `restore` or `docker restore` skipped an entry or couldn't set all of its metadata, see below |
 
 Exit 2 covers:
 
-- a bad flag or argument
+- a bad flag or argument, also `help` with an unknown command
+- a value out of range: `--concurrency` below 1, a negative `--lock-wait` or `--stop-timeout`, an
+  empty `--tag`, or chunk sizes `init` can't store
+- a repository location ark can't use
 - a bad profile
 - a conflicting password source
 - an empty password from a file, command, or prompt

@@ -68,3 +68,8 @@ that are not JSON, and `TestRepositoryOfAnEarlierBuildIsNamedAsSuch` pins what t
 `TestOpenRejectsUnknownKeyFiles` and `TestFormatPageStatesEveryRefusal` cover versions 1 and 3,
 `TestInitWritesOneKeyFile` the number a writer stores. `docs/format.md` states the number under
 "Key file" and in "What a reader refuses".
+
+Amended 2026-12-13, before the tag: the open question of which tag carries this change is
+settled. `v0.5.0` was the first release to write key file version 2, so "a build before `v1.1.0`"
+is `v0.5.0`, and the builds that write version 1 are `v0.4.1` and earlier plus the retracted
+`v1.0.0` and `v1.0.1`. The message and the pages keep naming `v0.4.1`.

@@ -64,6 +64,17 @@ jobs:
         env:
           CGO_ENABLED: "0"
 
+      # go mod download adds a go.sum line a go.mod requires and the file lacks,
+      # so a bump that left one out shows up as a diff. Renovate cannot tidy
+      # cmd/ark and arkdocker, whose root requirement needs a tag.
+      - name: Check that go.sum holds every required version
+        run: |
+          set -eu
+          for dir in . arkdocker cmd/ark examples; do
+            (cd "$dir" && GOWORK=off go mod download)
+          done
+          git diff --exit-code -- '*.sum'
+
       # The sftp conformance run needs a real server. The authorized key has to
       # exist before sshd starts, which a services: block cannot arrange, so the
       # container runs as a step. Without ARK_SFTP_TEST_URI the run skips, which
@@ -124,6 +135,12 @@ jobs:
         env:
           ARK_KILL_RUNS: "10"
           ARK_FORGET_RUNS: "10000"
+
+      # The race detector over the short suite: the long tests (kill harness,
+      # concurrent writers) already ran in Test. About 5 min on the root module.
+      - name: Test with the race detector
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -race -short github.com/alexjoedt/ark/...
 
       # The packages that define the format as a 32-bit build, where int has
       # 32 bits: a stored number must read there as it does here. The kernel

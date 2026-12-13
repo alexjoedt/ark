@@ -72,7 +72,7 @@ func TestRoundTripPerNamespace(t *testing.T) {
 		}
 
 		// Every type lands in the directory named by its namespace.
-		ns := filepath.Join(b.BasePath(), h.Type.String())
+		ns := filepath.Join(b.basePath, h.Type.String())
 		if _, err := os.Stat(ns); err != nil {
 			t.Errorf("namespace dir %s: %v", ns, err)
 		}
@@ -82,7 +82,7 @@ func TestRoundTripPerNamespace(t *testing.T) {
 	for _, p := range []string{
 		"datapacks/ab/abcdef0123456789", "treepacks/00/0011223344556677", "dataindex/abcdef0123456789",
 	} {
-		if _, err := os.Stat(filepath.Join(b.BasePath(), filepath.FromSlash(p))); err != nil {
+		if _, err := os.Stat(filepath.Join(b.basePath, filepath.FromSlash(p))); err != nil {
 			t.Errorf("expected object at %s: %v", p, err)
 		}
 	}
@@ -125,7 +125,7 @@ func TestPutIsIdempotentAndAtomic(t *testing.T) {
 	if len(names) != 1 || names[0] != "s1" {
 		t.Errorf("List after failed Put = %v, want [s1]", names)
 	}
-	entries, _ := os.ReadDir(filepath.Join(b.BasePath(), "snapshots"))
+	entries, _ := os.ReadDir(filepath.Join(b.basePath, "snapshots"))
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), tmpPrefix) {
 			t.Errorf("temp file left behind: %s", e.Name())
@@ -176,8 +176,8 @@ func TestListReportsSizesAndDelete(t *testing.T) {
 	if err := b.Delete(ctx, h); err != nil {
 		t.Errorf("Delete of a missing object: %v", err)
 	}
-	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrNotFound) {
-		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
+	if _, err := b.Get(ctx, h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Errorf("Get after Delete = %v, want ErrObjectNotFound", err)
 	}
 }
 
@@ -192,9 +192,9 @@ func TestListFailsWhenAShardVanishesMidWalk(t *testing.T) {
 			t.Fatalf("Put %s: %v", name, err)
 		}
 	}
-	ns := filepath.Join(b.BasePath(), ark.DataPackFile.String())
+	ns := filepath.Join(b.basePath, ark.DataPackFile.String())
 	err := b.List(ctx, ark.DataPackFile, func(ark.BlobInfo) error {
-		return os.Rename(filepath.Join(ns, "bb"), filepath.Join(b.BasePath(), "moved"))
+		return os.Rename(filepath.Join(ns, "bb"), filepath.Join(b.basePath, "moved"))
 	})
 	if err == nil {
 		t.Fatal("List after a shard vanished mid-walk = nil, want an error")
@@ -219,8 +219,8 @@ func TestPutAndDeleteNeverSync(t *testing.T) {
 	orig := syncFS
 	t.Cleanup(func() { syncFS = orig })
 	syncFS = func(root *os.File) error {
-		if root.Name() != b.BasePath() {
-			t.Errorf("syncFS on %s, want the root %s", root.Name(), b.BasePath())
+		if root.Name() != b.basePath {
+			t.Errorf("syncFS on %s, want the root %s", root.Name(), b.basePath)
 		}
 		calls++
 		return nil
@@ -266,9 +266,9 @@ func TestListSkipsNamesCheckNameRefuses(t *testing.T) {
 		}
 	}
 	for _, p := range []string{
-		filepath.Join(b.BasePath(), "locks", ".DS_Store"),
-		filepath.Join(b.BasePath(), "datapacks", ".DS_Store"),
-		filepath.Join(b.BasePath(), "datapacks", "aa", "._aa01"),
+		filepath.Join(b.basePath, "locks", ".DS_Store"),
+		filepath.Join(b.basePath, "datapacks", ".DS_Store"),
+		filepath.Join(b.basePath, "datapacks", "aa", "._aa01"),
 	} {
 		if err := os.WriteFile(p, []byte("junk"), 0o600); err != nil {
 			t.Fatal(err)

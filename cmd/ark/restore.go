@@ -153,15 +153,48 @@ func cacheSize(s string) (int64, error) {
 }
 
 // restorePaths trims the slashes a shell completion leaves on --path so the
-// prefixes match the snapshot's own paths. Empty entries are dropped.
+// prefixes match the snapshot's own paths. Empty entries and ".", the
+// root, are dropped, as the library does.
 func restorePaths(paths []string) []string {
 	kept := make([]string, 0, len(paths))
 	for _, s := range paths {
-		if s = strings.Trim(strings.TrimPrefix(s, "./"), "/"); s != "" {
+		if s = strings.Trim(strings.TrimPrefix(s, "./"), "/"); s != "" && s != "." {
 			kept = append(kept, s)
 		}
 	}
 	return kept
+}
+
+// pathsExist returns an error wrapping ark.ErrPathNotFound for the first of
+// paths, as restorePaths left them, that matches no entry of the snapshot: the
+// check Restore makes before it opens a sink, for a dry run that has none.
+func pathsExist(ctx context.Context, repo *ark.Repository, id ark.SnapshotID, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	missing := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		missing[p] = true
+	}
+	err := repo.Walk(ctx, id, func(f ark.FileInfo) error {
+		name := strings.TrimSuffix(f.Path, "/")
+		delete(missing, name)
+		for p := range missing {
+			if strings.HasPrefix(name, p+"/") {
+				delete(missing, p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("restore %s: %w", id, err)
+	}
+	for _, p := range paths {
+		if missing[p] {
+			return fmt.Errorf("restore %s: %w: %q", id, ark.ErrPathNotFound, p)
+		}
+	}
+	return nil
 }
 
 // dryRunRestore lists the entries a restore would write, one per line, with
@@ -173,6 +206,9 @@ func dryRunRestore(
 	id ark.SnapshotID,
 	prefixes []string,
 ) error {
+	if err := pathsExist(ctx, repo, id, prefixes); err != nil {
+		return err
+	}
 	keep := func(path string) bool {
 		if len(prefixes) == 0 {
 			return true

@@ -1,3 +1,4 @@
-func RunBackendTests(*testing.T, func(*testing.T) ark.Backend)
-func RunSourceSinkTests(*testing.T, ark.SourceType, func(*testing.T, string) ark.Source, func(*testing.T) (ark.Sink, string))
-func RunStreamTests(*testing.T, func(string, io.Reader) ark.Source, func(io.Writer) ark.Sink)
+func RunBackendTests(*testing.T, func(*testing.T) ark.Backend, ...Option)
+func RunSourceSinkTests(*testing.T, ark.SourceType, func(*testing.T, string) ark.Source, func(*testing.T) (ark.Sink, string), ...Option)
+func RunStreamTests(*testing.T, func(string, io.Reader) ark.Source, func(io.Writer) ark.Sink, ...Option)
+type Option func(*options)

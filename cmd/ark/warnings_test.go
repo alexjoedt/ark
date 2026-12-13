@@ -123,10 +123,16 @@ func (changedSource) Walk(_ context.Context, fn ark.WalkFunc) error {
 	if err := fn(ark.FileInfo{Path: "sock", Type: ark.FileTypeUnsupported}, nil); err != nil {
 		return err
 	}
-	return fn(ark.FileInfo{Path: "a.txt", Size: 4, Mode: 0o644, Type: ark.FileTypeRegular},
+	err := fn(ark.FileInfo{Path: "a.txt", Size: 4, Mode: 0o644, Type: ark.FileTypeRegular},
 		func() (io.ReadCloser, error) {
 			return nil, fmt.Errorf("a.txt swapped: %w", ark.ErrEntryChanged)
 		})
+	if err != nil {
+		return err
+	}
+	// A backup that kept no entry stores nothing.
+	return fn(ark.FileInfo{Path: "b.txt", Size: 1, Mode: 0o644, Type: ark.FileTypeRegular},
+		func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("b")), nil })
 }
 
 func TestInspectShowsTheWarningCount(t *testing.T) {
@@ -309,6 +315,82 @@ func TestBackupSkipsUnreadableEntries(t *testing.T) {
 	if code, stdout, _ := runCaptureAll(t, "--json", "-r", repo, "snapshots"); code != 0 ||
 		strings.Count(stdout, `"id"`) != 2 {
 		t.Errorf("snapshots: exit %d, stdout %q, want the two snapshots from before", code, stdout)
+	}
+}
+
+// TestHollowBackupKeepsTheGoodSnapshot: a backup whose every directory turned
+// unreadable stores nothing and exits 1, so forget --keep-last 1 --prune keeps
+// the good snapshot and its data. One that read a file beside the locked
+// directories is stored with its warnings, which snapshots marks and the plan
+// of forget names for the kept snapshot.
+func TestHollowBackupKeepsTheGoodSnapshot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists a mode-000 directory")
+	}
+	repo := initRepo(t)
+	src := t.TempDir()
+	for _, dir := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(src, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, dir, "f"), []byte(dir), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, good, stderr := runCaptureAll(t, "-q", "--json", "-r", repo, "backup", src)
+	if code != 0 {
+		t.Fatalf("backup: exit %d, %s", code, stderr)
+	}
+	var snap struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(good), &snap); err != nil {
+		t.Fatalf("backup --json: %q: %v", good, err)
+	}
+	for _, dir := range []string{"a", "b"} {
+		if err := os.Chmod(filepath.Join(src, dir), 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(src, dir), 0o700) })
+	}
+
+	code, stdout, stderr := runCaptureAll(t, "-r", repo, "backup", src)
+	if code != 1 || !strings.Contains(stderr, "nothing is stored") {
+		t.Errorf("hollow backup: exit %d, stdout %q, stderr %q; want exit 1, nothing stored", code, stdout, stderr)
+	}
+	if code, out := runCapture(t, "-q", "-r", repo, "forget", "--keep-last", "1", "--prune", "--yes"); code != 0 {
+		t.Fatalf("forget: exit %d, %s", code, out)
+	}
+	code, stdout, _ = runCaptureAll(t, "--json", "-r", repo, "snapshots")
+	var left []struct {
+		ID string `json:"id"`
+	}
+	err := json.Unmarshal([]byte(stdout), &left)
+	if code != 0 || err != nil || len(left) != 1 || left[0].ID != snap.ID {
+		t.Fatalf("snapshots: exit %d, %q, %v; want only %s", code, stdout, err, snap.ID)
+	}
+	if code, out := runCapture(t, "-q", "-r", repo, "verify", snap.ID); code != 0 {
+		t.Errorf("verify of the good snapshot: exit %d, %s", code, out)
+	}
+
+	if err := os.WriteFile(filepath.Join(src, "top"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCaptureAll(t, "-q", "-r", repo, "backup", src); code != exitcode.Incomplete {
+		t.Fatalf("backup beside locked directories: exit %d, %s; want 7", code, stderr)
+	}
+	code, stdout, _ = runCaptureAll(t, "-r", repo, "snapshots")
+	lines := strings.Split(stdout, "\n")
+	col := strings.Index(lines[0], "WARN")
+	cell := func(line string) string { return strings.TrimSpace(line[col : col+len("WARN")]) }
+	if code != 0 || len(lines) != 4 || col < 0 || cell(lines[1]) != "2" || cell(lines[2]) != "" {
+		t.Errorf("snapshots: exit %d, %q; want a WARN column marking the newest snapshot with 2", code, stdout)
+	}
+	code, stdout, stderr = runCaptureAll(t, "-r", repo, "forget", "--keep-last", "1", "--dry-run")
+	if code != 0 || !strings.Contains(stderr, "is kept and carries 2 warnings") ||
+		!strings.Contains(stdout, "would remove "+snap.ID) {
+		t.Errorf("forget --dry-run: exit %d, stdout %q, stderr %q; want the kept snapshot with warnings named",
+			code, stdout, stderr)
 	}
 }
 

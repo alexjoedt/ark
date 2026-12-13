@@ -149,9 +149,13 @@ func (r *Repository) runExport(ctx context.Context, snapshotID SnapshotID, w io.
 	err = streamSnapshot(ctx, trees, fetcher, m, pathFilter{}, func(entry openEntry) error {
 		fe := entry.fe
 		files++
-		header := &tar.Header{
+		name := exportDataPrefix + fe.Path
+		if fe.Path == rootPath {
 			// The root's own entry is the directory at the data prefix.
-			Name:       exportDataPrefix + strings.TrimPrefix(fe.Path, rootPath),
+			name = exportDataPrefix
+		}
+		header := &tar.Header{
+			Name:       name,
 			Mode:       int64(UnixMode(fe.Mode)),
 			Uid:        fe.UID,
 			Gid:        fe.GID,

@@ -67,7 +67,7 @@ func (*Repository) ID() string
 func (*Repository) Import(context.Context, io.Reader, ...ImportOption) (*Snapshot, error)
 func (*Repository) Info(context.Context, ...InfoOption) (*RepositoryInfo, error)
 func (*Repository) Locks(context.Context) ([]LockInfo, error)
-func (*Repository) OpenReader(context.Context) (*Reader, error)
+func (*Repository) OpenReader(context.Context, ...ReaderOption) (*Reader, error)
 func (*Repository) Prune(context.Context, ...PruneOption) (*PruneResult, error)
 func (*Repository) RebuildIndex(context.Context, ...RebuildIndexOption) (*RebuildIndexResult, error)
 func (*Repository) Restore(context.Context, SnapshotID, Sink, ...RestoreOption) (*RestoreResult, error)
@@ -75,7 +75,7 @@ func (*Repository) Snapshot(context.Context, SnapshotID) (*Snapshot, error)
 func (*Repository) Snapshots(context.Context, SnapshotFilter) ([]*Snapshot, error)
 func (*Repository) Unlock(context.Context, ...UnlockOption) (int64, error)
 func (*Repository) Verify(context.Context, SnapshotID, ...VerifyOption) (*VerifyResult, error)
-func (*Repository) Walk(context.Context, SnapshotID, func(FileInfo) error) error
+func (*Repository) Walk(context.Context, SnapshotID, func(FileInfo) error, ...WalkOption) error
 func (*SnapshotFS) Lstat(string) (fs.FileInfo, error)
 func (*SnapshotFS) Open(string) (fs.File, error)
 func (*SnapshotFS) ReadDir(string) ([]fs.DirEntry, error)
@@ -166,6 +166,7 @@ type CheckOption func(*checkConfig)
 type CheckResult struct
 type CheckResult struct, Errors []string
 type CheckResult struct, SnapshotsChecked int64
+type CheckResult struct, Unread []string
 type CheckResult struct, Warnings []string
 type ChunkerConfig struct
 type ChunkerConfig struct, Avg int64
@@ -267,6 +268,7 @@ type PruneResult struct, BytesUnused int64
 type PruneResult struct, DryRun bool
 type PruneResult struct, PacksDeleted int64
 type Reader struct
+type ReaderOption func(*readerConfig)
 type RebuildIndexOption func(*rebuildIndexConfig)
 type RebuildIndexResult struct
 type RebuildIndexResult struct, BlobsIndexed int64
@@ -361,6 +363,7 @@ type VerifyResult struct, MissingChunks []string
 type VerifyResult struct, OK bool
 type VerifyResult struct, SnapshotID SnapshotID
 type WalkFunc func(FileInfo, func() (io.ReadCloser, error)) error
+type WalkOption func(*walkConfig)
 type Within struct
 type Within struct, Days int
 type Within struct, Hours int
@@ -383,13 +386,15 @@ var ErrInvalidLabel = errors.New("ark: invalid label")
 var ErrInvalidName = errors.New("ark: invalid object name")
 var ErrInvalidPolicy = errors.New("ark: invalid forget policy")
 var ErrInvalidTime = errors.New("ark: invalid snapshot time")
-var ErrMissingChunk error
-var ErrMissingTree error
+var ErrMissingChunk = errors.New("ark: missing chunk")
+var ErrMissingTree = errors.New("ark: missing tree")
 var ErrNoSnapshotKept = errors.New("ark: forget policy keeps no snapshot of a series")
-var ErrNotFound = errors.New("ark: snapshot not found")
 var ErrNotInitialized = errors.New("ark: repository is not initialized")
 var ErrNotPasswordProtected = errors.New("ark: repository is not password protected: " + "open it without a password only if you created it that way or removed its password")
+var ErrObjectNotFound = errors.New("ark: object not found")
 var ErrPasswordRequired = errors.New("ark: repository is password protected")
+var ErrPathNotFound = errors.New("ark: path not in snapshot")
 var ErrRepoLocked = errors.New("ark: repository is locked by another operation")
+var ErrSnapshotNotFound = errors.New("ark: snapshot not found")
 var ErrUnsupportedFormat = errors.New("ark: unsupported repository format")
 var ErrWrongPassword = errors.New("ark: wrong password or no key file matches")
