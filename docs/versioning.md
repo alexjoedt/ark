@@ -40,6 +40,9 @@ names a clause of the documented contract. Subtest names aren't promised.
 
 Struct literals of ark types should be keyed, because a minor release may add fields.
 
+What changed between `v0.5.0` and `v1.1.0`, and what to write instead, is in
+[Upgrading from v0.5.0](upgrading.md).
+
 ## Repository format
 
 Repository format version 1 is frozen since `v0.5.0`, the first release that writes it. See

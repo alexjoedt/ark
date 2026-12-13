@@ -67,6 +67,7 @@ export default defineConfig({
           { text: 'Test vectors', link: '/format/vectors' },
           { text: 'Security', link: '/SECURITY' },
           { text: 'Versioning', link: '/versioning' },
+          { text: 'Upgrading from v0.5.0', link: '/upgrading' },
         ],
       },
     ],

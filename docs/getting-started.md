@@ -30,6 +30,10 @@ The line is the version with a leading `v`, the Go version of the build, the bui
 time for a build from a checkout) and the commit. A build from a checkout without a tag prints `(devel)` or a pseudo-version, and
 `unknown` where nothing is known.
 
+The release notes of every version are on
+[GitHub releases](https://github.com/alexjoedt/ark/releases). Coming from `v0.5.0`, read
+[Upgrading from v0.5.0](upgrading.md) first.
+
 ## Choose a repository and a password
 
 A repository is the directory that holds your backups. ark has no default location, so tell it

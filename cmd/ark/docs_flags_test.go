@@ -27,6 +27,10 @@ var docFlagAllowed = []struct{ file, flag, line, reason string }{
 	{"docs/cli/profiles.md", "now", "`systemctl --user enable --now", "systemctl flag in the timer example"},
 	{"docs/docker.md", "rm", "`docker run --rm`", "docker flag of a container ark cannot start again"},
 	{"docs/library/sources-and-sinks.md", "rm", "`docker run --rm`", "docker flag, as in docs/docker.md"},
+	{"docs/upgrading.md", "docker-socket", "| `ark --docker-socket` |", "removed flag of v0.5.0"},
+	{"docs/upgrading.md", "volume", "| `ark snapshots --volume`, `ark forget --volume` |", "removed flag of v0.5.0"},
+	{"docs/upgrading.md", "until", "| `ark forget --until` |", "removed flag of v0.5.0"},
+	{"docs/upgrading.md", "to", "| `ark restore --to` |", "removed flag of v0.5.0"},
 }
 
 // TestDocumentedFlagsExist fails on every --flag in README.md and docs/
