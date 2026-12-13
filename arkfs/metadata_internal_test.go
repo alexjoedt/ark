@@ -215,6 +215,23 @@ func TestSinkReportsAFailedChownAsRoot(t *testing.T) {
 	}
 }
 
+// TestSinkStaysQuietWhenAFilesystemRefusesAChownWithoutRoot: vfat, NFS with
+// root_squash and some FUSE filesystems refuse an allowed chown with EPERM;
+// without root that is no warning, as when no chown was tried.
+func TestSinkStaysQuietWhenAFilesystemRefusesAChownWithoutRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("as root a refused chown is reported")
+	}
+	for _, errno := range []error{unix.EPERM, unix.ENOTSUP} {
+		fail(t, &setOwner, func(int, int, int) error { return errno })
+		got := receiveReporting(t, t.TempDir(), ark.FileInfo{Path: "f", Type: ark.FileTypeRegular,
+			Mode: os.ModeSetgid | 0o755, UID: os.Getuid(), GID: os.Getegid(), Size: 7})
+		if len(got) != 0 {
+			t.Errorf("%v: reported %v, want nothing", errno, got)
+		}
+	}
+}
+
 // TestUnsetNamesTheSetuidBitsAFailedChownCost: as root a failed chown drops
 // setuid and setgid, and the report says so; without root it says nothing.
 func TestUnsetNamesTheSetuidBitsAFailedChownCost(t *testing.T) {

@@ -47,12 +47,14 @@ func mayChown(uid, gid int) bool {
 }
 
 // fchown sets the owner of the open file fd when the restore may (mayChown).
-// Otherwise it makes no chown call and reports errNoRoot unless the file
-// already has that owner and group. A user who holds CAP_CHOWN without uid 0
-// is not tried.
+// Otherwise, or when the filesystem refuses a chown without root (refused), it
+// reports errNoRoot unless the file already has that owner and group. A user
+// who holds CAP_CHOWN without uid 0 is not tried.
 func fchown(fd, uid, gid int) error {
 	if mayChown(uid, gid) {
-		return setOwner(fd, uid, gid)
+		if err := setOwner(fd, uid, gid); !refused(err) {
+			return err
+		}
 	}
 	var st unix.Stat_t
 	return unowned(unix.Fstat(fd, &st), &st, uid, gid)
@@ -62,10 +64,20 @@ func fchown(fd, uid, gid int) error {
 // symlink under that name.
 func fchownat(parent int, name string, uid, gid int) error {
 	if mayChown(uid, gid) {
-		return unix.Fchownat(parent, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW)
+		if err := unix.Fchownat(parent, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW); !refused(err) {
+			return err
+		}
 	}
 	var st unix.Stat_t
 	return unowned(unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW), &st, uid, gid)
+}
+
+// refused reports whether err is a chown that a filesystem refused to a user
+// without root, as vfat, exFAT, NFS with root_squash and some FUSE
+// filesystems do. Such a restore stays as quiet as one that never tried.
+func refused(err error) bool {
+	return err != nil && os.Geteuid() != 0 &&
+		(errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP))
 }
 
 // unowned returns errNoRoot unless st, read with the result statErr, shows

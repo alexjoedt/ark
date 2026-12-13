@@ -211,8 +211,9 @@ Owners need root, with one exception. As root, every entry gets its stored owner
 Without root, that is with an effective user ID other than 0, an entry gets its stored owner and
 group only when the stored user ID is the effective user ID of the user who runs the restore and
 the stored group is their effective group or one of their supplementary groups; a chown that then
-fails is a warning, as for the other metadata. Every other entry belongs to the user who runs the
-restore with the group it was created with: one line on stderr says
+fails is a warning, as for the other metadata, unless the filesystem refuses it (`EPERM` or
+`ENOTSUP`, as vfat, exFAT and NFS with root_squash do), which counts as not set. Every other entry
+belongs to the user who runs the restore with the group it was created with: one line on stderr says
 `owners were not set: only root can set them`, and the exit code stays 0. `--quiet` hides the
 line. Extended attributes that only root can write, `security.*` and `trusted.*`, are left out the
 same way.

@@ -318,8 +318,8 @@ and mtime, it reports there: `Close` returns `errors.Join` of one error per such
 naming the entry's path. The restore counts these entries in `FilesRestored` and lists the errors
 in `RestoreResult.Warnings`; any other error from `Close` fails the restore. `arkfs` reports a
 mode, mtime or extended attribute it couldn't set this way, and an owner it may set: any as root,
-without root a file of the user's own and a group they are in. Any other owner it leaves alone and
-reports none.
+without root a file of the user's own and a group they are in, unless the filesystem refuses that
+chown with `EPERM` or `ENOTSUP`. Any other owner it leaves alone and reports none.
 
 ## Test your source and sink
 
