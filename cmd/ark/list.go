@@ -149,13 +149,16 @@ func lsCommand() *cli.Command {
 
 			p := printer(cmd)
 			long := cmd.Bool("long")
+			found := prefix == ""
 			err = repo.Walk(ctx, id, func(f ark.FileInfo) error {
 				if isRootEntry(f) {
 					return nil
 				}
 				if prefix != "" && !strings.HasPrefix(f.Path, prefix) {
+					found = found || f.Path+"/" == prefix
 					return nil
 				}
+				found = true
 				if p.Mode().JSON {
 					return p.JSONLine(newEntryJSON(f))
 				}
@@ -169,6 +172,9 @@ func lsCommand() *cli.Command {
 			})
 			if err != nil {
 				return fmt.Errorf("ls %s: %w", id, err)
+			}
+			if !found {
+				return fmt.Errorf("ls %s: %w: %q", id, ark.ErrPathNotFound, cmd.Args().Get(1))
 			}
 			return nil
 		},

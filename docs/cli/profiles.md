@@ -108,7 +108,7 @@ Each key means what the flag of the same name means. See
 | `password-file` | a file that holds the password |
 | `password-env` | the name of the environment variable that holds the password |
 | `insecure-no-password` | `true` for a repository without a password |
-| `lock-wait` | a duration, as `--lock-wait` |
+| `lock-wait` | a duration, as `--lock-wait`: `5m` is five minutes |
 | `concurrency` | a number, as `--concurrency` |
 | `docker-host` | the Docker daemon, as `--docker-host` |
 

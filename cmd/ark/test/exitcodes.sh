@@ -64,6 +64,9 @@ expect 2 "$usage" -r "$repo" restore --bogus "$id" "$tmp/out"
 expect 2 "$usage" -r "$repo" snapshots "$id"
 expect 4 "$not_found" -r "$repo" inspect nope
 expect 4 "$not_found" -r "$repo" verify nope
+expect 4 "$not_found" -r "$repo" ls "$id" nosuch
+expect 4 "$not_found" -r "$repo" restore --dry-run --path nosuch "$id" "$tmp/nosuch-out"
+expect 4 "$not_found" -r "$repo" restore --path nosuch "$id" "$tmp/nosuch-out"
 expect 6 "$wrong_password" --password-file "$tmp/wrong" -r "$repo" snapshots
 expect 2 "$usage" --insecure-no-password -r "$repo" snapshots
 expect 2 "$usage" -r "$repo" repair

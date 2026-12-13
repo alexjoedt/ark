@@ -439,6 +439,35 @@ func TestRestorePathsPruneTheWalk(t *testing.T) {
 	}
 }
 
+// TestRestoreRefusesAPathThatMatchesNothing: one path of several that leads
+// nowhere fails the restore before the sink is opened, so nothing is written.
+func TestRestoreRefusesAPathThatMatchesNothing(t *testing.T) {
+	ctx := context.Background()
+	repo := chunkyRepo(t, arkmem.New())
+	snap, err := repo.Backup(ctx, bigFiles(t))
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	for _, paths := range [][]string{{"nosuch"}, {"b", "a/nosuch"}, {"b/three.bin", "b/three.bin/x"}, {"B"}} {
+		sink := &recordingSink{}
+		_, err := repo.Restore(ctx, snap.ID, sink, ark.WithRestorePaths(paths...))
+		if !errors.Is(err, ark.ErrPathNotFound) {
+			t.Fatalf("paths %q: Restore error = %v, want ErrPathNotFound", paths, err)
+		}
+		if !strings.Contains(err.Error(), paths[len(paths)-1]) {
+			t.Errorf("paths %q: error %q does not name the path", paths, err)
+		}
+		if sink.meta.Name != "" || len(sink.got) != 0 {
+			t.Errorf("paths %q: the sink was opened (%q) or got %v", paths, sink.meta.Name, sink.got)
+		}
+	}
+	for _, paths := range [][]string{{"b"}, {"./b/", "a/two.bin"}, {"b/three.bin"}} {
+		if _, err := repo.Restore(ctx, snap.ID, &recordingSink{}, ark.WithRestorePaths(paths...)); err != nil {
+			t.Errorf("paths %q: Restore: %v", paths, err)
+		}
+	}
+}
+
 func TestRestoreContentSurvivesStreaming(t *testing.T) {
 	ctx := context.Background()
 	repo := chunkyRepo(t, arkmem.New())

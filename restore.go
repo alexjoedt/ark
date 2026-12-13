@@ -48,6 +48,10 @@ func (r *Repository) runRestore(
 	}
 	opts.progress(ProgressEvent{Phase: PhaseLoad})
 
+	if err := r.checkRestorePaths(ctx, m, opts.paths); err != nil {
+		return nil, err
+	}
+
 	meta := SourceMeta{
 		Name:     m.SourceName,
 		Type:     m.SourceType,
@@ -109,6 +113,45 @@ func (r *Repository) runRestore(
 		"duration", stats.Duration,
 	)
 	return &stats, nil
+}
+
+// errAllMatched stops the walk of checkRestorePaths once every path matched.
+var errAllMatched = errors.New("every path matched")
+
+// checkRestorePaths returns an error wrapping ErrPathNotFound for the first of
+// paths that matches no entry of the snapshot. A path that normalizes to the
+// empty string, the root, is no restriction (newPathFilter) and always
+// matches.
+func (r *Repository) checkRestorePaths(ctx context.Context, m *manifest, paths []string) error {
+	filter := newPathFilter(paths)
+	if filter.all() {
+		return nil
+	}
+	missing := map[string]string{} // normalized path to the path as given
+	for _, p := range paths {
+		if n := normEntryPath(p); n != "" {
+			missing[n] = p
+		}
+	}
+	_, trees := r.stores()
+	err := walkSnapshot(ctx, trees, m, filter, nil, func(fe fileEntry) error {
+		delete(missing, normEntryPath(fe.Path))
+		if len(missing) == 0 {
+			return errAllMatched
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errAllMatched) {
+		return err
+	}
+	for _, p := range paths {
+		for _, orig := range missing {
+			if orig == p {
+				return fmt.Errorf("restore: %w: %q", ErrPathNotFound, p)
+			}
+		}
+	}
+	return nil
 }
 
 // openEntry is one entry of the snapshot with its content stream opened ahead

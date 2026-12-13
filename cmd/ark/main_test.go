@@ -1546,14 +1546,24 @@ func TestBackupTime(t *testing.T) {
 		t.Errorf("parent after a dated backup = %q, want the newest by time %q", next.ParentID, first.ID)
 	}
 
-	for _, bad := range []string{"", "yesterday", "2015-06-01T12:30:15Z", "2999-01-01 00:00:00"} {
+	// The created_at that --json prints goes back in as --time, in any zone.
+	again := backup("--time", dated.CreatedAt.UTC().Format(time.RFC3339Nano), src)
+	if !again.CreatedAt.Equal(dated.CreatedAt) {
+		t.Errorf("--time with a created_at stored %s, want %s", again.CreatedAt, dated.CreatedAt)
+	}
+	zoned := backup("--time", "2015-06-01T12:30:15+02:00", src)
+	if want := time.Date(2015, 6, 1, 10, 30, 15, 0, time.UTC); !zoned.CreatedAt.Equal(want) {
+		t.Errorf("--time with an offset stored %s, want %s", zoned.CreatedAt, want)
+	}
+
+	for _, bad := range []string{"", "yesterday", "2015-06-01T12:30:15", "2999-01-01 00:00:00", "2999-01-01T00:00:00Z"} {
 		if code, out := runCapture(t, "--json", "-r", repo, "backup", "--time", bad, src); code != 2 {
 			t.Errorf("--time %q: exit %d, want 2: %s", bad, code, out)
 		}
 	}
 	code, out := runCapture(t, "-r", repo, "snapshots")
-	if code != 0 || strings.Count(out, "2015-06-01 12:30:15") != 1 || strings.Count(out, "\n") != 4 {
-		t.Errorf("snapshots: exit %d, want a header and three rows, one at 2015-06-01 12:30:15: %s", code, out)
+	if code != 0 || strings.Count(out, "2015-06-01 12:30:15") < 2 || strings.Count(out, "\n") != 6 {
+		t.Errorf("snapshots: exit %d, want a header and five rows, two at 2015-06-01 12:30:15: %s", code, out)
 	}
 }
 

@@ -102,7 +102,7 @@ func Of(err error) (int, string) {
 	// Before ErrNotFound, which these two match as well.
 	case errors.Is(err, ark.ErrMissingChunk), errors.Is(err, ark.ErrMissingTree):
 		return VerifyFailed, KindVerifyFailed
-	case errors.Is(err, ark.ErrNotFound):
+	case errors.Is(err, ark.ErrNotFound), errors.Is(err, ark.ErrPathNotFound):
 		return NotFound, KindNotFound
 	case errors.Is(err, ark.ErrAmbiguousID):
 		return NotFound, KindAmbiguousID

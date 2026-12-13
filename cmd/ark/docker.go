@@ -72,7 +72,7 @@ func stopFlags() []cli.Flag {
 		&cli.BoolFlag{Name: "no-stop", Usage: "do not stop containers"},
 		&cli.DurationFlag{
 			Name:  "stop-timeout",
-			Usage: "graceful stop `DURATION`, whole seconds, rounded up",
+			Usage: "graceful stop `DURATION`, whole seconds, rounded up, as in 30s or 2m (m is minutes)",
 			Value: defaultStopTimeout,
 		},
 	}
@@ -519,6 +519,9 @@ func dockerRestoreCommand() *cli.Command {
 				volume = snap.SourceName
 			}
 
+			if err := pathsExist(ctx, repo, snap.ID, paths); err != nil {
+				return err
+			}
 			plan, err := e.DryRunVolume(ctx, snap.ID, volume)
 			if err != nil {
 				return fmt.Errorf("docker restore %s: %w", snap.ID, err)

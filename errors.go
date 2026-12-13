@@ -11,6 +11,11 @@ var (
 	// one snapshot. The message names the candidates.
 	ErrAmbiguousID = errors.New("ark: snapshot id prefix is ambiguous")
 
+	// ErrPathNotFound is returned by Restore, before it opens the Sink, when
+	// a path of WithRestorePaths matches no entry of the snapshot. The error
+	// names the path; nothing is restored.
+	ErrPathNotFound = errors.New("ark: path not in snapshot")
+
 	// ErrEmptyPolicy is returned by Forget when the policy keeps nothing and
 	// the filter names no ids, which would remove every matching snapshot.
 	ErrEmptyPolicy = errors.New("ark: forget policy keeps nothing and no ids given")

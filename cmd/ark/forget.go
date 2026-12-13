@@ -45,13 +45,28 @@ func forgetCommand() *cli.Command {
 			&cli.StringFlag{Name: "keep-yearly", Usage: "keep the newest of `N` years, unlimited for all"},
 			&cli.StringFlag{
 				Name:  "keep-within",
-				Usage: "keep everything younger than `DURATION` in years, months, days and hours, e.g. 30d, 72h, 1y6m",
+				Usage: "keep everything younger than `DURATION` in years, months, days and hours, e.g. 30d, 72h, 1y6m (m is months)",
 			},
-			&cli.StringFlag{Name: "keep-within-hourly", Usage: "keep the newest of every hour within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-daily", Usage: "keep the newest of every day within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-weekly", Usage: "keep the newest of every week within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-monthly", Usage: "keep the newest of every month within `DURATION`"},
-			&cli.StringFlag{Name: "keep-within-yearly", Usage: "keep the newest of every year within `DURATION`"},
+			&cli.StringFlag{
+				Name:  "keep-within-hourly",
+				Usage: "keep the newest of every hour within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-daily",
+				Usage: "keep the newest of every day within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-weekly",
+				Usage: "keep the newest of every week within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-monthly",
+				Usage: "keep the newest of every month within `DURATION`, m is months",
+			},
+			&cli.StringFlag{
+				Name:  "keep-within-yearly",
+				Usage: "keep the newest of every year within `DURATION`, m is months",
+			},
 			&listFlag{
 				Name:  "keep-tag",
 				Usage: "keep what carries all of `TAG[,TAG...]`, '' for untagged, repeatable: any list keeps",

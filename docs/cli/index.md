@@ -129,7 +129,7 @@ are the same.
 | `--verbose`, `-v` | debug logs and progress per file |
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
 | `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
-| `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0 |
+| `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0; `m` is minutes, see [Durations](#durations) |
 | `--concurrency N` | the most repository operations at a time; default twice the CPU count |
 
 ### Env file
@@ -165,6 +165,20 @@ is refused. A file on a file system without Unix permissions, such as FAT, exFAT
 every file as writable by all and is refused, and so is a file mounted into a container from a host
 user other than the container's. Copy the file to a Unix file system you own instead.
 `/dev/null` and other character devices skip the check.
+
+## Durations
+
+Every flag and profile key that takes a duration is in this table. The unit `m` means months in
+the first group and minutes in the second, so `5m` is five months after `--keep-within` and five
+minutes after `--lock-wait`.
+
+| Flag, profile key | Syntax | Examples |
+|---|---|---|
+| `--keep-within`, `--keep-within-hourly`, `--keep-within-daily`, `--keep-within-weekly`, `--keep-within-monthly`, `--keep-within-yearly`, and the `forget` keys of the same names | whole numbers of `y` (years), `m` (months, up to 11), `d` (days) and `h` (hours), each at most once and in that order; no `s`, no minutes | `30d`, `72h`, `1y6m` |
+| `--lock-wait`, `lock-wait` | a Go duration: numbers with `ns`, `us`, `ms`, `s`, `m` (minutes) and `h`, in any order; `0` waits not at all | `30s`, `5m`, `1h30m` |
+| `--stop-timeout`, `backup.stop-timeout` | a Go duration, as `--lock-wait`, in whole seconds, rounded up | `30s`, `2m` |
+
+`--time` is a time, not a duration: see [Backdated snapshots](commands.md#backdated-snapshots).
 
 ## Environment variables
 
@@ -225,7 +239,7 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | 1 | `error` | any other failure |
 | 2 | `usage` | usage error, see below |
 | 3 | `locked` | the repository is locked by another process |
-| 4 | `not_found`, `ambiguous_id` | snapshot not found, or an ID prefix matches several |
+| 4 | `not_found`, `ambiguous_id` | snapshot not found, an ID prefix matches several, or a path of `ls` or `restore --path` matches nothing in the snapshot |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
 | 7 | `incomplete` | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran; `restore` or `docker restore` skipped an entry or couldn't set all of its metadata, see below |

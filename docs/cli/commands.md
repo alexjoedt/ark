@@ -69,7 +69,7 @@ snapshot ID on stdout.
 | `--host NAME` | the host; default: the machine's hostname |
 | `--label KEY=VALUE` | record a label; repeatable; see [Labels](../labels.md) |
 | `--parent ID` | use this snapshot as the parent |
-| `--time TIME` | the time of the snapshot instead of now, as `"2006-01-02 15:04:05"` in local time |
+| `--time TIME` | the time of the snapshot instead of now, as `"2006-01-02 15:04:05"` in local time or as RFC 3339, such as `2026-12-11T10:00:00Z` |
 | `--exclude PATTERN`, `-e` | leave out paths that match PATTERN; repeatable |
 | `--exclude-file FILE` | read exclude patterns from FILE; repeatable |
 | `--exclude-cloud-files` | leave out files that exist only in the cloud |
@@ -79,7 +79,10 @@ name, and host. `--parent` overrides it.
 
 ### Backdated snapshots
 
-`--time` dates a backup of data as it was at an earlier time.
+`--time` dates a backup of data as it was at an earlier time. It takes the form `"2006-01-02
+15:04:05"` in local time, or RFC 3339 with its own zone, such as `2026-12-11T10:00:00Z` or
+`2026-12-11T11:00:00+01:00`: the `created_at` that `ark snapshots --json` prints goes back in as
+it is. RFC 3339 without a zone is refused.
 
 - `ark snapshots` shows this time, and `ark forget` counts the snapshot in its hour, day, week,
   month, and year.
@@ -253,7 +256,7 @@ always carries `skipped` and `warnings`, as empty lists when there are none.
 
 | Flag | Meaning |
 |---|---|
-| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable |
+| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable; a PREFIX that matches no entry exits 4 and writes nothing |
 | `--dry-run`, `-n` | list what would be restored, write nothing |
 | `--cache SIZE` | the chunk cache during the restore; `0` disables it; default 256MiB |
 
@@ -295,7 +298,9 @@ ark ls [--long] <id> [path]
 ```
 
 Lists the entries of a snapshot, optionally only those below `path`. It streams, so it works on a
-snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime.
+snapshot of any size. `--long`, `-l` adds mode, uid, gid, size, and mtime. A `path` that no entry is
+at or below exits 4, `find` without a hit exits 0, and so does `ls` of a path that is a file, which
+lists nothing.
 
 ```
 $ ark ls -l 3f9a1c20
@@ -421,7 +426,7 @@ only lists the flags and how the command behaves.
 |---|---|---|
 | `--keep-last` | N | the N newest snapshots |
 | `--keep-hourly`, `--keep-daily`, `--keep-weekly`, `--keep-monthly`, `--keep-yearly` | N | the newest snapshot of each of the N most recent hours, days, weeks, months, or years that have one |
-| `--keep-within` | DURATION | every snapshot younger than DURATION |
+| `--keep-within` | DURATION | every snapshot younger than DURATION; `m` is months, so `5m` is five months, see [Durations](index.md#durations) |
 | `--keep-within-hourly`, `--keep-within-daily`, `--keep-within-weekly`, `--keep-within-monthly`, `--keep-within-yearly` | DURATION | the newest snapshot of every hour, day, week, month, or year younger than DURATION |
 | `--keep-tag` | TAG[,TAG...] | every snapshot that carries all tags of the list; repeatable |
 
@@ -657,7 +662,7 @@ that isn't running a minute later exits 1 after the snapshot is printed.
 |---|---|
 | `--tag`, `--comment`, `--label`, `--host`, `--parent`, `--time` | as for [`ark backup`](#backup) |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `m` is minutes, see [Durations](index.md#durations) |
 
 The host defaults to this machine's hostname, or to the daemon's own name for a remote
 `--docker-host`.
@@ -678,11 +683,11 @@ in a container, so ark doesn't learn which metadata it set.
 
 | Flag | Meaning |
 |---|---|
-| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable |
+| `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable; a PREFIX that matches no entry exits 4 before a container is stopped |
 | `--dry-run`, `-n` | show the affected containers and whether data is replaced |
 | `--yes`, `-y` | skip the confirmation prompt |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `m` is minutes, see [Durations](index.md#durations) |
 
 Refuses a snapshot whose source type isn't `docker-volume`.
 

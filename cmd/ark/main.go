@@ -255,7 +255,7 @@ func newApp() *cli.Command {
 			},
 			&cli.DurationFlag{
 				Name:  "lock-wait",
-				Usage: "wait up to `DURATION` for a repository lock",
+				Usage: "wait up to `DURATION` for a repository lock, as in 30s or 5m (m is minutes)",
 			},
 			&cli.IntFlag{
 				Name:  "concurrency",

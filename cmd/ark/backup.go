@@ -269,28 +269,33 @@ func listValue(cmd *cli.Command, name string) []string {
 // timeFlag is --time of backup and docker backup, in restic's format.
 func timeFlag() cli.Flag {
 	return &cli.StringFlag{
-		Name:  "time",
-		Usage: "`TIME` of the snapshot instead of now, as \"2006-01-02 15:04:05\" in local time",
+		Name: "time",
+		Usage: "`TIME` of the snapshot instead of now, as \"2006-01-02 15:04:05\" in local time or as RFC 3339, " +
+			"such as 2006-01-02T15:04:05Z, a created_at of --json",
 	}
 }
 
-// timeOption reads --time as local time into ark.WithTime; without the flag
-// there is no option. A value that does not parse, a time the local clocks
-// skip, or a time the library refuses, is a usage error before anything else
-// runs. Of an hour the clocks show twice, Go picks one of the two.
+// timeOption reads --time into ark.WithTime, as local time or as RFC 3339
+// (with its own zone); without the flag there is no option. A value that does
+// not parse, a local time the clocks skip, or a time the library refuses, is a
+// usage error before anything else runs. Of an hour the clocks show twice, Go
+// picks one of the two.
 func timeOption(cmd *cli.Command) ([]ark.BackupOption, error) {
 	if !cmd.IsSet("time") {
 		return nil, nil
 	}
 	s := cmd.String("time")
-	t, err := time.ParseInLocation(time.DateTime, s, time.Local)
+	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
-		return nil, exitcode.Usagef(`--time: %q is not a time such as "2006-01-02 15:04:05"`, s)
-	}
-	// In the hour skipped when summer time starts, Go moves the time by the
-	// shift instead of failing: the clock of t then differs from the one read.
-	if wall, _ := time.Parse(time.DateTime, s); t.Format(time.DateTime) != wall.Format(time.DateTime) {
-		return nil, exitcode.Usagef("--time: %q does not exist in the local time zone, the clocks skip it", s)
+		if t, err = time.ParseInLocation(time.DateTime, s, time.Local); err != nil {
+			return nil, exitcode.Usagef(
+				`--time: %q is not a time such as "2006-01-02 15:04:05" or 2006-01-02T15:04:05Z`, s)
+		}
+		// In the hour skipped when summer time starts, Go moves the time by the
+		// shift instead of failing: the clock of t then differs from the one read.
+		if wall, _ := time.Parse(time.DateTime, s); t.Format(time.DateTime) != wall.Format(time.DateTime) {
+			return nil, exitcode.Usagef("--time: %q does not exist in the local time zone, the clocks skip it", s)
+		}
 	}
 	opt := ark.WithTime(t)
 	if err := ark.ValidateBackupOptions(opt); err != nil {
