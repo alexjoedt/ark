@@ -132,6 +132,10 @@ type FileInfo struct {
 // entry is gone. The caller calls that open once, only to take the error; it
 // drops the entry with a warning and goes on, and fails the backup when open
 // returns anything else.
+//
+// When fn returns an error the source stops and returns that error from Walk.
+// The backup fails with the first error fn returned also when Walk returns
+// nil, so a source that ignores it stores no snapshot.
 type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 
 // Source drives the backup pipeline entry by entry.

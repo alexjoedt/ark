@@ -79,6 +79,8 @@
 // that error, and yields nothing below it. Each path comes once, as an entry
 // or as unreadable. A failure that is not about one entry, an I/O error for
 // one, is returned as it is and fails the backup.
+// An error fn returns fails the backup too, also when the source ends Walk
+// with nil.
 //
 // A source whose opens may run after fn returned, on any goroutine and
 // concurrently, also implements ConcurrentSource with ConcurrentOpen
