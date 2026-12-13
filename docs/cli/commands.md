@@ -611,12 +611,12 @@ delete.
 ## export
 
 ```
-ark export <id> [file|-]
+ark export <id> [file]
 ```
 
-Writes a snapshot as an uncompressed tar stream to `file` or stdout, `-` meaning stdout as it does
-for `ark import -`; `./-` names a file called `-`: `metadata.json` first, then
-`data/<path>`. Pipe it through `gzip` to compress it.
+Writes a snapshot as an uncompressed tar stream to `file` or, without a file, to stdout:
+`metadata.json` first, then `data/<path>`. A file of `-` names a file called `-`. Pipe the stdout
+stream through `gzip` to compress it.
 
 The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
 read. An entry carries its mtime to the nanosecond, also one before 1970, and its xattrs as
