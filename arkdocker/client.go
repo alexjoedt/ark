@@ -12,7 +12,8 @@ import (
 )
 
 // Client answers volume and container queries and runs the helper containers
-// behind the volume source and sink. Engine.Client returns the engine's.
+// behind the volume source and sink. Engine.Client returns the engine's. A Client
+// is safe for concurrent use; the caller closes one it made with NewClient.
 type Client struct {
 	cli         *dockerclient.Client
 	logger      *slog.Logger

@@ -33,7 +33,9 @@ type SourceMeta struct {
 	Excludes []string
 }
 
-// FileType represents the type of a filesystem entry.
+// FileType represents the type of a filesystem entry. A later release may add
+// types: a Sink returns an error wrapping [ErrEntrySkipped] for one it does not
+// handle, and a switch over FileType has a default branch that does so.
 type FileType string
 
 const (

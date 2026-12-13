@@ -262,11 +262,11 @@ func (s *zipSink) Receive(_ context.Context, e ark.FileInfo, r io.Reader) error 
 		}
 		_, err = io.Copy(w, r)
 		return err
-	case ark.FileTypeSymlink, ark.FileTypeHardlink, ark.FileTypeFifo, ark.FileTypeCharDevice,
-		ark.FileTypeBlockDevice, ark.FileTypeUnsupported:
-		// Links, fifos and devices are left out of the archive.
+	default:
+		// Links, fifos and devices, and any type a later release adds, are
+		// left out of the archive.
+		return ark.ErrEntrySkipped
 	}
-	return nil
 }
 
 // Close runs once after a successful Open, also after a failed Receive or a
@@ -290,7 +290,7 @@ The complete program is
 | Method | Called | Rule |
 |---|---|---|
 | `Open` | once, before any entry | reject a source type the sink can't restore with an error that wraps `ark.ErrIncompatibleSourceType` |
-| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create, and one that wraps `ark.ErrEntryMetadata` for an entry it created without all of its metadata |
+| `Receive` | once per entry | read a regular file's reader to the end; the reader is `nil` for every other type; return an error that wraps `ark.ErrEntrySkipped` for a fifo or device node the sink can't create and for a type it doesn't know (a later release may add types, so a `switch` over `FileType` needs a `default` that does), and one that wraps `ark.ErrEntryMetadata` for an entry it created without all of its metadata |
 | `Close` | once after a successful `Open` | also runs after a failed `Receive` or a cancelled restore; doesn't run when `Open` fails or the restore fails before `Open`; join one error per entry whose metadata it couldn't set with `errors.Join` |
 
 Entries arrive in walk order: parents before children, and a hardlink after its target.

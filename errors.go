@@ -43,8 +43,8 @@ var (
 
 	// ErrEntrySkipped is wrapped by a Sink that leaves out an entry without
 	// content it cannot create, such as a device node without the privilege
-	// to make one. Restore goes on and lists the entry in
-	// RestoreResult.Skipped.
+	// to make one, or a FileType it does not know. Restore goes on and lists
+	// the entry in RestoreResult.Skipped.
 	ErrEntrySkipped = errors.New("ark: entry skipped")
 
 	// ErrEntryMetadata is wrapped by a Sink that created an entry, with its

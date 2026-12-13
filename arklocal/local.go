@@ -29,7 +29,8 @@ const tmpPrefix = ".ark-tmp-"
 // Compile-time check that *Backend satisfies ark.Backend.
 var _ ark.Backend = (*Backend)(nil)
 
-// Backend implements ark.Backend backed by a directory tree.
+// Backend implements ark.Backend backed by a directory tree. It is safe for
+// concurrent use, and the [ark.Repository] it is opened in closes it.
 type Backend struct {
 	basePath string
 	root     *os.File // the root directory, open for Sync

@@ -35,7 +35,9 @@ type engineConfig struct {
 }
 
 // Engine orchestrates Docker container lifecycle and delegates actual
-// backup/restore operations to an [ark.Repository].
+// backup/restore operations to an [ark.Repository]. It is safe for concurrent
+// use: operations on one volume run one after another. Close closes its
+// Docker client and leaves the Repository to the caller.
 type Engine struct {
 	repo   *ark.Repository
 	docker *Client

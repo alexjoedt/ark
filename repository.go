@@ -79,6 +79,13 @@ func WithConcurrency(n int) Option {
 }
 
 // Repository is the primary entry point for all backup operations.
+//
+// A Repository is safe for concurrent use by several goroutines: operations
+// may run at the same time. Those that take the repository lock exclude each
+// other, and the operations of other processes, as the lock rules say (see
+// WithLockWait). Close must not run while an operation is in flight: call it
+// after every operation has returned. A Repository owns the Backend passed to
+// Open and closes it in Close.
 type Repository struct {
 	backend     Backend
 	codec       *objectCodec
@@ -117,6 +124,9 @@ func (r *Repository) now() time.Time {
 }
 
 // Open opens an existing repository in b.
+//
+// On success the returned Repository owns b: Close closes it, and the caller
+// does not. When Open returns an error the caller still owns b.
 //
 // It reads the config object first and returns ErrNotInitialized when the
 // backend holds none, so Open never creates a repository; use Init for that.

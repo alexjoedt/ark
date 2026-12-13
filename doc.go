@@ -111,7 +111,8 @@
 // A fifo and a device node arrive with their type, DevMajor and DevMinor for
 // a device, and r nil. A sink that cannot create one, such as a device node
 // without the privilege to make it or a fifo on a filesystem without fifos,
-// returns an error wrapping ErrEntrySkipped:
+// returns an error wrapping ErrEntrySkipped, as it does for a FileType it does
+// not know, since a later release may add types:
 // the restore goes on and lists the error in RestoreResult.Skipped.
 //
 // A sink that created an entry but could not set all of its metadata, its

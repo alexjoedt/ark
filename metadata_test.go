@@ -123,3 +123,42 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 		})
 	}
 }
+
+// typeSink restores directories and regular files only and skips every other
+// type, as the documented sample Sink does with its default branch.
+type typeSink struct{ metadataSink }
+
+func (s *typeSink) Receive(ctx context.Context, info ark.FileInfo, r io.Reader) error {
+	if info.Type == ark.FileTypeDirectory || info.Type == ark.FileTypeRegular {
+		return s.metadataSink.Receive(ctx, info, r)
+	}
+	return ark.ErrEntrySkipped
+}
+
+// TestRestoreListsAnEntryOfATypeTheSinkDoesNotKnow: a sink that returns
+// ErrEntrySkipped for a type it does not handle costs that entry, not the
+// restore, so a later release may add a FileType.
+func TestRestoreListsAnEntryOfATypeTheSinkDoesNotKnow(t *testing.T) {
+	ctx := context.Background()
+	repo := openRepo(t, newCountingBackend())
+	entries := []ark.FileInfo{
+		{Path: ".", Type: ark.FileTypeDirectory, Mode: 0o755},
+		{Path: "f", Type: ark.FileTypeRegular, Mode: 0o644, Size: 1},
+		{Path: "p", Type: ark.FileTypeFifo, Mode: 0o644},
+	}
+	snap, err := repo.Backup(ctx, entrySource{opened: new(int), entries: entries})
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	res, err := repo.Restore(ctx, snap.ID, &typeSink{})
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if len(res.Skipped) != 1 || !errors.Is(res.Skipped[0], ark.ErrEntrySkipped) ||
+		!strings.Contains(res.Skipped[0].Error(), "p") {
+		t.Errorf("Skipped = %v, want the fifo p", res.Skipped)
+	}
+	if res.FilesRestored != 1 {
+		t.Errorf("FilesRestored = %d, want the one file", res.FilesRestored)
+	}
+}
