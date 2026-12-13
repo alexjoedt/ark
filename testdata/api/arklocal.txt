@@ -9,5 +9,6 @@ func (*Backend) Put(context.Context, ark.Handle, io.Reader) error
 func (*Backend) RemoveTemp(context.Context) error
 func (*Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error)
 func (*Backend) Sync(context.Context) error
-func New(string) (*Backend, error)
+func New(string, ...Option) (*Backend, error)
 type Backend struct
+type Option func(*config)

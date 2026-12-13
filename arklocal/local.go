@@ -37,11 +37,17 @@ type Backend struct {
 	written  written  // what Put and Delete touched since the last Sync, with trackWrites
 }
 
+// Option configures New. No option exists yet; the parameter is there so one
+// can be added without breaking a caller.
+type Option func(*config)
+
+type config struct{}
+
 // New opens the local backend rooted at dir. A missing dir is an error
 // wrapping [fs.ErrNotExist]: the caller creates a new repository directory
 // (os.MkdirAll), so a path on an unmounted volume never fills the root disk.
 // A dir that is no directory is an error too.
-func New(dir string) (*Backend, error) {
+func New(dir string, opts ...Option) (*Backend, error) {
 	root, err := os.Open(dir)
 	if err != nil {
 		return nil, fmt.Errorf("arklocal: open backend directory: %w", err)
