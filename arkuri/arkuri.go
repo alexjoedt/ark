@@ -47,9 +47,15 @@ const (
 	SchemeSFTP  = "sftp"
 )
 
+// Option configures Open. No option exists yet; the parameter is there so one
+// can be added without breaking a caller.
+type Option func(*config)
+
+type config struct{}
+
 // Open resolves s to a backend. A string with no scheme is a local path.
 // The caller closes the returned backend.
-func Open(ctx context.Context, s string) (ark.Backend, error) {
+func Open(ctx context.Context, s string, opts ...Option) (ark.Backend, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

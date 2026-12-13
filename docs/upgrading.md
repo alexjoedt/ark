@@ -41,9 +41,9 @@ A Go older than 1.27.5 fetches the newer toolchain or refuses to build, dependin
 These functions gained a trailing variadic option parameter: `ark.Repository.Verify`,
 `ark.Repository.Export`, `ark.Repository.Import`, `ark.Repository.RebuildIndex`,
 `ark.Repository.Walk`, `ark.Repository.OpenReader`, `arkfind.Find`, `arkfs.NewSink`,
-`arklocal.New`, `arkdocker.NewClient`, `arkdocker.NewVolumeSource`, `arkdocker.NewVolumeSink`,
-`arkdocker.Engine.DryRunVolume`, `arktest.RunBackendTests`, `arktest.RunSourceSinkTests` and
-`arktest.RunStreamTests`. A call compiles unchanged. A function value of the old type doesn't; wrap
+`arklocal.New`, `arkuri.Open`, `arkdocker.NewClient`, `arkdocker.NewVolumeSource`,
+`arkdocker.NewVolumeSink`, `arkdocker.Engine.DryRunVolume`, `arktest.RunBackendTests`,
+`arktest.RunSourceSinkTests` and `arktest.RunStreamTests`. A call compiles unchanged. A function value of the old type doesn't; wrap
 the call in a function literal instead.
 
 ### Behavior
