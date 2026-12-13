@@ -168,6 +168,21 @@ else
 	echo "ok: SIGHUP -> 1, lock released"
 fi
 
+# a full device as stdout: the text of a listing is cut short, so exit 1 as
+# the --json form does
+if [ -w /dev/full ]; then
+	set +e
+	"$ark" -r "$repo" snapshots > /dev/full 2>/dev/null
+	got=$?
+	set -e
+	if [ "$got" != 1 ]; then
+		echo "FAIL: ark snapshots > /dev/full: exit $got, want 1" >&2
+		fail=1
+	else
+		echo "ok: snapshots > /dev/full -> 1"
+	fi
+fi
+
 # a reader that goes away (SIGPIPE): exit 1, nothing on stderr, lock gone;
 # the archive is far larger than the pipe buffer, so the write hits it
 head -c 4194304 /dev/urandom > "$src/big"

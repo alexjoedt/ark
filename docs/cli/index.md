@@ -236,7 +236,7 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | Exit code | JSON `code` | Meaning |
 |---|---|---|
 | 0 | | success |
-| 1 | `error` | any other failure |
+| 1 | `error` | any other failure, also a write to stdout that fails, such as to a full device or a closed pipe |
 | 2 | `usage` | usage error, see below |
 | 3 | `locked` | the repository is locked by another process |
 | 4 | `not_found`, `ambiguous_id` | snapshot not found, an ID prefix matches several, or a path of `ls` or `restore --path` matches nothing in the snapshot |

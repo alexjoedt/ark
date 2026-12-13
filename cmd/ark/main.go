@@ -75,6 +75,11 @@ func run(args []string) int {
 	if err == nil {
 		err = runProfiled(ctx, args)
 	}
+	if err == nil {
+		if werr := out.StdoutError(); werr != nil {
+			err = fmt.Errorf("writing to stdout: %w", werr)
+		}
+	}
 	// A command that returned without Done or Fail must not leave the live
 	// block drawing over its results or the error line.
 	if pr := activeProgress.Swap(nil); pr != nil {
