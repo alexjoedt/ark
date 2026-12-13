@@ -124,10 +124,12 @@ type BlobInfo struct {
 // done ctx returns an error wrapping ctx.Err().
 type Backend interface {
 	// Put stores r under h atomically: a reader never observes a partial
-	// object. Implementations write to a temporary name in the same
-	// namespace and rename it into place. Put is idempotent, an existing
-	// object is replaced. Put need not make the object durable; Sync does.
-	// Put must not read r after it returns.
+	// object, and a Put that fails or is cut off leaves either the object
+	// it replaced or no object, never a prefix of r. Writing to a temporary
+	// name in the same namespace and renaming it into place is one way to
+	// get that; a store with atomic uploads needs no rename. Put is
+	// idempotent, an existing object is replaced. Put need not make the
+	// object durable; Sync does. Put must not read r after it returns.
 	Put(ctx context.Context, h Handle, r io.Reader) error
 
 	// Get retrieves a reader for the object stored under h. A missing

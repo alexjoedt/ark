@@ -29,8 +29,14 @@ The API promise covers the exported API of `ark`, `arkdocker`, `arkfind`, `arkfs
 `cmd/`, `examples/` and `scripts/` aren't importable or aren't part of the library, and aren't
 covered.
 
-Interfaces that callers implement (`Backend`, `Source`, `Sink`) never gain methods. They grow
-through optional interfaces that the library finds with a type assertion.
+Interfaces that callers implement (`Backend`, `Source`, `Sink`, `Leftovers`, `ConcurrentSource`
+and `RewalkSource`) never gain methods. They grow through optional interfaces that the library
+finds with a type assertion.
+
+For the conformance suites in `arktest` only the signatures of `RunBackendTests`,
+`RunSourceSinkTests` and `RunStreamTests` are promised. A minor release may add conformance
+checks, so an implementation that passes today can fail a check after an upgrade; the new check
+names a clause of the documented contract. Subtest names aren't promised.
 
 Struct literals of ark types should be keyed, because a minor release may add fields.
 

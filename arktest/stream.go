@@ -27,8 +27,10 @@ func RunStreamTests(
 	t *testing.T,
 	newSource func(name string, r io.Reader) ark.Source,
 	newSink func(w io.Writer) ark.Sink,
+	opts ...Option,
 ) {
 	t.Helper()
+	apply(opts)
 
 	t.Run("Empty", func(t *testing.T) {
 		repo := streamRepo(t)

@@ -9,7 +9,10 @@
 //		})
 //	}
 //
-// The package depends on the standard library and ark itself, nothing else.
+// A minor release may add checks to a suite, each for a clause of the contract
+// documented on the ark interfaces; the Run functions' signatures are what
+// stays. The package depends on the standard library and ark itself, nothing
+// else.
 package arktest
 
 import (
@@ -63,8 +66,9 @@ func objectName(typ ark.HandleType, suffix string) string {
 // no objects in it; the suite closes what it creates.
 //
 // Every sub-test is independent, so a failure names the clause it broke.
-func RunBackendTests(t *testing.T, factory func(t *testing.T) ark.Backend) {
+func RunBackendTests(t *testing.T, factory func(t *testing.T) ark.Backend, opts ...Option) {
 	t.Helper()
+	apply(opts)
 
 	newBackend := func(t *testing.T) ark.Backend {
 		t.Helper()
