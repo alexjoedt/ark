@@ -7,11 +7,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfind"
+	"github.com/alexjoedt/ark/arkglob"
+	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arkmem"
 )
 
@@ -279,10 +282,10 @@ func TestFindReturnsCancellationUnwrapped(t *testing.T) {
 	}
 }
 
-// TestFindSkipsSnapshotForgottenDuringSearch: Find locks one snapshot walk
-// at a time, so a forget elsewhere can remove a listed snapshot between two
-// walks. The manifest is deleted as that forget would, since a Forget in the
-// callback cannot take the exclusive lock beside the walk's.
+// TestFindSkipsSnapshotForgottenDuringSearch: a forget takes the exclusive
+// lock and waits for the search, but one that ignored the search's lock, as
+// stale or after a forced Unlock, can remove a listed snapshot between two
+// walks. The manifest is deleted as that forget would.
 func TestFindSkipsSnapshotForgottenDuringSearch(t *testing.T) {
 	repo, b := newRepo(t)
 	ctx := context.Background()
@@ -307,6 +310,30 @@ func TestFindSkipsSnapshotForgottenDuringSearch(t *testing.T) {
 	}
 }
 
+func TestFindReaderMissesSnapshotStoredAfterFirstRead(t *testing.T) {
+	repo, _ := newRepo(t)
+	ctx := context.Background()
+	backup(t, repo, treeSource{name: "src", entries: []entry{{path: "a.txt", content: "a"}}})
+	rd, err := repo.OpenReader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	none := func(arkfind.Match) error { return nil }
+	if err := arkfind.FindReader(ctx, rd, ark.SnapshotFilter{}, []string{"a.txt"}, none); err != nil {
+		t.Fatal(err)
+	}
+	backup(t, repo, treeSource{name: "src", entries: []entry{{path: "b/a.txt", content: "b"}}})
+
+	err = arkfind.FindReader(ctx, rd, ark.SnapshotFilter{}, []string{"a.txt"}, none)
+	if !errors.Is(err, ark.ErrMissingTree) {
+		t.Errorf("err = %v, want ErrMissingTree", err)
+	}
+	if err := arkfind.Find(ctx, repo, ark.SnapshotFilter{}, []string{"a.txt"}, none); err != nil {
+		t.Errorf("Find with a new Reader: %v", err)
+	}
+}
+
 func TestFindNamesSnapshotOnWalkError(t *testing.T) {
 	repo, b := newRepo(t)
 	ctx := context.Background()
@@ -328,5 +355,200 @@ func TestFindNamesSnapshotOnWalkError(t *testing.T) {
 	err := arkfind.Find(ctx, repo, ark.SnapshotFilter{}, []string{"a.txt"}, func(arkfind.Match) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), string(snap.ID)) {
 		t.Errorf("err = %v, want an error naming snapshot %s", err, snap.ID)
+	}
+}
+
+// countingBackend counts the locks written and the tree index loads.
+type countingBackend struct {
+	ark.Backend
+	lockPuts, indexLists atomic.Int64
+}
+
+func (b *countingBackend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
+	if h.Type == ark.LockFile {
+		b.lockPuts.Add(1)
+	}
+	return b.Backend.Put(ctx, h, r)
+}
+
+func (b *countingBackend) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobInfo) error) error {
+	if t == ark.TreeIndexFile {
+		b.indexLists.Add(1)
+	}
+	return b.Backend.List(ctx, t, fn)
+}
+
+// TestFindTakesOneLockForTheSearch: ten one-file snapshots on arklocal took
+// about 2 s with a lock and an index load per snapshot.
+func TestFindTakesOneLockForTheSearch(t *testing.T) {
+	ctx := context.Background()
+	local, err := arklocal.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &countingBackend{Backend: local}
+	if err := ark.Init(ctx, b, ark.NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := ark.Open(ctx, b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { repo.Close() })
+	src := treeSource{name: "src", entries: []entry{{path: "a.txt", content: "a"}}}
+	for range 10 {
+		backup(t, repo, src)
+	}
+	b.lockPuts.Store(0)
+	b.indexLists.Store(0)
+
+	start := time.Now()
+	got := find(t, repo, ark.SnapshotFilter{}, "a.txt")
+	t.Logf("find over 10 snapshots: %v", time.Since(start))
+	if len(got) != 10 {
+		t.Fatalf("%d matches, want 10", len(got))
+	}
+	if n := b.lockPuts.Load(); n != 1 {
+		t.Errorf("%d locks written, want 1", n)
+	}
+	if n := b.indexLists.Load(); n != 1 {
+		t.Errorf("%d tree index loads, want 1", n)
+	}
+}
+
+// TestFindMatchesOneWalkPerSnapshot compares Find and FindReader with the
+// search Find ran before it shared one Reader: a Repository.Walk per snapshot.
+func TestFindMatchesOneWalkPerSnapshot(t *testing.T) {
+	repo, _ := newRepo(t)
+	ctx := context.Background()
+	backup(t, repo, treeSource{name: "docs", entries: []entry{
+		{path: "a/"}, {path: "a/x.txt", content: "x"}, {path: "a/b/"}, {path: "a/b/y.log", content: "y"},
+	}})
+	backup(t, repo, treeSource{name: "other", entries: []entry{{path: "x.txt", content: "x2"}}})
+	backup(t, repo, treeSource{name: "docs", entries: []entry{
+		{path: "a/"}, {path: "a/b/"}, {path: "a/b/x.txt", content: "x3"}, {path: "c/"}, {path: "c/z.txt", content: "z"},
+	}})
+	patterns := []string{"x.txt", "a/b"}
+
+	matcher, err := arkglob.New(patterns...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, snap := range snaps {
+		err := repo.Walk(ctx, snap.ID, func(fi ark.FileInfo) error {
+			if matcher.Match(fi.Path) {
+				want = append(want, string(snap.ID)+" "+fi.Path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(want) < 5 {
+		t.Fatalf("reference found %q, want a search with several matches", want)
+	}
+
+	if got := find(t, repo, ark.SnapshotFilter{}, patterns...); !slices.Equal(got, want) {
+		t.Errorf("Find = %q, want %q", got, want)
+	}
+	rd, err := repo.OpenReader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	var got []string
+	err = arkfind.FindReader(ctx, rd, ark.SnapshotFilter{}, patterns, func(m arkfind.Match) error {
+		got = append(got, string(m.Snapshot.ID)+" "+m.File.Path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("FindReader = %q, want %q", got, want)
+	}
+}
+
+// treeReads counts reads of tree packs.
+type treeReads struct {
+	ark.Backend
+	n atomic.Int64
+}
+
+func (b *treeReads) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
+	if h.Type == ark.TreePackFile {
+		b.n.Add(1)
+	}
+	return b.Backend.Get(ctx, h)
+}
+
+func (b *treeReads) GetRange(ctx context.Context, h ark.Handle, off, n int64) ([]byte, error) {
+	if h.Type == ark.TreePackFile {
+		b.n.Add(1)
+	}
+	return b.Backend.GetRange(ctx, h, off, n)
+}
+
+func TestFindLimit(t *testing.T) {
+	ctx := context.Background()
+	b := &treeReads{Backend: arkmem.New()}
+	if err := ark.Init(ctx, b, ark.NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := ark.Open(ctx, b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { repo.Close() })
+	for _, c := range []string{"1", "2", "3"} {
+		backup(t, repo, treeSource{name: "src", entries: []entry{
+			{path: "d" + c + "/"}, {path: "d" + c + "/a.txt", content: c}, {path: "d" + c + "/b.txt", content: c},
+		}})
+	}
+	run := func(opts ...arkfind.Option) (calls int, err error) {
+		err = arkfind.Find(ctx, repo, ark.SnapshotFilter{}, []string{"*.txt"}, func(arkfind.Match) error {
+			calls++
+			return nil
+		}, opts...)
+		return calls, err
+	}
+
+	b.n.Store(0)
+	if calls, err := run(); err != nil || calls != 6 {
+		t.Fatalf("unlimited: %d calls, err %v, want 6, nil", calls, err)
+	}
+	full := b.n.Load()
+
+	for _, n := range []int{0, -1} {
+		if calls, err := run(arkfind.WithLimit(n)); err != nil || calls != 6 {
+			t.Errorf("WithLimit(%d): %d calls, err %v, want 6, nil", n, calls, err)
+		}
+	}
+	for _, tc := range []struct{ n, want int }{{1, 1}, {2, 2}, {3, 3}, {6, 6}, {9, 6}} {
+		if calls, err := run(arkfind.WithLimit(tc.n)); err != nil || calls != tc.want {
+			t.Errorf("WithLimit(%d): %d calls, err %v, want %d, nil", tc.n, calls, err, tc.want)
+		}
+	}
+
+	b.n.Store(0)
+	if calls, err := run(arkfind.WithLimit(2)); err != nil || calls != 2 {
+		t.Fatalf("WithLimit(2): %d calls, err %v", calls, err)
+	}
+	if got := b.n.Load(); got == 0 || got*3 > full {
+		t.Errorf("limit 2 read %d tree packs, unlimited %d: want the first snapshot only", got, full)
+	}
+
+	stop := errors.New("stop")
+	err = arkfind.Find(ctx, repo, ark.SnapshotFilter{}, []string{"*.txt"}, func(arkfind.Match) error {
+		return stop
+	}, arkfind.WithLimit(5))
+	if !errors.Is(err, stop) {
+		t.Errorf("callback error under a limit: err = %v, want stop", err)
 	}
 }

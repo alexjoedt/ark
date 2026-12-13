@@ -56,7 +56,7 @@ The profile does the translating, and your program makes the calls:
 | `Validate` | an error for a profile the CLI would refuse |
 | `Password` | the password from the profile's source |
 | `Open` | the opened repository |
-| `Source` | the `ark.Source` for `Backup.Path` |
+| `Source` | the `ark.Source` for `Backup.Path`; a local `Repo` inside it is left out, and a path inside the repository fails with `ErrInvalid` |
 | `BackupOptions` | tags, labels, comment, and host as backup options |
 | `Filter` | the `ark.SnapshotFilter` that selects the profile's snapshots |
 | `ForgetPolicy` | the `ark.ForgetPolicy` of the `Forget` section |
@@ -112,6 +112,17 @@ A program with a configuration of its own, such as a scheduler, can embed a prof
   directory of the file.
 
 [`examples/profile`](https://github.com/alexjoedt/ark/tree/main/examples/profile) does both.
+
+## Password files
+
+`arkprofile.ReadPasswordFile(path)` reads a password file as the CLI does: it drops one trailing line
+ending, and an empty file is an error that matches `arkprofile.ErrNoPassword`. It reads a file of any
+mode.
+
+`arkprofile.CheckPasswordFile(fi)` takes the file's `Stat` result and returns an error for a file that
+group or others can read, `nil` for `0600`. It is advice and never stops a read: Docker and Kubernetes
+secret files are `0444` or `0644` by default, so the CLI prints the error as a warning and reads the
+file. A file that isn't regular, such as `/dev/stdin`, passes.
 
 ## Next steps
 

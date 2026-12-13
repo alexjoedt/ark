@@ -375,6 +375,42 @@ func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) 
 // Close releases the root directory. The backend cannot Sync afterwards.
 func (b *Backend) Close() error { return b.root.Close() }
 
+// Empty reports whether the backend directory holds no entries at all.
+// [ark.Init] writes into a directory that holds unrelated files; a caller
+// that must not do so asks Empty first. A path that no longer names the
+// directory New opened, because it is gone, a dangling link or another
+// directory such as an unmounted mountpoint, is an error, not empty; a
+// missing one wraps [fs.ErrNotExist], as in New.
+func (b *Backend) Empty(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	d, err := os.Open(b.basePath)
+	if err != nil {
+		return false, fmt.Errorf("arklocal: read %s: %w", b.basePath, err)
+	}
+	defer d.Close()
+	opened, err := b.root.Stat()
+	if err != nil {
+		return false, fmt.Errorf("arklocal: stat backend directory: %w", err)
+	}
+	now, err := d.Stat()
+	if err != nil {
+		return false, fmt.Errorf("arklocal: stat %s: %w", b.basePath, err)
+	}
+	if !os.SameFile(opened, now) {
+		return false, fmt.Errorf("arklocal: %s is no longer the backend directory opened by New", b.basePath)
+	}
+	_, err = d.Readdirnames(1)
+	switch {
+	case errors.Is(err, io.EOF):
+		return true, nil
+	case err != nil:
+		return false, fmt.Errorf("arklocal: read %s: %w", b.basePath, err)
+	}
+	return false, nil
+}
+
 // asidePrefix marks an object a Put renamed aside to replace it (see
 // ark.Leftovers). This backend renames over an object, so only a repository
 // copied from elsewhere holds one.

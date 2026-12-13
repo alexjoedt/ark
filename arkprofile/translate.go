@@ -10,6 +10,7 @@ import (
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkfs"
 	"github.com/alexjoedt/ark/arkuri"
+	"github.com/alexjoedt/ark/internal/fspath"
 )
 
 // sourceTypeDockerVolume is arkdocker.SourceTypeDockerVolume, which
@@ -51,7 +52,11 @@ func (p *Profile) host() string {
 // Source returns the arkfs source of backup.path with the profile's excludes,
 // exclude files and cloud-file option, named backup.source, else the absolute
 // backup.path. A volume profile has no arkfs source and fails; its caller
-// builds the source with arkdocker.
+// builds the source with arkdocker. When repo is a local location, its
+// directory is left out of the source with [arkfs.WithExcludeDir], and a
+// backup.path that is the repository directory or lies inside it fails with
+// an error that matches [ErrInvalid], and so does a backup.path that is a
+// regular file when the profile has excludes or exclude files.
 func (p *Profile) Source() (ark.Source, error) {
 	b := p.Backup
 	if b.Volume != "" {
@@ -59,6 +64,11 @@ func (p *Profile) Source() (ark.Source, error) {
 	}
 	if b.Path == "" {
 		return nil, invalidf("backup.path is empty")
+	}
+	if len(b.Excludes)+len(b.ExcludeFiles) > 0 {
+		if fi, err := os.Stat(b.Path); err == nil && fi.Mode().IsRegular() {
+			return nil, invalidf("backup.path %s is a file, exclude patterns apply only below a directory", b.Path)
+		}
 	}
 	var opts []arkfs.SourceOption
 	if b.Source != "" {
@@ -72,6 +82,16 @@ func (p *Profile) Source() (ark.Source, error) {
 	}
 	if b.ExcludeCloudFiles {
 		opts = append(opts, arkfs.WithExcludeCloudFiles())
+	}
+	if dir, ok := arkuri.LocalPath(p.Repo); p.Repo != "" && ok {
+		in, err := fspath.Within(b.Path, dir)
+		if err != nil {
+			return nil, fmt.Errorf("backup.path %s: %w", b.Path, err)
+		}
+		if in {
+			return nil, invalidf("backup.path %s lies in the repository %s", b.Path, dir)
+		}
+		opts = append(opts, arkfs.WithExcludeDir(dir))
 	}
 	return arkfs.NewSource(b.Path, opts...)
 }

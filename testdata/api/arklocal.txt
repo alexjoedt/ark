@@ -1,5 +1,6 @@
 func (*Backend) Close() error
 func (*Backend) Delete(context.Context, ark.Handle) error
+func (*Backend) Empty(context.Context) (bool, error)
 func (*Backend) Exists(context.Context, ark.Handle) (bool, error)
 func (*Backend) Get(context.Context, ark.Handle) (io.ReadCloser, error)
 func (*Backend) GetRange(context.Context, ark.Handle, int64, int64) ([]byte, error)

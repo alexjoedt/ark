@@ -73,12 +73,22 @@ const storedPrefix = "hex:"
 // bytes when s is not valid UTF-8 or begins with "hex:". JSON holds no other
 // bytes, and so two strings never share a stored form. It applies to a
 // snapshot's source name, source type, host, tags, comment, label values and
-// excludes, and to a lock's host and user name.
+// excludes, and to a lock's host and user name. [ParseStoredString] is the
+// inverse; the pair fits paths and names of any bytes in JSON.
 func StoredString(s string) string {
 	if utf8.ValidString(s) && !strings.HasPrefix(s, storedPrefix) {
 		return s
 	}
 	return storedPrefix + hex.EncodeToString([]byte(s))
+}
+
+// ParseStoredString returns the string that s is the stored form of, the
+// inverse of [StoredString]. It is strict: a "hex:" string that StoredString
+// does not write, with odd or upper case hex or the hex of bytes that need no
+// escaping, fails with an error. A string without the prefix is returned as
+// it is.
+func ParseStoredString(s string) (string, error) {
+	return loadedString(s)
 }
 
 // loadedString returns the string that s is the stored form of. It refuses a

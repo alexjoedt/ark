@@ -1,0 +1,133 @@
+package arklocal
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/alexjoedt/ark"
+)
+
+func TestEmpty(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  bool
+	}{
+		{"empty dir", func(*testing.T, string) {}, true},
+		{"foreign file", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"subdir only", func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, "keys"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "repo")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			b, err := New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = b.Close() })
+			tc.setup(t, dir)
+			got, err := b.Empty(context.Background())
+			if err != nil || got != tc.want {
+				t.Fatalf("Empty = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestEmptyStopsOnACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := newBackend(t).Empty(ctx); err == nil {
+		t.Fatal("Empty on a cancelled context = nil error")
+	}
+}
+
+// TestInitOverAForeignFile pins v1.1.0: Init does not refuse a directory that
+// holds unrelated files; a caller asks Empty first.
+func TestInitOverAForeignFile(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	if empty, err := b.Empty(ctx); err != nil || empty {
+		t.Fatalf("Empty before Init = %v, %v; want false", empty, err)
+	}
+	if err := ark.Init(ctx, b, ark.NoPassword()); err != nil {
+		t.Fatalf("Init over a foreign file = %v, want nil", err)
+	}
+}
+
+// TestEmptyRefusesAPathThatNoLongerNamesTheRoot covers a directory removed,
+// replaced by a dangling link or by another directory (an unmounted
+// mountpoint) after New: Init would write there, so Empty is an error.
+func TestEmptyRefusesAPathThatNoLongerNamesTheRoot(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    func(t *testing.T, dir string)
+		notExist bool
+	}{
+		{"removed", func(t *testing.T, dir string) {
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"dangling link", func(t *testing.T, dir string) {
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(filepath.Dir(dir), "gone"), dir); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"other directory", func(t *testing.T, dir string) {
+			if err := os.Rename(dir, dir+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "repo")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			b, err := New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = b.Close() })
+			tc.setup(t, dir)
+			got, err := b.Empty(context.Background())
+			if err == nil {
+				t.Fatalf("Empty = %v, nil; want an error", got)
+			}
+			if tc.notExist && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("Empty = %v; want fs.ErrNotExist", err)
+			}
+		})
+	}
+}

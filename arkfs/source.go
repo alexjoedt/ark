@@ -40,10 +40,14 @@ import (
 
 // fileSource implements ark.Source by walking a local directory tree.
 type fileSource struct {
-	root    string
+	root string
+	// file reports a root that is a regular file, link one that is a symlink.
+	file    bool
+	link    bool
 	meta    ark.SourceMeta
 	exclude *arkglob.Matcher
 
+	skipDirs  []string
 	skipCloud bool
 	// dataless is the per-OS check, nil where none exists; a test swaps it.
 	dataless func(os.FileInfo) bool
@@ -99,6 +103,56 @@ func WithExcludeFile(path string) SourceOption {
 	}
 }
 
+// WithExcludeDir leaves out each of dirs and everything below it. A directory
+// is matched by device and inode, so it is skipped when the walk reaches it
+// through another path, and a directory of the same name elsewhere is kept.
+// The use is a source that holds a local repository: name the repository
+// directory so the backup does not store itself. A directory that does not
+// exist or lies outside the root has no effect and is no error, and the root
+// itself is never skipped. A relative dir is made absolute when the option is
+// applied. A directory that cannot be examined, for lack of permission say,
+// fails the walk. The snapshot does not record the option. It does
+// not see the repository behind SFTP to localhost or a second mount of the
+// same file system. Repeated options append.
+func WithExcludeDir(dirs ...string) SourceOption {
+	return func(s *fileSource) error {
+		for _, d := range dirs {
+			abs, err := filepath.Abs(d)
+			if err != nil {
+				return fmt.Errorf("arkfs: exclude dir %s: %w", d, err)
+			}
+			s.skipDirs = append(s.skipDirs, abs)
+		}
+		return nil
+	}
+}
+
+// skippedDirs returns the inode keys of the directories WithExcludeDir named
+// that exist now. A directory that is missing is left out; any other stat
+// error fails, so a repository that cannot be identified is never backed up.
+func (s *fileSource) skippedDirs() (map[inodeKey]bool, error) {
+	var keys map[inodeKey]bool
+	for _, d := range s.skipDirs {
+		fi, err := os.Stat(d)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("arkfs: exclude dir: %w", err)
+		}
+		if !fi.IsDir() {
+			continue
+		}
+		if key, _, ok := fileID(fi); ok {
+			if keys == nil {
+				keys = make(map[inodeKey]bool)
+			}
+			keys[key] = true
+		}
+	}
+	return keys, nil
+}
+
 // WithExcludeCloudFiles leaves out files that exist only in the cloud, because
 // reading one makes the system download it and a backup would pull a whole
 // cloud share onto the disk. It skips regular files named like ".name.icloud"
@@ -151,6 +205,18 @@ func (s *fileSource) leftOut(rel string, d os.DirEntry) (os.FileInfo, bool, erro
 // The directory must exist. Its own mode, owner, mtime and extended attributes
 // are part of the snapshot, whatever is excluded below it. A bad exclude
 // pattern fails with an error that wraps [path.ErrBadPattern].
+//
+// A root that is a regular file yields that file as the only entry, under its
+// base name and with no root entry, so a restore writes it as dest/name. Its
+// name and ark/path label are its absolute path, as for a directory. Exclude
+// patterns on a file root fail, the cloud option does not leave it out, and
+// WithExcludeDir has no effect on it.
+//
+// A root that is a symlink is followed, to a directory or a regular file, as
+// tar -H does; symlinks below the root stay links. The name and the ark/path
+// label are the path of the link, not of its target, and a file root is named
+// after the link. The target is resolved at every walk. A symlink whose target
+// does not exist fails with an error that says so.
 func NewSource(root string, opts ...SourceOption) (ark.Source, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -160,11 +226,19 @@ func NewSource(root string, opts ...SourceOption) (ark.Source, error) {
 	if err != nil {
 		return nil, fmt.Errorf("arkfs: stat %q: %w", abs, err)
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("arkfs: %q is not a directory", abs)
+	link := info.Mode()&os.ModeSymlink != 0
+	if link {
+		if info, err = os.Stat(abs); err != nil {
+			return nil, fmt.Errorf("arkfs: %q is a symlink whose target cannot be examined: %w", abs, err)
+		}
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("arkfs: %q is neither a directory nor a regular file", abs)
 	}
 	s := &fileSource{
 		root: abs,
+		file: !info.IsDir(),
+		link: link,
 		meta: ark.SourceMeta{
 			Name:   abs,
 			Type:   ark.SourceTypeFile,
@@ -179,6 +253,9 @@ func NewSource(root string, opts ...SourceOption) (ark.Source, error) {
 		if err := opt(s); err != nil {
 			return nil, err
 		}
+	}
+	if s.file && len(s.meta.Excludes) > 0 {
+		return nil, fmt.Errorf("arkfs: %q is a file, exclude patterns apply only below a directory", abs)
 	}
 	if len(s.meta.Excludes) > 0 {
 		if s.exclude, err = arkglob.New(s.meta.Excludes...); err != nil {
@@ -380,10 +457,21 @@ func (s *fileSource) walk(
 	leave func(entry ark.FileInfo, reason error) error,
 ) error {
 	linked := make(map[inodeKey]string)
+	skipDirs, err := s.skippedDirs()
+	if err != nil {
+		return err
+	}
 
-	return filepath.WalkDir(s.root, func(path string, d os.DirEntry, walkErr error) error {
+	root := s.root
+	if s.link {
+		if root, err = filepath.EvalSymlinks(s.root); err != nil {
+			return fmt.Errorf("arkfs: resolve source root %s: %w", s.root, err)
+		}
+	}
+
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if leave == nil && path != s.root && leftOutError("list", path, walkErr) != nil {
+			if leave == nil && path != root && leftOutError("list", path, walkErr) != nil {
 				return filepath.SkipDir
 			}
 			return fmt.Errorf("arkfs: walk error at %s: %w", path, walkErr)
@@ -395,18 +483,36 @@ func (s *fileSource) walk(
 		default:
 		}
 
-		rel, err := filepath.Rel(s.root, path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return fmt.Errorf("arkfs: relative path for %s: %w", path, err)
 		}
 		// Normalize to forward slashes for consistent snapshot format.
 		rel = filepath.ToSlash(rel)
+		// The root must still be what NewSource accepted: a directory, or a
+		// regular file. A link retargeted since, or a path replaced, would
+		// otherwise yield a root of the wrong type.
+		if path == root {
+			switch {
+			case s.file && d.IsDir():
+				return fmt.Errorf("arkfs: source root %s is a directory now, was a file", s.root)
+			case !s.file && !d.IsDir():
+				return fmt.Errorf("arkfs: source root %s is not a directory now, was one", s.root)
+			case !d.IsDir() && !d.Type().IsRegular():
+				return fmt.Errorf("arkfs: source root %s is neither a directory nor a regular file now", s.root)
+			}
+		}
+		// A file root is the one entry, under its own name.
+		if s.file {
+			rel = filepath.Base(s.root)
+		}
 
 		// The root itself is yielded as ".", whatever the options leave out
 		// below it: no pattern matches it, and it is listed in any case.
+		isRoot := path == root
 		var fi os.FileInfo
 		var skip bool
-		if rel != "." {
+		if !isRoot {
 			fi, skip, err = s.leftOut(rel, d)
 		}
 		if err == nil && !skip && fi == nil {
@@ -415,7 +521,7 @@ func (s *fileSource) walk(
 		}
 		if err != nil {
 			reason := leftOutError("lstat", path, err)
-			if reason == nil || rel == "." {
+			if reason == nil || isRoot {
 				return fmt.Errorf("arkfs: info %s: %w", path, err)
 			}
 			if leave != nil {
@@ -424,6 +530,11 @@ func (s *fileSource) walk(
 				}
 			}
 			skip = true
+		}
+		if !skip && len(skipDirs) > 0 && !isRoot && fi.IsDir() {
+			if key, _, ok := fileID(fi); ok && skipDirs[key] {
+				return filepath.SkipDir
+			}
 		}
 		if skip {
 			if d.IsDir() {

@@ -25,9 +25,8 @@ const treeNodeCacheEntries = 1 << 18
 // mount or a file server browsing many snapshots opens one Reader instead of
 // taking a lock per call.
 //
-// The shared lock is held until Close, so a Prune, which needs the exclusive
-// lock, waits or fails for as long as the Reader is open. A Forget still
-// runs: it deletes the manifest only, and what the Reader reads stays stored.
+// The shared lock is held until Close, so a Forget or a Prune, which need the
+// exclusive lock, waits or fails for as long as the Reader is open.
 //
 // The file systems the Reader hands out take no context: the context passed
 // to OpenReader bounds every read of the session, and Close cancels the reads
@@ -55,16 +54,24 @@ type ReaderOption func(*readerConfig)
 type readerConfig struct{}
 
 // OpenReader takes the shared lock and returns a read session that holds it
-// until Close. The lock blocks Prune for the session's lifetime; see Reader.
+// until Close. The lock blocks Forget and Prune for the session's lifetime;
+// see Reader.
 // Canceling ctx ends the session's reads, Close still has to be called.
 func (r *Repository) OpenReader(ctx context.Context, opts ...ReaderOption) (*Reader, error) {
-	lockCtx, lock, err := r.acquire(ctx, false, accessRead)
+	opCtx, leave, err := r.enter(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(lockCtx)
+	defer leave()
+	ctx, cancel := context.WithCancel(ctx)
+	defer context.AfterFunc(opCtx, cancel)()
+	ctx, lock, err := r.acquire(ctx, false, accessRead)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	chunks, trees := r.stores()
-	return &Reader{
+	rd := &Reader{
 		repo:    r,
 		ctx:     ctx,
 		cancel:  cancel,
@@ -72,11 +79,26 @@ func (r *Repository) OpenReader(ctx context.Context, opts ...ReaderOption) (*Rea
 		trees:   trees,
 		fetcher: r.newChunkFetcher(ctx, chunks, newChunkCache(defaultRestoreCache)),
 		nodes:   newNodeCache(treeNodeCacheEntries),
-	}, nil
+	}
+	r.mu.Lock()
+	closed := r.closed
+	if !closed {
+		if r.readers == nil {
+			r.readers = make(map[*Reader]struct{})
+		}
+		r.readers[rd] = struct{}{}
+	}
+	r.mu.Unlock()
+	if closed {
+		_ = rd.Close()
+		return nil, fmt.Errorf("ark: repository: %w", fs.ErrClosed)
+	}
+	return rd, nil
 }
 
 // Close cancels the reads still running, waits for the calls in progress and
-// releases the shared lock, which unblocks Prune. No goroutine of the session
+// releases the shared lock, which unblocks Forget and Prune. Closing the Repository closes
+// its open Readers. No goroutine of the session
 // outlives it. Files opened from the session fail with [fs.ErrClosed] after it.
 // Close is safe to call more than once.
 func (rd *Reader) Close() error {
@@ -87,6 +109,9 @@ func (rd *Reader) Close() error {
 		rd.mu.Unlock()
 		rd.fetcher.close()
 		rd.lock.release(rd.ctx)
+		rd.repo.mu.Lock()
+		delete(rd.repo.readers, rd)
+		rd.repo.mu.Unlock()
 	})
 	return nil
 }
@@ -114,6 +139,50 @@ func (rd *Reader) Snapshots(ctx context.Context, filter SnapshotFilter) ([]*Snap
 	defer cancel()
 	defer context.AfterFunc(rd.ctx, cancel)()
 	return rd.repo.Snapshots(ctx, filter)
+}
+
+// Walk calls fn for every entry of a snapshot as Repository.Walk does, with
+// the session's tree cache, so a walk takes no lock and reads each tree node
+// once for the whole session. Canceling ctx or the session's context, or
+// closing the Reader, ends the call. The session's lock is held while a tree
+// node is read, not while fn runs, so fn may call the Reader, Close included.
+func (rd *Reader) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error, opts ...WalkOption) error {
+	ctx, leave, err := rd.repo.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(rd.ctx, cancel)()
+	m, err := rd.walkManifest(ctx, snapshotID)
+	if err != nil {
+		return err
+	}
+	return walkEntries(ctx, rd.walkLoad, m, fn)
+}
+
+func (rd *Reader) walkManifest(ctx context.Context, snapshotID SnapshotID) (*manifest, error) {
+	if err := rd.enter(); err != nil {
+		return nil, fmt.Errorf("ark: reader: %w", err)
+	}
+	defer rd.leave()
+	id, err := rd.repo.resolveID(ctx, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	return rd.repo.loadManifest(ctx, id)
+}
+
+// walkLoad reads one tree node through the session cache under the session's
+// lock and its context, so a walk's own cancellation never fails a load other
+// callers wait on.
+func (rd *Reader) walkLoad(hash string) (*treeNode, error) {
+	if err := rd.enter(); err != nil {
+		return nil, fmt.Errorf("ark: reader: %w", err)
+	}
+	defer rd.leave()
+	return rd.nodes.load(hash, func() (*treeNode, error) { return loadTreeNode(rd.ctx, rd.trees, hash) })
 }
 
 // FS returns the file system of one snapshot. snapshotID is a full snapshot

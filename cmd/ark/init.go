@@ -4,15 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/urfave/cli/v3"
 
 	"github.com/alexjoedt/ark"
-	"github.com/alexjoedt/ark/arksftp"
 	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
@@ -47,10 +44,8 @@ func initCommand() *cli.Command {
 				return err
 			}
 
-			if dir, ok := arkuri.LocalPath(uri); ok {
-				if err := requireEmptyDir(dir); err != nil {
-					return err
-				}
+			dir, local := arkuri.LocalPath(uri)
+			if local {
 				if err := createRepoDir(dir); err != nil {
 					return err
 				}
@@ -62,12 +57,20 @@ func initCommand() *cli.Command {
 			}
 			defer b.Close()
 
-			if s, ok := b.(*arksftp.Backend); ok {
-				empty, err := s.Empty(ctx)
-				if err != nil {
+			// arklocal and arksftp both have Empty; init never writes into a
+			// directory that holds anything. ErrUnsupported means the backend
+			// cannot tell, as without the method.
+			if e, ok := b.(interface {
+				Empty(ctx context.Context) (bool, error)
+			}); ok {
+				empty, err := e.Empty(ctx)
+				if err != nil && !errors.Is(err, errors.ErrUnsupported) {
 					return fmt.Errorf("check repository %s: %w", uri, err)
 				}
-				if !empty {
+				if err == nil && !empty {
+					if local {
+						return fmt.Errorf("repository path %s exists and is not empty", dir)
+					}
 					return fmt.Errorf("repository %s exists and is not empty", uri)
 				}
 			}
@@ -94,27 +97,6 @@ func initCommand() *cli.Command {
 			return nil
 		},
 	}
-}
-
-// requireEmptyDir refuses a local repository path that exists and holds
-// anything, so init never writes into a directory it did not create.
-func requireEmptyDir(dir string) error {
-	f, err := os.Open(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("check repository path %s: %w", dir, err)
-	}
-	defer f.Close()
-	_, err = f.Readdirnames(1)
-	switch {
-	case errors.Is(err, io.EOF):
-		return nil
-	case err != nil:
-		return fmt.Errorf("check repository path %s: %w", dir, err)
-	}
-	return fmt.Errorf("repository path %s exists and is not empty", dir)
 }
 
 // syncDir flushes the entries of the directory at p; tests swap it.

@@ -266,7 +266,10 @@ func WithRestoreProgress(fn ProgressFunc) RestoreOption {
 }
 
 // WithRestorePaths restores only the entries under the given paths. Prefixes
-// are matched against the snapshot's own paths. Restore returns an error
+// are matched against the snapshot's own paths. The empty string and "." name
+// the root: alone they restore the whole snapshot, like no path at all. Beside
+// other paths an empty entry is dropped, it does not widen the restore.
+// Restore returns an error
 // wrapping [ErrPathNotFound], and writes nothing, when one of the paths
 // matches no entry, however many others do. The walk is pruned before any
 // chunk is read, so the skipped part costs nothing.

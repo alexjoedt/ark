@@ -30,7 +30,15 @@ snap, err := repo.Backup(ctx, src)
 | `arkfs.WithName` | a source name other than the path |
 | `arkfs.WithExclude` | leave out paths that match a pattern |
 | `arkfs.WithExcludeFile` | read exclude patterns from a file |
+| `arkfs.WithExcludeDir` | leave out a directory, such as a local repository inside the source |
 | `arkfs.WithExcludeCloudFiles` | skip files that exist only in the cloud |
+
+`WithExcludeDir` takes directories, not patterns, and matches them by device and inode: the
+directory is skipped when the walk reaches it through another path, and a directory of the same
+name elsewhere is kept. A directory that does not exist or lies outside the root has no effect,
+and the snapshot does not record the option. It cannot see a repository that the backup reaches
+through SFTP to localhost or through a second mount of the same file system; those are different
+inodes to the walk.
 
 The patterns follow restic's rules, with a few differences. They are the rules of the CLI's
 `--exclude`, see [Excludes](../cli/commands.md#excludes). The package `arkglob` implements the
@@ -340,6 +348,34 @@ in `RestoreResult.Warnings`; any other error from `Close` fails the restore. `ar
 mode, mtime or extended attribute it couldn't set this way, and an owner it may set: any as root,
 without root a file of the user's own and a group they are in, unless the filesystem refuses that
 chown with `EPERM` or `ENOTSUP`. Any other owner it leaves alone and reports none.
+
+## Restore one file to a path of your choice
+
+`Restore` has no option that strips leading directories or names the target file. A sink that wraps
+`arkfs.NewSink` does it: it passes the one entry you want to the wrapped sink under a new name and
+drops the others. The wrapped sink sets the owner, mode, mtime and extended attributes as for any
+restore.
+
+```go
+func (s *oneFileSink) Receive(ctx context.Context, e ark.FileInfo, r io.Reader) error {
+	if path.Clean(e.Path) != s.from {
+		return nil
+	}
+	e.Path = s.name
+	return s.Sink.Receive(ctx, e, r)
+}
+
+// to is out/style.css, so the wrapped sink's root is out.
+_, err := repo.Restore(ctx, id, sink, ark.WithRestorePaths("css/site.css"))
+```
+
+`WithRestorePaths` limits the walk, so only that file's chunks are read. The wrapper doesn't cover a
+hardlink: its entry names the target through `LinkDest`, which the wrapper doesn't rewrite, so the
+example fails the restore for a path that isn't a regular file. Restore a directory the usual way
+if you need links kept.
+
+The complete program, with a test that checks mode, mtime and extended attributes, is
+[`examples/restoreone`](https://github.com/alexjoedt/ark/tree/main/examples/restoreone).
 
 ## Test your source and sink
 

@@ -31,6 +31,18 @@ Index objects are stored under the context of the operation, never detached from
 that was stopped, or whose lock went stale and lost its context, cannot publish an index for packs
 a prune has deleted in the meantime.
 
+Amended 2026-12-13: index objects are written only while the lock is held and checked, and the
+caller's cancellation no longer drops the packs stored since the last checkpoint. A backup that
+ends without a manifest while it holds its lock, because it was cancelled or a source or backend
+call failed, runs one last flush before it releases the lock. That flush runs under a context
+only the loss of the lock cancels: it ends when the lock reaches its refresh timeout, and the
+check before every index Put refuses after that. It gives up after a fixed 30 s, also when the
+backend blocks, and then leaves the packs unlisted as before. It lists only packs whose Put
+returned, after a Sync, so the write order above holds. A flush that fails keeps the packs it
+did not list for the next one. `Close` during a backup can therefore take up to 30 s.
+`TestFailedBackupListsItsPacks`, `TestCancelledBackupGivesUpTheLastFlush` and
+`TestFlushKeepsThePacksItDidNotList` pin it.
+
 Markers and repair mode are removed, with their namespace. A pack that was cut short is listed by
 no index, because its index object would have come after the Sync; nothing reads it and prune
 deletes it. Check keeps its warning for a lock that does not open.
@@ -73,7 +85,8 @@ This supersedes the part of 0005 about torn objects, markers and repair mode. Th
 
 A killed or cancelled backup leaves packs behind and no state that later runs have to honour: no
 marker, no repair mode, no extra reads after an unclean end. What it stored before its last
-checkpoint is reused, the rest is deleted by the next prune. `TestDurabilityBarriers` and
+checkpoint is reused, and since the amendment above so is what a cancelled or failed backup
+stored before it returned; the rest is deleted by the next prune. `TestDurabilityBarriers` and
 `TestImportWritesInBackupOrder` pin the write order by replaying every Put and Sync,
 `TestBackupCheckpointsItsIndex` and `TestSessionCheckpointsAtTheRecordCap` the two checkpoint
 triggers and the reuse after an interrupt.

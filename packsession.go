@@ -124,9 +124,10 @@ func (p *packSession) due() bool {
 
 // flushIndex syncs and then stores index objects for the packs stored before
 // the Sync began. Without force it does so only while a checkpoint is due. It
-// runs under the context of the operation and never detached from it: a
-// writer that was stopped, or whose lock went stale, must not publish an
-// index for packs a prune may have deleted.
+// runs under the context of the operation, which only salvage detaches from
+// the caller's cancellation: a writer whose lock went stale must not publish
+// an index for packs a prune may have deleted, and checkLock refuses every
+// index object it would store. Packs it did not list stay for the next flush.
 func (p *packSession) flushIndex(ctx context.Context, force bool) error {
 	if err := take(ctx, p.flushing); err != nil {
 		return err
@@ -143,6 +144,7 @@ func (p *packSession) flushIndex(ctx context.Context, force bool) error {
 	p.mu.Unlock()
 
 	if err := p.backend.Sync(ctx); err != nil {
+		p.keep(packs, 0)
 		return fmt.Errorf("ark: failed to sync packs: %w", err)
 	}
 	for i, s := range []*objectStore{p.chunks, p.trees} {
@@ -152,10 +154,57 @@ func (p *packSession) flushIndex(ctx context.Context, force bool) error {
 		names, err := s.index.write(ctx, packs[i])
 		p.indexed[i] = append(p.indexed[i], names...)
 		if err != nil {
+			// An index object that was stored lists some packs of this
+			// side; which, write does not say, so only a side it stored
+			// nothing for goes back.
+			if len(names) > 0 {
+				i++
+			}
+			p.keep(packs, i)
 			return err
 		}
 	}
 	return nil
+}
+
+// keep returns the packs a flush did not list to the stored ones, the sides
+// from from on.
+func (p *packSession) keep(packs [2][]indexedPack, from int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := from; i < len(packs); i++ {
+		p.stored[i] = append(p.stored[i], packs[i]...)
+		for _, pack := range packs[i] {
+			p.pending += len(pack.entries)
+		}
+	}
+}
+
+// salvageTimeout is how long the last flush of a backup that ends without a
+// manifest may take. A variable so the test binary can shorten it.
+var salvageTimeout = 30 * time.Second
+
+// salvage lists the packs of a backup that ends without a manifest, so the
+// next run does not store their blobs again. The caller's cancellation does
+// not stop it, the loss of the lock does: it ends when the lock held through
+// ctx reaches its timeout, also by the wall clock after a suspend, and
+// checkLock refuses every index object after that. After salvageTimeout it
+// gives up and leaves the packs unlisted, as a crash would.
+func (p *packSession) salvage(ctx context.Context) error {
+	l, _ := ctx.Value(heldLockKey{}).(*repoLock)
+	d := salvageTimeout
+	if l != nil {
+		d = min(d, l.left())
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
+	defer cancel()
+	if l != nil {
+		go l.stopOnExpiry(ctx, cancel, lockCheckInterval)
+	}
+	if err := checkLock(ctx); err != nil {
+		return err
+	}
+	return p.flushIndex(ctx, true)
 }
 
 // finish stores the open packs and lists every pack of the run in the index.

@@ -222,6 +222,26 @@ func TestBackupScanTotalsReachStoreEvents(t *testing.T) {
 	log.storeTotals(t, int(snap.Stats.FileCount), snap.Stats.TotalSize)
 }
 
+func TestBackupFinalizeEventCarriesTheTotals(t *testing.T) {
+	for _, scan := range []bool{false, true} {
+		repo := openConcRepo(t, 2)
+		var src ark.Source = &concSource{name: "s", files: concFiles(20)}
+		var opts []ark.BackupOption
+		if scan {
+			src = newScanSource(&concSource{name: "s", files: concFiles(20)}, true, scanSucceeds)
+			opts = append(opts, ark.WithBackupScan())
+		}
+		log := newEventLog()
+		snap := log.backup(t, repo, src, opts...)
+		e := log.events[len(log.events)-1]
+		if e.FilesTotal != e.FilesDone || e.BytesTotal != e.BytesDone ||
+			e.FilesDone != snap.Stats.FileCount || e.BytesDone != snap.Stats.TotalSize || e.FilesTotal == 0 {
+			t.Errorf("scan=%v: finalize event %+v, want totals equal to done and the snapshot's %d files %d bytes",
+				scan, e, snap.Stats.FileCount, snap.Stats.TotalSize)
+		}
+	}
+}
+
 // slowRewalk is a ConcurrentSource whose walks take a few milliseconds per
 // entry and whose opens take more, so the scan's throttled events land among
 // the store's.

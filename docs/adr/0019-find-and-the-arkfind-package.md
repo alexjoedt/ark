@@ -46,13 +46,26 @@ snapshot.
 - Not an exact-name match mode in `arkglob`, because restic lists a matched directory's contents
   too and the matcher's API stays as small as it is.
 - Not one lock over the whole search, because Walk takes its own and the public API offers no
-  other; each Walk takes the shared lock and loads the tree index again.
+  other; each Walk takes the shared lock and loads the tree index again. Amended 2026-12-13,
+  after the tag, as an addition: `Reader.Walk` now exists, so `Find` opens one `Reader` for the
+  search and walks every snapshot through it, one lock with its 200 ms settle delay and one tree
+  index load in all. Ten one-file snapshots took 2.02 s before and take about 0.2 s now. The new
+  `FindReader(ctx, rd, filter, patterns, fn, opts...)` searches through a `Reader` the caller
+  holds and takes no lock of its own.
 
 ## Consequences
 
 A find over N snapshots costs one read of the manifests and N walks, each with a lock, a tree
 index load and a read of every tree node of the snapshot; no file content is read. A prune can run
-between two walks, which the skip of a forgotten snapshot absorbs. Tests in
+between two walks, which the skip of a forgotten snapshot absorbs. Since the amendment, the search
+costs one lock and one tree index load, and a tree node shared by two snapshots is read once. A
+prune and a forget take the exclusive lock, so both wait for the whole search, and so does any
+other exclusive operation from another process; it fails with `ErrRepoLocked` when the search
+outlasts its lock timeout. The skip of a forgotten snapshot stays for a forget that ignored the
+search's lock as stale or after a forced unlock (`TestFindTakesOneLockForTheSearch`,
+`TestFindMatchesOneWalkPerSnapshot`). `FindReader` searches with the index its `Reader` loaded at
+its first read, so a snapshot stored after that ends the search with `ErrMissingTree`; a new
+`Reader` sees it (`TestFindReaderMissesSnapshotStoredAfterFirstRead`). Tests in
 `arkfind/arkfind_test.go` pin the order and grouping (`TestFindNewestFirstGroupedInTreeOrder`),
 the match rule (`TestFindMatchRule`), the filter (`TestFindFilter`) and the error behaviour
 (`TestFindBadPatternsTouchNoRepository`, `TestFindStopsOnCallbackError`,

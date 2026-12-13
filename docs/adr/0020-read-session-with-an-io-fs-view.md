@@ -55,7 +55,9 @@ one fail with an error wrapping `fs.ErrInvalid`.
 ## Consequences
 
 A Prune waits or fails with `ErrRepoLocked` for as long as a session is open; a Forget still
-runs and deletes only the manifest, so open file systems keep reading. Each index loads once per
+runs and deletes only the manifest, so open file systems keep reading. Amended 2026-12-13: since
+2026-11-22 a Forget that removes takes the exclusive lock, so it waits or fails like a Prune.
+Each index loads once per
 session, so a snapshot a backup stores after the session's first read lists in `Snapshots`, but
 the trees and chunks it added are not found; a new session reads it, and a refresh is left to the
 mount. One hung backend

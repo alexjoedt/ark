@@ -178,6 +178,14 @@ func SetLockRefreshInterval(d time.Duration) (restore func()) {
 	return func() { lockRefreshInterval = old }
 }
 
+// SetSalvageTimeout sets how long the last flush of a failed backup may take,
+// until the returned func restores the old timeout.
+func SetSalvageTimeout(d time.Duration) (restore func()) {
+	old := salvageTimeout
+	salvageTimeout = d
+	return func() { salvageTimeout = old }
+}
+
 // SetPackLimits lowers the size that closes a pack of r and the number of
 // blobs a run of r stores before it lists them in an index object, so a small
 // source fills several packs and several index objects.

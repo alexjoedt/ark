@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 // orderBackend notes every Put by namespace and every Sync, in order.
@@ -108,5 +109,113 @@ func TestSessionCheckpointsAtTheRecordCap(t *testing.T) {
 	}
 	if n := table.count(); n != total || indexPuts() != 2 {
 		t.Errorf("after finish %d index objects list %d blobs, want 2 and %d", indexPuts(), n, total)
+	}
+}
+
+// failingSyncBackend fails the next Sync while fail is set.
+type failingSyncBackend struct {
+	*stubBackend
+	fail bool
+}
+
+func (b *failingSyncBackend) Sync(ctx context.Context) error {
+	if b.fail {
+		b.fail = false
+		return context.Canceled
+	}
+	return b.stubBackend.Sync(ctx)
+}
+
+// TestFlushKeepsThePacksItDidNotList: a flush cut short before its index
+// object leaves its packs to the next flush, which lists them all.
+func TestFlushKeepsThePacksItDidNotList(t *testing.T) {
+	ctx := context.Background()
+	codec := newObjectCodec()
+	defer codec.Close()
+	b := &failingSyncBackend{stubBackend: newStubBackend()}
+	session := testSession(b, codec, newMasterKey("repo"))
+	store := session.chunks
+	store.writer.target = 4 << 10
+	const total = 500
+	for i := range total {
+		data := fmt.Appendf(nil, "blob %d", i)
+		if _, err := store.putNamed(ctx, store.name(data), data); err != nil {
+			t.Fatalf("putNamed: %v", err)
+		}
+	}
+	if err := store.writer.flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	b.fail = true
+	if err := session.flushIndex(ctx, true); err == nil {
+		t.Fatal("flushIndex with a failing Sync returned nil")
+	}
+	if err := session.flushIndex(ctx, true); err != nil {
+		t.Fatalf("second flushIndex: %v", err)
+	}
+	table, err := newPackIndex(b, store.space, store.index.logger).load(ctx)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if n := table.count(); n != total {
+		t.Errorf("the index lists %d blobs, want all %d", n, total)
+	}
+}
+
+// blockingSyncBackend blocks every Sync until its context ends, and signals
+// entered when one starts.
+type blockingSyncBackend struct {
+	Backend
+	entered chan struct{}
+}
+
+func (b *blockingSyncBackend) Sync(ctx context.Context) error {
+	b.entered <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// TestSalvageStopsWhenTheLockExpires: after the caller's cancellation the
+// lock is no longer refreshed or watched, and a host that sleeps through the
+// last flush wakes up with the lock past its timeout. The flush in flight
+// then stops, not only at salvageTimeout.
+func TestSalvageStopsWhenTheLockExpires(t *testing.T) {
+	restore := lockCheckInterval
+	lockCheckInterval = time.Millisecond
+	defer func() { lockCheckInterval = restore }()
+
+	repo, _, clock := lockRepo(t)
+	parent, cancelParent := context.WithCancel(context.Background())
+	ctx, lock, err := repo.acquire(parent, false, accessWrite)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer releaseAndWait(context.Background(), lock)
+
+	b := &blockingSyncBackend{Backend: repo.backend, entered: make(chan struct{}, 1)}
+	repo.backend = b
+	session := repo.writeSession()
+	store := session.chunks
+	data := []byte("blob")
+	if _, err := store.putNamed(ctx, store.name(data), data); err != nil {
+		t.Fatalf("putNamed: %v", err)
+	}
+	if err := store.writer.flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	cancelParent()
+	<-lock.done
+
+	done := make(chan error, 1)
+	go func() { done <- session.salvage(ctx) }()
+	<-b.entered
+	clock.advance(lockRefreshTimeout)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("salvage returned nil after the lock expired")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the last flush runs on after the lock expired")
 	}
 }

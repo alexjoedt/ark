@@ -9,6 +9,7 @@ func (*Profile) Source() (ark.Source, error)
 func (*Profile) Validate() error
 func (Hooks) Run(context.Context, HookEnv, func(context.Context) error) error
 func CheckFile(fs.FileInfo) error
+func CheckPasswordFile(fs.FileInfo) error
 func Decode(io.Reader, any, string) error
 func Load(string) (*Profile, error)
 func ReadPasswordFile(string) (string, error)

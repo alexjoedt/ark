@@ -54,7 +54,8 @@ type Option func(*config)
 type config struct{}
 
 // Open resolves s to a backend. A string with no scheme is a local path.
-// The caller closes the returned backend.
+// It creates no directory: a local path that does not exist is an error that
+// wraps [fs.ErrNotExist]. The caller closes the returned backend.
 func Open(ctx context.Context, s string, opts ...Option) (ark.Backend, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

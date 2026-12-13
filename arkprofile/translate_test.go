@@ -3,6 +3,7 @@ package arkprofile_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -331,6 +332,63 @@ func TestSourceWithoutAPath(t *testing.T) {
 	_, err := (&arkprofile.Profile{Name: "docs"}).Source()
 	if !errors.Is(err, arkprofile.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestSourceLeavesOutALocalRepository(t *testing.T) {
+	src := t.TempDir()
+	repo := filepath.Join(src, "repo")
+	other := filepath.Join(src, "other")
+	for _, d := range []string{repo, other} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "config"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	walk := func(t *testing.T, p arkprofile.Profile) []string {
+		t.Helper()
+		s, err := p.Source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		err = s.Walk(context.Background(), func(e ark.FileInfo, _ func() (io.ReadCloser, error)) error {
+			paths = append(paths, e.Path)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	for _, r := range []string{repo, "local://" + repo, link} {
+		got := walk(t, arkprofile.Profile{Repo: r, Backup: arkprofile.Backup{Path: src}})
+		if want := []string{".", "other", "other/config"}; !slices.Equal(got, want) {
+			t.Errorf("repo %s: walk = %v, want %v", r, got, want)
+		}
+	}
+	got := walk(t, arkprofile.Profile{Repo: "sftp://u@h/" + repo, Backup: arkprofile.Backup{Path: src}})
+	if !slices.Contains(got, "repo/config") {
+		t.Errorf("sftp repo: walk = %v, want repo/config kept", got)
+	}
+	for _, path := range []string{repo, link} {
+		_, err := (&arkprofile.Profile{Repo: repo, Backup: arkprofile.Backup{Path: path}}).Source()
+		if !errors.Is(err, arkprofile.ErrInvalid) {
+			t.Errorf("path %s in the repository: err = %v, want ErrInvalid", path, err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (&arkprofile.Profile{Repo: link, Backup: arkprofile.Backup{Path: filepath.Join(repo, "sub")}}).Source()
+	if !errors.Is(err, arkprofile.ErrInvalid) {
+		t.Errorf("path below the repository: err = %v, want ErrInvalid", err)
 	}
 }
 

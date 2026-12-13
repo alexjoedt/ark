@@ -468,6 +468,43 @@ func TestRestoreRefusesAPathThatMatchesNothing(t *testing.T) {
 	}
 }
 
+// TestRestorePathsNameTheRoot pins what the WithRestorePaths godoc says: no
+// path, "" and "." restore the whole snapshot, and an empty entry beside
+// others is dropped, so it does not widen the restore.
+func TestRestorePathsNameTheRoot(t *testing.T) {
+	ctx := context.Background()
+	repo := chunkyRepo(t, arkmem.New())
+	snap, err := repo.Backup(ctx, bigFiles(t))
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	for _, tc := range []struct {
+		paths   []string
+		wantAll bool
+	}{
+		{nil, true},
+		{[]string{""}, true},
+		{[]string{"."}, true},
+		{[]string{"", "b"}, false},
+	} {
+		sink := &recordingSink{}
+		if _, err := repo.Restore(ctx, snap.ID, sink, ark.WithRestorePaths(tc.paths...)); err != nil {
+			t.Fatalf("paths %q: Restore: %v", tc.paths, err)
+		}
+		_, hasA := sink.written["a/two.bin"]
+		_, hasB := sink.written["b/three.bin"]
+		if !hasB || hasA != tc.wantAll {
+			t.Errorf(
+				"paths %q: a/two.bin restored %v, b/three.bin %v; want %v and true",
+				tc.paths,
+				hasA,
+				hasB,
+				tc.wantAll,
+			)
+		}
+	}
+}
+
 func TestRestoreContentSurvivesStreaming(t *testing.T) {
 	ctx := context.Background()
 	repo := chunkyRepo(t, arkmem.New())

@@ -46,8 +46,9 @@ A skipped or dropped scan is logged at debug level.
   events go through the mutex the store's events use, so calls never overlap.
 - The backup never depends on the scan: a scan that fails is dropped, one that is still running
   when every file is stored is cancelled, and the backup waits for it to return before its
-  `PhaseFinalize` event. Totals are best effort, as in restic: an incremental backup that stores
-  faster than the scan walks ends without them.
+  `PhaseFinalize` event, which carries the snapshot's totals, equal to its `FilesDone` and
+  `BytesDone`, with or without the scan. Totals are best effort, as in restic: an incremental backup
+  that stores faster than the scan walks ends without them.
 - The cost bar, on the 200k-file benchmark dataset on SSD: at most 5% more wall time for an
   initial backup and 10% for an incremental one than without the scan. Measured on 2026-11-15 with alternating order
   and a discarded run after each change of the data, median of 5 initial and 10 incremental runs

@@ -145,7 +145,10 @@ Several snapshots start with the prefix you gave. Add a few more characters.
 ### A backup was interrupted
 
 Run it again. An interrupted backup leaves no snapshot and doesn't touch the existing ones. The
-second run uploads only what the first one didn't save.
+second run uploads only what the first one didn't save. A backup that is cancelled, with ctrl-c for
+example, or that fails saves its progress before it exits, which can take up to 30 seconds. A
+second ctrl-c exits at once and skips that. A killed process keeps only what it had saved by its
+last checkpoint, about every 10 minutes.
 
 The interrupted run can leave packs behind that no snapshot uses. `ark check` reports them as a
 warning, and the next `ark prune` removes them.

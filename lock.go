@@ -569,6 +569,33 @@ func (l *repoLock) expireAt(now, start time.Time) bool {
 	return true
 }
 
+// left is how long the lock goes on before it reaches its timeout.
+func (l *repoLock) left() time.Duration {
+	now, start := l.repo.lockNow(), time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.timeout - max(now.Sub(l.stored), start.Sub(l.started))
+}
+
+// stopOnExpiry calls cancel once the lock reaches its timeout, until ctx ends.
+// It checks every interval as watch does, for a call that runs on after the
+// operation's cancellation ended keepAlive and with it watch.
+func (l *repoLock) stopOnExpiry(ctx context.Context, cancel context.CancelFunc, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-l.expired:
+			cancel()
+			return
+		case <-t.C:
+			l.expire()
+		}
+	}
+}
+
 // abort cancels the operation whose lock went without a refresh for since and
 // lets release stop waiting for a refresh in flight. Only the first call
 // counts, and it logs only for an operation neither its caller nor a release
@@ -638,6 +665,11 @@ func (r *Repository) removeLock(ctx context.Context, name string) bool {
 // Locks lists the lock objects in the repository, newest first, stale ones
 // included.
 func (r *Repository) Locks(ctx context.Context) ([]LockInfo, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	locks, _, refused, err := r.loadLocks(ctx)
 	if err = cmp.Or(err, refused); err != nil {
 		return nil, err
@@ -672,6 +704,11 @@ func WithUnlockForce() UnlockOption { return func(c *unlockConfig) { c.force = t
 // removes nothing when the repository requires a feature this build does not
 // know, to remove, to write or at all.
 func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int64, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer leave()
 	cfg := &unlockConfig{}
 	for _, o := range opts {
 		if o == nil {

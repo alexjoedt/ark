@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -333,5 +335,28 @@ func TestInstrumentedBackendCopyPathAndUnclosedGet(t *testing.T) {
 	}
 	if got := ib.Stats().Get; got.Calls != 1 || got.Bytes != int64(len(data)) || got.Errors != 0 {
 		t.Fatalf("closed Get: %+v, want 1 call and %d bytes", got, len(data))
+	}
+}
+
+func TestInstrumentedBackendEmpty(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	b, err := arklocal.New(dir)
+	if err != nil {
+		t.Fatalf("arklocal.New: %v", err)
+	}
+	ib := ark.Instrument(b)
+	if empty, err := ib.Empty(ctx); err != nil || !empty {
+		t.Fatalf("Empty of an empty dir = %v, %v; want true", empty, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := ib.Empty(ctx); err != nil || empty {
+		t.Fatalf("Empty over a foreign file = %v, %v; want false", empty, err)
+	}
+
+	if _, err := ark.Instrument(arkmem.New()).Empty(ctx); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("Empty over arkmem = %v, want errors.ErrUnsupported", err)
 	}
 }

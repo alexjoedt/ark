@@ -62,6 +62,11 @@ and the modification time, and where the file system has them, the change time a
 file that matches isn't read at all. The new snapshot points at the chunks the parent already
 listed for it.
 
+A file whose modification time lies within 2 seconds before the parent backup started, or after
+it, is read again even if everything else matches. A rewrite in the same timestamp tick leaves
+size and time unchanged, so the match can't be trusted. A file written seconds before a backup,
+and a backup run twice in a row, therefore read the file again once.
+
 This is why the first backup of a directory takes the longest, and the following ones take
 roughly as long as it takes to walk the directory.
 
@@ -94,7 +99,9 @@ repository itself. There are two kinds:
 | exclusive | `forget`, `prune`, `repair index`, `key passwd`, `info --exact` | nothing |
 
 So several backups can run at once, also from different machines, but a forget or a prune waits
-for all of them or fails. A command that can't get its lock exits with code 3. `--lock-wait DURATION` makes it
+for all of them or fails. Backups that overlap in content store it twice: each one writes the
+chunks that are new to it. A later prune deletes the copies only from a pack that holds nothing
+else in use; in any other pack they stay. Run them one at a time when you can. A command that can't get its lock exits with code 3. `--lock-wait DURATION` makes it
 wait instead.
 
 A running command refreshes its lock every few minutes. A lock left behind by a crashed process
@@ -106,9 +113,11 @@ minutes.
 A backup writes its data first and the snapshot last. If it's interrupted, no snapshot appears, and
 every existing snapshot is untouched.
 
-The work isn't lost either. A long backup saves its progress about every 10 minutes. When you run
-it again, it reads the files again but uploads only what came after the last save. Whatever the
-interrupted run left unreferenced is removed by the next prune.
+The work isn't lost either. A long backup saves its progress about every 10 minutes, and a backup
+that is cancelled or fails saves it once more before it exits, for up to 30 seconds. When you run
+it again, it reads the files again but uploads only what came after the last save. A killed
+process or a crash skips that last save. Whatever the interrupted run left unreferenced is removed
+by the next prune.
 
 ## Encryption
 

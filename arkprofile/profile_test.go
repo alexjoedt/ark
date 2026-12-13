@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -505,6 +506,29 @@ func TestCheckFileRefusesAForeignOwner(t *testing.T) {
 	}
 	if err := arkprofile.CheckFile(ownedBy{uid: me + 1}); err == nil {
 		t.Error("a file of another user was accepted")
+	}
+}
+
+func TestCheckPasswordFileAdvisesOnAReadableFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		perm    os.FileMode
+		wantErr bool
+	}{{0o600, false}, {0o640, true}, {0o644, true}, {0o666, true}} {
+		path := writeFile(t, filepath.Join(dir, "pw"+strconv.FormatUint(uint64(tc.perm), 8)), "secret\n", tc.perm)
+		if err := os.Chmod(path, tc.perm); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := arkprofile.CheckPasswordFile(fi); (got != nil) != tc.wantErr {
+			t.Errorf("mode %04o: got %v, want error %v", tc.perm, got, tc.wantErr)
+		}
+		if pw, err := arkprofile.ReadPasswordFile(path); err != nil || pw != "secret" {
+			t.Errorf("mode %04o: ReadPasswordFile = %q, %v", tc.perm, pw, err)
+		}
 	}
 }
 

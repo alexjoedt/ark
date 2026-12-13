@@ -59,6 +59,11 @@ func WithInfoExact() InfoOption { return func(c *infoConfig) { c.exact = true } 
 // manifest deleted while Info runs is left out. With WithInfoExact it adds
 // the unused bytes a prune dry run finds.
 func (r *Repository) Info(ctx context.Context, opts ...InfoOption) (*RepositoryInfo, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	cfg := &infoConfig{}
 	for _, o := range opts {
 		if o == nil {

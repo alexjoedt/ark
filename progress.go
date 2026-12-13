@@ -12,7 +12,9 @@ package ark
 //     PhaseScan events with the running count in FilesDone and BytesDone
 //     interleave with PhaseStore events while the scan runs; the last one
 //     also sets FilesTotal and BytesTotal, which every later PhaseStore event
-//     carries. A total is zero until it is final
+//     carries. A total is zero until it is final. PhaseFinalize carries the
+//     totals of the snapshot, equal to FilesDone and BytesDone, with or
+//     without WithBackupScan
 //   - restore: PhaseLoad, PhaseFetch and PhaseWrite interleaved, PhaseFinalize
 //     with the totals and the files, bytes and chunks restored
 //   - forget: PhaseLoad, PhaseFinalize with FilesDone = manifests removed

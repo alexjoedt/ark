@@ -63,7 +63,8 @@ Three steps:
 
 1. **Pick a backend.** A backend is where the repository lives. `arklocal` is a local directory.
 2. **Create and open the repository.** `ark.Init` creates it once, `ark.Open` opens it.
-3. **Back up and restore.** `arkfs.Backup` reads a directory, `arkfs.Restore` writes one.
+3. **Back up and restore.** `arkfs.Backup` reads a directory or one file, `arkfs.Restore` writes
+   it back.
 
 `Init` and `Open` are separate on purpose:
 
@@ -78,6 +79,15 @@ Creating the directory and calling `Init` on every run, as above, gives that pro
 the volume for `/srv/ark` not mounted, the program starts a new repository on the disk underneath.
 For a repository on a mounted volume, call `os.MkdirAll` and `Init` once at setup, and leave both
 out of the program that runs every day.
+
+`Init` writes into a directory that holds other files, and only fails for one that holds a
+repository. At setup, call `Empty` on the backend first and stop when it returns false, as
+`ark init` does. `arksftp.Backend.Empty` reports true for a missing or empty directory.
+`arklocal.Backend.Empty` reports true for an empty directory, and returns an error when the path
+no longer names the directory `New` opened, for example after the volume was unmounted. A backend
+wrapped by `ark.Instrument` forwards the call, or returns an error wrapping
+`errors.ErrUnsupported` when the wrapped backend has no `Empty`. That error means the backend
+cannot tell: go on as for a backend without the method.
 
 `arkfs.Backup` and `arkfs.Restore` are shortcuts. Underneath, a backup is
 `repo.Backup(ctx, source)` and a restore is `repo.Restore(ctx, snapshotID, sink)`, with a
@@ -152,6 +162,27 @@ repository. `Init` records the choice, and `Open` holds you to it:
 [Security](SECURITY.md) has the threat model, the accepted risks, and how to report a
 vulnerability.
 
+## Names that are not UTF-8
+
+A path or a name can hold any bytes, JSON only valid UTF-8. `ark.StoredString` turns a string into
+the form a manifest stores and `ark --json` prints, and `ark.ParseStoredString` turns it back. It
+refuses a `hex:` string that `StoredString` would not have written, such as upper case hex.
+
+## Results and warnings
+
+The result types, `ark.Snapshot`, `ark.RestoreResult` and the others, are no wire format. They
+carry no JSON tags, and an `[]error` field such as `Snapshot.Warnings` marshals as a list of `{}`.
+For JSON, use what `ark --json` prints: [JSON output](cli/json.md) lists every key, and a manifest
+has its own form in the repository's [format](format.md).
+
+A backup returns its warnings on the `Snapshot` it hands back, one error per entry the backup
+dropped or stored as read because it changed, or dropped because the source couldn't read it.
+Keep `Snapshot.Warnings` from that call. The repository stores only the count in
+`Snapshot.Stats.Warnings`, so `Snapshots` and `Snapshot` return the list as nil and the paths are
+gone. The stored count includes one more when the backup could not look up its parent snapshot or load
+it, which has no entry of its own. A first backup with no earlier snapshot has no parent and adds
+none. A count of 1 therefore doesn't always mean one dropped file.
+
 ## Host, series, and labels
 
 Source type, source name, and host make up a snapshot's [series](series.md). A backup takes the
@@ -186,6 +217,12 @@ The library does read the machine's hostname for one thing: locks. It stamps the
 with the hostname, so `Locks` and lock errors can name the holder. A lock counts as stale only
 once it is 30 minutes old, also one of the same hostname.
 
+Every call that takes a lock waits 200 ms after writing it, then lists the locks again to see one
+that another client wrote at the same moment. That pause is the floor of every locking call, also
+on a local disk. Code that makes many small reads, such as a file server, opens one `Reader` with
+`OpenReader` and pays the pause once: its `Snapshots`, `Walk`, and `FS` run under the lock it
+holds until `Close`.
+
 `arkprofile` and the CLI differ from the core here. Both always record a host. Without
 `backup.host`, a profile's `BackupOptions` and `Filter` use the machine's hostname. In a container
 whose hostname changes on every deploy, set `backup.host`. Otherwise each deploy starts a new
@@ -207,9 +244,24 @@ err := arkfind.Find(ctx, repo, ark.SnapshotFilter{Host: "laptop"}, []string{"*.p
 - Patterns follow the exclude rules. Without a `/`, a pattern matches a base name at any depth. A
   leading `/` anchors it at the snapshot root. A matched directory yields everything below it.
 - No file content is read.
+- `arkfind.WithLimit(n)` ends the search after `n` matches: the callback ran `n` times, `Find`
+  returns nil and no later snapshot is read. `n <= 0` means no limit. `Find` returns nil also
+  when exactly `n` matches exist, so a caller that must know whether the search was cut asks for
+  `n+1` and takes the extra match as the sign of a cut. To stop on a condition of its own, the
+  callback returns an error, which `Find` returns unchanged.
+- The search takes the shared lock once and loads the tree index once, whatever the number of
+  snapshots. It holds the lock until it ends, so a `Forget`, `Prune`, `RebuildIndex`, or
+  `ChangePassword` from another process waits for the whole search, or fails with
+  `ErrRepoLocked` when the search outlasts its lock timeout.
 - The callback runs while the repository's shared lock is held. It must not call `Forget`
   (unless as a dry run), `Prune`, `RebuildIndex`, `ChangePassword`, or any other operation that
   takes the exclusive lock.
+
+`arkfind.FindReader` takes the same arguments with an open `Reader` in place of the repository.
+It searches under the Reader's lock and with its tree cache, so a search costs no lock of its own.
+The Reader loads the tree index at its first read, so a snapshot stored after that ends the
+search with `ErrMissingTree`. A long-lived Reader, such as a file server's, misses new snapshots
+that way; open a new one, or call `Find`, to search them.
 
 ## Repository size
 
@@ -290,6 +342,7 @@ Each example is a `main` package in the
 | [`streambackup`](https://github.com/alexjoedt/ark/tree/main/examples/streambackup) | a command's stdout into a snapshot and back to stdout |
 | [`customsource`](https://github.com/alexjoedt/ark/tree/main/examples/customsource) | an `ark.Source` over in-memory files |
 | [`customsink`](https://github.com/alexjoedt/ark/tree/main/examples/customsink) | an `ark.Sink` that restores a snapshot into a zip archive |
+| [`restoreone`](https://github.com/alexjoedt/ark/tree/main/examples/restoreone) | a wrapper `ark.Sink` that restores one file to a path of your choice |
 | [`custombackend`](https://github.com/alexjoedt/ark/tree/main/examples/custombackend) | an `ark.Backend` over a key-value store, with its conformance test |
 | [`observe`](https://github.com/alexjoedt/ark/tree/main/examples/observe) | progress, lock events, and backend statistics logged through slog |
 | [`profile`](https://github.com/alexjoedt/ark/tree/main/examples/profile) | a backup and a forget from a profile built in code, and a scheduler's configuration that embeds a profile |

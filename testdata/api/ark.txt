@@ -42,6 +42,7 @@ const UnknownNamespace = "unknown"
 const Unlimited KeepCount = -1
 func (*InstrumentedBackend) Close() error
 func (*InstrumentedBackend) Delete(context.Context, Handle) error
+func (*InstrumentedBackend) Empty(context.Context) (bool, error)
 func (*InstrumentedBackend) Exists(context.Context, Handle) (bool, error)
 func (*InstrumentedBackend) Get(context.Context, Handle) (io.ReadCloser, error)
 func (*InstrumentedBackend) GetRange(context.Context, Handle, int64, int64) ([]byte, error)
@@ -57,6 +58,7 @@ func (*KeepCount) UnmarshalText([]byte) error
 func (*Reader) Close() error
 func (*Reader) FS(SnapshotID) (*SnapshotFS, error)
 func (*Reader) Snapshots(context.Context, SnapshotFilter) ([]*Snapshot, error)
+func (*Reader) Walk(context.Context, SnapshotID, func(FileInfo) error, ...WalkOption) error
 func (*Repository) Backup(context.Context, Source, ...BackupOption) (*Snapshot, error)
 func (*Repository) ChangePassword(context.Context, Password, ...ChangePasswordOption) error
 func (*Repository) Check(context.Context, ...CheckOption) (*CheckResult, error)
@@ -109,6 +111,7 @@ func NewStreamSource(string, io.Reader, ...StreamSourceOption) *StreamSource
 func NoPassword() Password
 func Open(context.Context, Backend, Password, ...Option) (*Repository, error)
 func ParseKeepCount(string) (KeepCount, error)
+func ParseStoredString(string) (string, error)
 func ParseTagList(string) []string
 func ParseWithin(string) (Within, error)
 func StoredString(string) string

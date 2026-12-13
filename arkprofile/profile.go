@@ -346,6 +346,26 @@ func ReadPasswordFile(path string) (string, error) {
 	return pw, nil
 }
 
+// CheckPasswordFile reports a password file that group or others can read, as
+// an error that finishes the sentence "password file X is". It is advice, not
+// a gate: [ReadPasswordFile] reads such a file all the same, since Docker and
+// Kubernetes secret files are 0444 or 0644 by default, and a file readable
+// only by its group is often meant to be. Only a file readable by others
+// advises chmod 600. A file that is not regular, such as /dev/stdin, passes.
+// The caller passes the file's Stat result.
+func CheckPasswordFile(fi fs.FileInfo) error {
+	if !fi.Mode().IsRegular() {
+		return nil
+	}
+	switch perm := fi.Mode().Perm(); {
+	case perm&0o004 != 0:
+		return fmt.Errorf("readable by others (mode %04o), run chmod 600 on it", perm)
+	case perm&0o040 != 0:
+		return fmt.Errorf("readable by its group (mode %04o)", perm)
+	}
+	return nil
+}
+
 // Load reads the profile file at path. It refuses a file that [CheckFile]
 // refuses, decodes it with [Decode] relative to the file's directory, names the profile after the file's base
 // name without its extension and validates it.

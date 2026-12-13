@@ -183,24 +183,17 @@ func (s passwordSource) read(
 }
 
 // warnReadablePasswordFile warns on stderr about a password file that group
-// or others can read. It still gets read: Docker and Kubernetes secret files
-// are 0444 or 0644 by default. Only the warning for others advises chmod 600:
-// a file readable by its group, root:backup 0640 for a service user, is often
-// meant to be. A path that is not a regular file, such as /dev/stdin, is not
-// checked.
+// or others can read. It still gets read, see [arkprofile.CheckPasswordFile].
 func warnReadablePasswordFile(cmd *cli.Command, path string) {
 	if path == "" {
 		return
 	}
 	fi, err := os.Stat(path)
-	if err != nil || !fi.Mode().IsRegular() {
+	if err != nil {
 		return
 	}
-	switch perm := fi.Mode().Perm(); {
-	case perm&0o004 != 0:
-		printer(cmd).Warnf("password file %s is readable by others (mode %04o), run chmod 600 on it", path, perm)
-	case perm&0o040 != 0:
-		printer(cmd).Warnf("password file %s is readable by its group (mode %04o)", path, perm)
+	if err := arkprofile.CheckPasswordFile(fi); err != nil {
+		printer(cmd).Warnf("password file %s is %v", path, err)
 	}
 }
 

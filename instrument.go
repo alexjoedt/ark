@@ -3,6 +3,7 @@ package ark
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync/atomic"
 	"time"
@@ -160,6 +161,19 @@ func (ib *InstrumentedBackend) ListAside(ctx context.Context, fn func(path strin
 		return l.ListAside(ctx, fn)
 	}
 	return nil
+}
+
+// Empty forwards to the wrapped backend if it has an Empty method, as
+// arklocal and arksftp do, and otherwise returns an error wrapping
+// [errors.ErrUnsupported]. It is not counted.
+func (ib *InstrumentedBackend) Empty(ctx context.Context) (bool, error) {
+	e, ok := ib.b.(interface {
+		Empty(ctx context.Context) (bool, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("ark: %T has no Empty method: %w", ib.b, errors.ErrUnsupported)
+	}
+	return e.Empty(ctx)
 }
 
 type methodCounters struct {

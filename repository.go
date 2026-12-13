@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"path"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alexjoedt/ark/internal/chunker"
@@ -119,6 +122,36 @@ type Repository struct {
 	// clock is time.Now except in tests, which drive the lock staleness
 	// rules through it.
 	clock func() time.Time
+
+	// mu guards closed, halt and readers. ops counts the exported calls in
+	// progress, a call may re-enter another one; halt cancels their contexts.
+	mu      sync.Mutex
+	closed  bool
+	ops     sync.WaitGroup
+	halted  context.Context
+	halt    context.CancelFunc
+	readers map[*Reader]struct{}
+}
+
+// enter starts an exported call and fails once Close has run. The returned
+// context is ctx, cancelled by Close as well; leave ends the call.
+func (r *Repository) enter(ctx context.Context) (_ context.Context, leave func(), _ error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, nil, fmt.Errorf("ark: repository: %w", fs.ErrClosed)
+	}
+	if r.halt == nil {
+		r.halted, r.halt = context.WithCancel(context.Background())
+	}
+	r.ops.Add(1)
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(r.halted, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+		r.ops.Done()
+	}, nil
 }
 
 // now is the repository's notion of the current time.
@@ -238,6 +271,11 @@ type changePasswordConfig struct{}
 // Open does not reach: with 1000 key files in the repository, or for a
 // password with 20 key files sealed under a password.
 func (r *Repository) ChangePassword(ctx context.Context, pw Password, opts ...ChangePasswordOption) error {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	if err := pw.validate(); err != nil {
 		return err
 	}
@@ -309,16 +347,28 @@ func (r *Repository) ID() string { return r.id }
 
 // Backup walks src and stores its entries as a new snapshot.
 //
-// A cancelled backup leaves packs behind, no snapshot: the manifest is
-// written last, so the snapshot never becomes visible. A later backup of the
-// same data reuses the packs an index object lists already, which is what the
-// backup stored up to its last checkpoint; the rest stays until Prune deletes
-// it.
+// A cancelled or failed backup leaves packs behind, no snapshot: the manifest
+// is written last, so the snapshot never becomes visible. Before it returns it
+// lists the packs it stored in the index, for up to 30 seconds after a
+// cancellation, so a later backup of the same data does not store them again.
+// When that last listing fails or runs out of time, the later backup reuses
+// what the backup stored up to its last checkpoint, and the rest stays until
+// Prune deletes it.
 //
 // A parent tree node whose blob does not open fails the backup with
 // [ErrCorruptTree] before it stores anything: a tree node is named by its
 // content, so the new snapshot would share the damaged node.
+//
+// Backups may overlap, also from several processes, but two that run at once
+// store content they both have new twice, in a pack each. A Prune removes
+// the copies only from a pack that holds nothing else in use; in a pack that
+// also holds other content they stay. Running them one at a time avoids that.
 func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOption) (*Snapshot, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	o := &backupOptions{}
 	for _, opt := range opts {
 		if opt == nil {
@@ -353,8 +403,12 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		}
 		o.parent = parent
 	}
-	m, warnings, err := r.runBackup(ctx, src, meta, *o, r.writeSession())
+	session := r.writeSession()
+	m, warnings, err := r.runBackup(ctx, src, meta, *o, session)
 	if err != nil {
+		if serr := session.salvage(ctx); serr != nil {
+			r.logger.WarnContext(ctx, "failed to list the packs of the failed backup", "error", serr)
+		}
 		return nil, err
 	}
 	snap := manifestToSnapshot(m)
@@ -370,6 +424,11 @@ func (r *Repository) Restore(
 	sink Sink,
 	opts ...RestoreOption,
 ) (*RestoreResult, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return nil, err
@@ -439,6 +498,11 @@ func (r *Repository) resolveID(ctx context.Context, snapshotID SnapshotID) (Snap
 
 // Snapshots returns all snapshots matching filter, newest first.
 func (r *Repository) Snapshots(ctx context.Context, filter SnapshotFilter) ([]*Snapshot, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	out, _, err := r.matchSnapshots(ctx, filter)
 	return out, err
 }
@@ -483,6 +547,11 @@ func (r *Repository) matchSnapshots(
 // Snapshot returns one snapshot. snapshotID is a full snapshot ID or a
 // unique prefix.
 func (r *Repository) Snapshot(ctx context.Context, snapshotID SnapshotID) (*Snapshot, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	id, err := r.resolveID(ctx, snapshotID)
 	if err != nil {
 		return nil, err
@@ -561,6 +630,11 @@ func (r *Repository) Forget(
 	filter SnapshotFilter,
 	opts ...ForgetOption,
 ) (*ForgetResult, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	if err := policy.validate(); err != nil {
 		return nil, err
 	}
@@ -767,6 +841,11 @@ func WithPruneDryRun() PruneOption { return func(c *pruneConfig) { c.dryRun = tr
 // deleting anything. A dry run whose load of the data index finds a lost pack still
 // stores the lost-pack marker, the one object it may write.
 func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResult, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	cfg := &pruneConfig{}
 	for _, o := range opts {
 		if o == nil {
@@ -813,6 +892,11 @@ type RebuildIndexOption func(*rebuildIndexConfig)
 // index could locate, except for the blobs a pack that opens holds as well:
 // those are read from there.
 func (r *Repository) RebuildIndex(ctx context.Context, _ ...RebuildIndexOption) (*RebuildIndexResult, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	ctx, lock, err := r.acquire(ctx, true, accessRemove)
 	if err != nil {
 		return nil, err
@@ -833,6 +917,11 @@ type ExportOption func(*exportConfig)
 // format, which carries each mtime to the nanosecond. snapshotID
 // is a full snapshot ID or a unique prefix.
 func (r *Repository) Export(ctx context.Context, snapshotID SnapshotID, w io.Writer, _ ...ExportOption) error {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err
@@ -859,6 +948,11 @@ type ImportOption func(*importConfig)
 // It fails when the snapshot the archive names is already in the
 // repository, so an import never replaces a snapshot.
 func (r *Repository) Import(ctx context.Context, reader io.Reader, _ ...ImportOption) (*Snapshot, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	ctx, lock, err := r.acquire(ctx, false, accessWrite)
 	if err != nil {
 		return nil, err
@@ -882,6 +976,11 @@ type VerifyOption func(*verifyConfig)
 // Verify checks one snapshot: manifest, tree and every chunk.
 // snapshotID is a full snapshot ID or a unique prefix.
 func (r *Repository) Verify(ctx context.Context, snapshotID SnapshotID, _ ...VerifyOption) (*VerifyResult, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	progress := r.observer(OperationVerify, nil)
 	progress(ProgressEvent{Phase: PhaseLoad})
 
@@ -924,6 +1023,11 @@ func WithCheckReadPacks() CheckOption { return func(c *checkConfig) { c.readPack
 // is reported for each of them. What it finds is in the result; the error is
 // for a check that could not run.
 func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResult, error) {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	var cfg checkConfig
 	for _, o := range opts {
 		if o == nil {
@@ -1073,6 +1177,11 @@ func (r *Repository) Walk(
 	fn func(FileInfo) error,
 	opts ...WalkOption,
 ) error {
+	ctx, leave, err := r.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err
@@ -1089,8 +1198,26 @@ func (r *Repository) Walk(
 	}
 	_, trees := r.stores()
 	cache := newNodeCache(treeNodeCacheEntries)
-	load := func(hash string) (*treeNode, error) {
+	return walkEntries(ctx, func(hash string) (*treeNode, error) {
 		return cache.load(hash, func() (*treeNode, error) { return loadTreeNode(ctx, trees, hash) })
+	}, m, fn)
+}
+
+// walkEntries is the walk of Repository.Walk and Reader.Walk over the tree
+// nodes of m, read through load. It checks ctx before every call of fn, so a
+// walk over cached nodes ends on cancellation too.
+func walkEntries(
+	ctx context.Context,
+	load func(hash string) (*treeNode, error),
+	m *manifest,
+	fn func(FileInfo) error,
+) error {
+	call := fn
+	fn = func(fi FileInfo) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return call(fi)
 	}
 	root, stored, err := snapshotRoot(load, m)
 	if err != nil {
@@ -1112,8 +1239,34 @@ func (r *Repository) Walk(
 	})
 }
 
-// Close releases any resources held by the repository (and the backend).
+// Close cancels the calls in progress, closes the Readers still open, waits
+// until those calls have returned, then releases the resources held by the
+// repository and closes the backend. A backup it stops first lists the packs
+// it stored, which can take up to 30 seconds. A call it stops returns an
+// error that wraps [context.Canceled] or [fs.ErrClosed]. Every call on the
+// Repository, its Readers and their file systems after Close returns an error
+// that wraps [fs.ErrClosed]. A second Close returns nil.
+//
+// Close must not be called from a callback of a running call, such as a
+// Source, a Sink, a progress observer or the fn of a Walk: it would wait for
+// the call that runs it and never return.
 func (r *Repository) Close() error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	halt := r.halt
+	readers := slices.Collect(maps.Keys(r.readers))
+	r.mu.Unlock()
+	if halt != nil {
+		halt()
+	}
+	for _, rd := range readers {
+		_ = rd.Close()
+	}
+	r.ops.Wait()
 	r.codec.Close()
 	return r.backend.Close()
 }

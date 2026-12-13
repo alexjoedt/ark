@@ -15,8 +15,10 @@ import (
 
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
+	"github.com/alexjoedt/ark/internal/fspath"
 )
 
 func backupCommand() *cli.Command {
@@ -87,8 +89,14 @@ func runFileBackup(
 	dir := eff.Backup.Path
 	var warned bool
 	err := withHooks(ctx, lp, "backup", func(ctx context.Context) error {
+		uri, err := repoURI(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		// Source leaves a local repository out and refuses a path inside it.
+		eff.Repo = uri
 		src, err := eff.Source()
-		if errors.Is(err, path.ErrBadPattern) {
+		if errors.Is(err, path.ErrBadPattern) || errors.Is(err, arkprofile.ErrInvalid) {
 			return exitcode.Usagef("backup: %w", err)
 		}
 		if err != nil {
@@ -102,6 +110,12 @@ func runFileBackup(
 		defer repo.Close()
 
 		p := printer(cmd)
+		if local, ok := arkuri.LocalPath(uri); ok {
+			// a stat error here fails the walk on the same directory
+			if in, _ := fspath.Within(local, dir); in {
+				p.Notef("skipping the repository %s, it lies in the source", local)
+			}
+		}
 		// --label adds to the profile's labels, a key in both takes the flag's value
 		bopts := append(
 			eff.BackupOptions(),

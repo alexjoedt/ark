@@ -1,7 +1,9 @@
 package arklocal
 
 import (
+	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"testing"
 
@@ -35,5 +37,29 @@ func TestSyncFSReportsSyncfsErrors(t *testing.T) {
 		if all != i+1 {
 			t.Fatalf("sync() ran %d times after %v, want %d", all, errno, i+1)
 		}
+	}
+}
+
+func TestSyncAgainstCloseIsRaceFree(t *testing.T) {
+	for range 20 {
+		b := newBackend(t)
+		done := make(chan error, 1)
+		go func() { done <- b.Sync(context.Background()) }()
+		if err := b.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil && !errors.Is(err, fs.ErrClosed) {
+			t.Fatalf("Sync against Close = %v, want nil or fs.ErrClosed", err)
+		}
+	}
+}
+
+func TestSyncAfterCloseMatchesErrClosed(t *testing.T) {
+	b := newBackend(t)
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Sync(context.Background()); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("Sync after Close = %v, want fs.ErrClosed", err)
 	}
 }

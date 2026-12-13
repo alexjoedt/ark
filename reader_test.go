@@ -9,8 +9,10 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -520,5 +522,116 @@ func TestHardlinkToASpecialFileIsStoredAsACopy(t *testing.T) {
 	}
 	if dest, err := fsys.ReadLink("sym2"); err != nil || dest != "null" {
 		t.Errorf("ReadLink(sym2) = %q, %v", dest, err)
+	}
+}
+
+type indexGets struct {
+	*lockRecorder
+	mu   sync.Mutex
+	gets int
+}
+
+func (b *indexGets) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
+	if h.Type == ark.TreeIndexFile {
+		b.mu.Lock()
+		b.gets++
+		b.mu.Unlock()
+	}
+	return b.lockRecorder.Get(ctx, h)
+}
+
+func TestReaderWalkMatchesRepositoryWalk(t *testing.T) {
+	ctx := context.Background()
+	b := &indexGets{lockRecorder: &lockRecorder{Backend: arkmem.New()}}
+	repo := chunkyRepo(t, b)
+	b.repo = repo
+	snap := backupDir(t, repo, readerTree(t))
+
+	var want []ark.FileInfo
+	if err := repo.Walk(ctx, snap.ID, func(e ark.FileInfo) error { want = append(want, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rd, err := repo.OpenReader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	b.reset()
+	b.mu.Lock()
+	b.gets = 0
+	b.mu.Unlock()
+
+	for range 10 {
+		var got []ark.FileInfo
+		if err := rd.Walk(
+			ctx,
+			snap.ID[:8],
+			func(e ark.FileInfo) error { got = append(got, e); return nil },
+		); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("Reader.Walk yielded %v, want %v", got, want)
+		}
+	}
+	if n := len(b.classes()); n != 0 {
+		t.Errorf("ten walks wrote %d locks, want 0", n)
+	}
+	if b.gets > 1 {
+		t.Errorf("ten walks read the tree index %d times, want at most 1", b.gets)
+	}
+
+	stop := errors.New("stop")
+	if err := rd.Walk(ctx, snap.ID, func(ark.FileInfo) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("Walk with a failing fn = %v, want stop", err)
+	}
+	if err := rd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rd.Walk(ctx, snap.ID, func(ark.FileInfo) error { return nil }); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("Walk after Close = %v, want fs.ErrClosed", err)
+	}
+}
+
+func TestReaderWalkWithCachedNodes(t *testing.T) {
+	ctx := context.Background()
+	repo := chunkyRepo(t, arkmem.New())
+	snap := backupDir(t, repo, readerTree(t))
+	rd, err := repo.OpenReader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	if err := rd.Walk(ctx, snap.ID, func(ark.FileInfo) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	calls := 0
+	err = rd.Walk(canceled, snap.ID, func(ark.FileInfo) error {
+		calls++
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Errorf("cached walk after cancel = %v after %d calls, want Canceled after 1", err, calls)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- rd.Walk(ctx, snap.ID, func(ark.FileInfo) error {
+			if _, err := rd.FS(snap.ID); err != nil {
+				return err
+			}
+			return rd.Close()
+		})
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("walk that closes its Reader returned nil, want an error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Walk whose fn closes the Reader hangs")
 	}
 }

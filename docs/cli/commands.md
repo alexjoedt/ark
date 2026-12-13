@@ -62,6 +62,15 @@ ark backup [options] <path>
 Backs up the directory at `<path>` as one snapshot. Prints the summary on stderr and the full
 snapshot ID on stdout.
 
+A `<path>` that is a regular file is backed up as that one file: the snapshot holds it under its
+name, and `ark restore` writes it as `<target>/<name>`. Its series is named by the file's absolute
+path, so `ark backup /etc/hosts` is a series of its own beside `/etc`, and `--source` overrides the
+name. `--exclude` and `--exclude-file` on a file, from flags or a profile, exit 2.
+
+A `<path>` that is a symlink is followed, to a directory or to a regular file; symlinks below the
+root stay links. The series is named by the path of the link, not of its target, so it survives a
+moved target. A symlink whose target does not exist fails with an error that says so.
+
 | Flag | Meaning |
 |---|---|
 | `--tag TAG`, `-t` | add a tag; repeatable; a comma splits the value, so `-t a,b` is two tags; an empty tag exits 2 |
@@ -119,6 +128,18 @@ Provider entry.
 
 Differences from restic: no `!` negation, no `$VAR` expansion in exclude files (`$` stays literal),
 and `/` anchors at the backed-up directory instead of the file system root.
+
+### A repository inside the source
+
+A local repository that lies in the backed-up directory is left out of the backup, so the
+repository does not store itself. The repository is matched by device and inode, so a repository
+named through a symlink is left out too, and a different repository in the directory is backed up
+like any other files. ark says so in one line on stderr, which `--quiet` hides. The snapshot does
+not record it, and `--json` prints no extra key.
+
+- Backing up the repository directory itself or a directory inside it is refused. Exit 2.
+- An SFTP repository changes nothing, even when it is the same directory over SFTP to localhost.
+- A second mount of the same file system is not recognized.
 
 ### Unreadable files
 

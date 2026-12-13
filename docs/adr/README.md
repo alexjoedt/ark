@@ -76,3 +76,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0059 | [A sink reports metadata it could not set](0059-a-sink-reports-metadata-it-could-not-set.md) | accepted | 2026-12-11 |
 | 0060 | [arkdocker has option types of its own](0060-arkdocker-has-option-types-of-its-own.md) | accepted | 2026-12-13 |
 | 0061 | [A missing object is no missing snapshot](0061-a-missing-object-is-no-missing-snapshot.md) | accepted | 2026-12-13 |
+| 0062 | [Close stops the calls in progress](0062-close-stops-the-calls-in-progress.md) | accepted | 2026-12-13 |

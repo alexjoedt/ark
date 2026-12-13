@@ -319,6 +319,204 @@ func TestBackupCheckpointsItsIndex(t *testing.T) {
 	}
 }
 
+// cutSource walks files and ends its walk with cut after the first after of
+// them.
+type cutSource struct {
+	multiSource
+	after int
+	cut   func(ctx context.Context) error
+}
+
+func (s cutSource) Walk(ctx context.Context, fn ark.WalkFunc) error {
+	for i, p := range s.order {
+		if i == s.after {
+			return s.cut(ctx)
+		}
+		info := ark.FileInfo{Path: p, Size: int64(len(s.files[p])), Mode: 0o644, Type: ark.FileTypeRegular}
+		if err := fn(info, openReader(strings.NewReader(s.files[p]))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// randomFiles returns n files of size random bytes each.
+func randomFiles(n, size int) multiSource {
+	src := multiSource{name: "big", files: map[string]string{}}
+	for i := range n {
+		data := make([]byte, size)
+		_, _ = rand.Read(data)
+		p := fmt.Sprintf("f%03d", i)
+		src.files[p] = string(data)
+		src.order = append(src.order, p)
+	}
+	return src
+}
+
+// TestFailedBackupListsItsPacks ends a backup without a manifest before its
+// first checkpoint: the packs it stored are listed in the index, so the rerun
+// stores less than everything and a prune dry run frees nothing.
+func TestFailedBackupListsItsPacks(t *testing.T) {
+	errSource := errors.New("source broke")
+	errBackend := errors.New("backend broke")
+	for name, tc := range map[string]struct {
+		cut func(ctx context.Context, cancel context.CancelFunc) error
+		// onPut sees every Put; tenth is closed once ten data packs are
+		// stored.
+		onPut func(packs *atomic.Int32, tenth chan struct{}) func(ark.Handle) error
+		want  error
+	}{
+		"cancelled": {
+			cut:  func(ctx context.Context, cancel context.CancelFunc) error { cancel(); return ctx.Err() },
+			want: context.Canceled,
+		},
+		"source error": {
+			cut:  func(context.Context, context.CancelFunc) error { return errSource },
+			want: errSource,
+		},
+		"backend error": {
+			onPut: func(packs *atomic.Int32, _ chan struct{}) func(ark.Handle) error {
+				return func(h ark.Handle) error {
+					if h.Type == ark.DataPackFile && packs.Add(1) > 10 {
+						return errBackend
+					}
+					return nil
+				}
+			},
+			want: errBackend,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			b := newOpCountingBackend()
+			repo := openRepo(t, b)
+			ark.SetPackLimits(repo, 32<<10, 0)
+			src := cutSource{multiSource: randomFiles(40, 64<<10), after: 40}
+			tenth := make(chan struct{})
+			if tc.cut != nil {
+				src.after = 20
+				src.cut = func(ctx context.Context) error {
+					select {
+					case <-tenth:
+					case <-time.After(10 * time.Second):
+						return errors.New("ten packs were not stored")
+					}
+					return tc.cut(ctx, cancel)
+				}
+				tc.onPut = countPacks
+			}
+			b.onPut = tc.onPut(new(atomic.Int32), tenth)
+			b.take()
+			if _, err := repo.Backup(ctx, src); !errors.Is(err, tc.want) {
+				t.Fatalf("Backup = %v, want %v", err, tc.want)
+			}
+			if got := b.take(); got["put dataindex"] == 0 || got["put snapshots"] != 0 {
+				t.Fatalf("failed backup stored %v, want a data index object and no manifest", got)
+			}
+
+			b.mu.Lock()
+			b.onPut = nil
+			b.mu.Unlock()
+			src.after = len(src.order)
+			snap, err := repo.Backup(context.Background(), src)
+			if err != nil {
+				t.Fatalf("rerun: %v", err)
+			}
+			if snap.Stats.ChunksNew >= snap.Stats.ChunksTotal {
+				t.Errorf("rerun stored %d of %d chunks, want fewer", snap.Stats.ChunksNew, snap.Stats.ChunksTotal)
+			}
+			info, err := repo.Info(context.Background(), ark.WithInfoExact())
+			if err != nil {
+				t.Fatalf("Info: %v", err)
+			}
+			if info.BytesFreed != 0 {
+				t.Errorf("a prune would free %d bytes, want none", info.BytesFreed)
+			}
+		})
+	}
+}
+
+// countPacks closes tenth when the Put of the eleventh data pack begins.
+func countPacks(packs *atomic.Int32, tenth chan struct{}) func(ark.Handle) error {
+	return func(h ark.Handle) error {
+		if h.Type == ark.DataPackFile && packs.Add(1) == 11 {
+			close(tenth)
+		}
+		return nil
+	}
+}
+
+// stallingSyncBackend blocks every Sync once stall is set until its context
+// ends, and records why it ended.
+type stallingSyncBackend struct {
+	ark.Backend
+	stall atomic.Bool
+	ended chan error
+}
+
+func (b *stallingSyncBackend) Sync(ctx context.Context) error {
+	if !b.stall.Load() {
+		return b.Backend.Sync(ctx)
+	}
+	<-ctx.Done()
+	b.ended <- context.Cause(ctx)
+	return ctx.Err()
+}
+
+// TestCancelledBackupGivesUpTheLastFlush: the last flush of a cancelled
+// backup outlives the cancellation but not its timeout, and then leaves the
+// packs unlisted.
+func TestCancelledBackupGivesUpTheLastFlush(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	defer ark.SetSalvageTimeout(timeout)()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	counting := newOpCountingBackend()
+	tenth := make(chan struct{})
+	counting.onPut = countPacks(new(atomic.Int32), tenth)
+	b := &stallingSyncBackend{Backend: counting, ended: make(chan error, 1)}
+	repo := openRepo(t, b)
+	ark.SetPackLimits(repo, 32<<10, 0)
+	src := cutSource{multiSource: randomFiles(40, 64<<10), after: 20}
+	var cancelled time.Time
+	src.cut = func(ctx context.Context) error {
+		<-tenth
+		b.stall.Store(true)
+		cancelled = time.Now()
+		cancel()
+		return ctx.Err()
+	}
+	if _, err := repo.Backup(ctx, src); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Backup = %v, want context.Canceled", err)
+	}
+	if took := time.Since(cancelled); took < timeout || took > timeout+5*time.Second {
+		t.Errorf("Backup returned %s after the cancel, want the timeout of %s", took, timeout)
+	}
+	select {
+	case err := <-b.ended:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the last Sync ended with %v, want the timeout", err)
+		}
+	default:
+		t.Fatal("the cancelled backup did not sync for a last flush")
+	}
+	if got := counting.take(); got["put dataindex"] != 0 {
+		t.Errorf("stored %d data index objects after the timeout, want none", got["put dataindex"])
+	}
+
+	b.stall.Store(false)
+	src.after = len(src.order)
+	snap, err := repo.Backup(context.Background(), src)
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if snap.Stats.ChunksNew != snap.Stats.ChunksTotal {
+		t.Errorf("rerun stored %d of %d chunks, want all as without the last flush",
+			snap.Stats.ChunksNew, snap.Stats.ChunksTotal)
+	}
+}
+
 // packObjects returns the name and size of every pack and index object in b.
 func packObjects(t *testing.T, b ark.Backend) map[ark.Handle]int64 {
 	t.Helper()
