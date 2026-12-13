@@ -81,6 +81,9 @@ expect 2 "$usage" -r "$repo" --lock-wait -1s snapshots
 expect 2 "$usage" -r "$repo" docker backup --stop-timeout -5s v
 expect 2 "$usage" -r "$tmp/new" init --chunk-min 0
 expect 2 "$usage" -r "$repo" backup -t '' "$src"
+expect 2 "$usage" -r "$repo" snapshots -t ''
+expect 2 "$usage" -r "$repo" find -t '' a.txt
+expect 2 "$usage" -r "$repo" forget -n -t '' --all
 expect 2 "$usage" help nosuch
 expect 2 "$usage" docker help nosuch
 expect 2 "$usage" -r ftp://h/p snapshots

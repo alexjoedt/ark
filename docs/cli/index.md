@@ -255,7 +255,7 @@ Exit 2 covers:
 
 - a bad flag or argument, also `help` with an unknown command
 - a value out of range: `--concurrency` below 1, a negative `--lock-wait` or `--stop-timeout`, an
-  empty `--tag`, or chunk sizes `init` can't store
+  empty `--tag` of `backup`, `snapshots`, `find` or `forget`, or chunk sizes `init` can't store
 - a repository location ark can't use
 - a bad profile
 - a conflicting password source

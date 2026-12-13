@@ -30,9 +30,10 @@ func findCommand() *cli.Command {
 				Usage: "source `TYPE`, file, docker-volume or stream, other values exit 2, embedder types are listed without the flag",
 			},
 			&cli.StringSliceFlag{
-				Name:    "tag",
-				Aliases: []string{"t"},
-				Usage:   "must carry `TAG`, repeatable, all must match",
+				Name:      "tag",
+				Aliases:   []string{"t"},
+				Usage:     "must carry `TAG`, repeatable, all must match",
+				Validator: noEmptyTag,
 			},
 			&cli.StringFlag{Name: "host", Usage: "host `NAME`"},
 			labelFlag("must carry the label `KEY=VALUE`, repeatable, all must match"),

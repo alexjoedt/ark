@@ -174,16 +174,19 @@ func warnChanged(p *out.Printer) {
 // tags, and an empty tag exits 2.
 func tagFlag() cli.Flag {
 	return &cli.StringSliceFlag{
-		Name:    "tag",
-		Aliases: []string{"t"},
-		Usage:   "add a `TAG`, repeatable, a,b is two tags",
-		Validator: func(tags []string) error {
-			if slices.Contains(tags, "") {
-				return errors.New("an empty tag, drop it")
-			}
-			return nil
-		},
+		Name:      "tag",
+		Aliases:   []string{"t"},
+		Usage:     "add a `TAG`, repeatable, a,b is two tags",
+		Validator: noEmptyTag,
 	}
+}
+
+// noEmptyTag refuses an empty tag on a flag that adds or filters by tags.
+func noEmptyTag(tags []string) error {
+	if slices.Contains(tags, "") {
+		return errors.New("an empty tag, drop it")
+	}
+	return nil
 }
 
 // backupProfile is the profile's backup section with every flag given on the
