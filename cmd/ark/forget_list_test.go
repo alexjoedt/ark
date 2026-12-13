@@ -203,10 +203,12 @@ func TestForgetByIDAppliesAFilterFlagAndWarnsOnAKeptID(t *testing.T) {
 	if code != 0 || !strings.Contains(logs, "keep 1 of the 1 named snapshots") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
 	}
-	if code, out, logs = runCaptureAll(t, "-r", repo, "forget", ids[0], "--yes", "--source", "docs"); code != 0 || strings.Contains(logs, "named snapshots") {
+	code, out, logs = runCaptureAll(t, "-r", repo, "forget", ids[0], "--yes", "--source", "docs")
+	if code != 0 || strings.Contains(logs, "named snapshots") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
 	}
-	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 || strings.Contains(out, `"id": "`+ids[0]) {
+	code, out = runCapture(t, "--json", "-r", repo, "snapshots")
+	if code != 0 || strings.Contains(out, `"id": "`+ids[0]) {
 		t.Fatalf("a matching id was not removed: %d %q", code, out)
 	}
 }
