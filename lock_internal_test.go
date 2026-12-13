@@ -53,6 +53,14 @@ func (c *testClock) setStep(d time.Duration) {
 	c.step = d
 }
 
+// releaseAndWait releases the lock and waits for its keepAlive goroutine:
+// release returns early on an expired lock, and a goroutine that outlives the
+// test reads the interval variables the next test writes.
+func releaseAndWait(ctx context.Context, l *repoLock) {
+	l.release(ctx)
+	<-l.done
+}
+
 // lockRepo opens a repository over a stub backend with a clock the test drives.
 func lockRepo(t *testing.T, opts ...Option) (*Repository, *stubBackend, *testClock) {
 	t.Helper()
@@ -509,7 +517,7 @@ func TestOperationAbortsWhenTheLockCannotBeRefreshed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	b.breakLockWrites()
 	clock.setStep(lockRefreshTimeout)
@@ -576,7 +584,7 @@ func TestRefreshTimeoutRunsFromTheStoredLockObject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	clock.advance(lockRefreshTimeout - acquire)
 
@@ -680,7 +688,7 @@ func TestRefreshAfterALongStopAborts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	clock.advance(lockRefreshTimeout)
 
@@ -706,7 +714,7 @@ func TestResumedHostAbortsBeforeTheNextRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	clock.advance(lockRefreshTimeout)
 
@@ -731,7 +739,7 @@ func TestNoRefreshOnceTheTimeoutPassed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 	first, err := repo.loadLock(ctx, lock.name)
 	if err != nil {
 		t.Fatalf("load lock: %v", err)
