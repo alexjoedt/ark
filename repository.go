@@ -599,18 +599,21 @@ func (r *Repository) Forget(
 		return result, nil
 	}
 	if cfg.confirm != nil {
-		chosen := make(map[SnapshotID]bool, len(result.Remove))
+		chosen := make(map[*Snapshot]SnapshotID, len(result.Remove))
 		for _, s := range result.Remove {
-			chosen[s.ID] = true
+			chosen[s] = s.ID
 		}
 		if err := cfg.confirm(result); err != nil {
 			return nil, err
 		}
 		var added []string
+		seen := make(map[*Snapshot]bool, len(result.Remove))
 		for _, s := range result.Remove {
-			if !chosen[s.ID] {
+			id, ok := chosen[s]
+			if !ok || s.ID != id || seen[s] {
 				added = append(added, string(s.ID))
 			}
+			seen[s] = true
 		}
 		if len(added) > 0 {
 			return nil, fmt.Errorf("forget: the confirmation added snapshots the policy did not choose: %s",

@@ -209,6 +209,30 @@ func TestForgetConfirmEditsToRemove(t *testing.T) {
 		}
 	})
 
+	t.Run("renamed and repeated entries", func(t *testing.T) {
+		for name, edit := range map[string]func(res *ark.ForgetResult){
+			"renamed": func(res *ark.ForgetResult) { res.Remove[0].ID = res.Keep[0].ID },
+			"repeated": func(res *ark.ForgetResult) {
+				res.Remove = append(res.Remove, res.Remove[0])
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				repo, _, _ := setup(t)
+				_, err := repo.Forget(ctx, policy, ark.SnapshotFilter{},
+					ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
+						edit(res)
+						return nil
+					}))
+				if err == nil {
+					t.Fatal("Forget succeeded, want an error")
+				}
+				if snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{}); err != nil || len(snaps) != 2 {
+					t.Errorf("Snapshots = %d, %v; want both", len(snaps), err)
+				}
+			})
+		}
+	})
+
 	t.Run("dropped entry", func(t *testing.T) {
 		repo, old, _ := setup(t)
 		mustBackup(t, repo, smallFiles("app", 4))
