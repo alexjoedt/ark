@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -307,12 +307,16 @@ func metadataOnly(err error) bool {
 	return failed == nil
 }
 
+// wrapErrorsType is the type [fmt.Errorf] returns for two or more %w.
+var wrapErrorsType = reflect.TypeOf(fmt.Errorf("%w%w", ErrEntryMetadata, ErrEntryMetadata))
+
 // sortMetadata sorts the error of Sink.Close into the entries it restored
 // without all of their metadata, the leaves wrapping ErrEntryMetadata, and
-// what fails the restore, everything else. An error that wraps the sentinel
-// next to its cause, as [fmt.Errorf] with two %w does, is one leaf. A join
-// wrapped in another error, as [fmt.Errorf] with one %w around [errors.Join]
-// makes, is sorted leaf by leaf, so a failure next to a warning still fails.
+// what fails the restore, everything else. An error from [fmt.Errorf] with
+// two or more %w wraps the sentinel, however deep, next to its cause and is
+// one leaf. Any other error wrapping several, [errors.Join] among them, also
+// below a single %w, is sorted leaf by leaf, so a failure next to a warning
+// still fails, even next to the bare sentinel.
 func sortMetadata(err error) (warnings []error, failed error) {
 	var failures []error
 	var sort func(err error)
@@ -326,7 +330,7 @@ func sortMetadata(err error) (warnings []error, failed error) {
 			if !ok {
 				continue
 			}
-			if slices.Contains(j.Unwrap(), ErrEntryMetadata) {
+			if reflect.TypeOf(e) == wrapErrorsType {
 				break
 			}
 			for _, leaf := range j.Unwrap() {

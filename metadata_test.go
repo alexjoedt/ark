@@ -18,6 +18,7 @@ type metadataSink struct {
 	warnOn   map[string]bool
 	skipOn   map[string]bool
 	failOn   map[string]error
+	errOn    map[string]error
 	closeErr error
 }
 
@@ -30,6 +31,9 @@ func (s *metadataSink) Receive(ctx context.Context, info ark.FileInfo, r io.Read
 	}
 	if err := s.failOn[info.Path]; err != nil {
 		return errors.Join(fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), err)
+	}
+	if err := s.errOn[info.Path]; err != nil {
+		return err
 	}
 	if s.skipOn[info.Path] {
 		return fmt.Errorf("node: %w (%w)", fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), ark.ErrEntrySkipped)
@@ -74,6 +78,18 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 			wantFail: true,
 		},
 		{
+			name:     "from receive, joined with the bare sentinel",
+			sink:     &metadataSink{errOn: map[string]error{"a/two.bin": errors.Join(ark.ErrEntryMetadata, broken)}},
+			wantFail: true,
+		},
+		{
+			name: "from receive, the cause next to a wrapped sentinel",
+			sink: &metadataSink{errOn: map[string]error{
+				"a/two.bin": fmt.Errorf("chmod: %w (%w)", broken, fmt.Errorf("mode: %w", ark.ErrEntryMetadata)),
+			}},
+			want: []string{"a/two.bin: chmod: directory b: lost"},
+		},
+		{
 			name: "from close, joined",
 			sink: &metadataSink{closeErr: errors.Join(dirWarning("b"), dirWarning("a"))},
 			want: []string{"directory b", "directory a"},
@@ -86,6 +102,11 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 		{
 			name:     "from close, next to a failure",
 			sink:     &metadataSink{closeErr: errors.Join(dirWarning("a"), broken)},
+			wantFail: true,
+		},
+		{
+			name:     "from close, joined with the bare sentinel",
+			sink:     &metadataSink{closeErr: errors.Join(ark.ErrEntryMetadata, broken)},
 			wantFail: true,
 		},
 		{

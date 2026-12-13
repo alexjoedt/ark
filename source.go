@@ -236,7 +236,8 @@ type RewalkSource interface {
 //     together with what Receive could not set on that entry. A Receive
 //     error wraps ErrEntrySkipped, wraps ErrEntryMetadata, or wraps neither
 //     and fails the restore; one that joins ErrEntryMetadata with another
-//     failure fails it too, as it does from Close
+//     failure fails it too, as it does from Close, while one from
+//     [fmt.Errorf] with two %w, the sentinel next to its cause, is one warning
 //   - from Close, join with [errors.Join] one error per entry it could not
 //     finish, each naming the entry's path; those wrapping ErrEntryMetadata
 //     become warnings, any other fails the restore
