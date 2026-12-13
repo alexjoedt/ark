@@ -315,11 +315,11 @@ The complete program is
 
 Entries arrive in walk order: parents before children, and a hardlink after its target.
 
-The root directory's own entry arrives first, as a directory with the path `./`, when the snapshot
+The root directory's own entry arrives first, as a directory with the path `.`, when the snapshot
 stores one and the restore isn't limited with `ark.WithRestorePaths`. Apply it only to a target
 the restore owns, such as a directory the sink created. Any other target keeps its own mode, owner
 and times, and a sink without a root directory ignores the entry. `Repository.Walk` yields the
-entry the same way, first and under `./`.
+entry first too, under `./`, since every directory carries a trailing slash there.
 
 The `arkfs` sink applies it to a directory that its `Open` created, and sets mode and mtime in
 `Close`. The `arkdocker` sink replaces what the volume holds, so it applies owner, mode and mtime

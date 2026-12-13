@@ -1054,7 +1054,7 @@ func (r *Repository) Walk(
 		return fmt.Errorf("walk: %w", err)
 	}
 	if stored {
-		if err := fn(root.fileInfo(rootPath)); err != nil {
+		if err := fn(root.fileInfo(walkRootPath)); err != nil {
 			return err
 		}
 	}

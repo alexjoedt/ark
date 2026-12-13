@@ -214,7 +214,7 @@ type RewalkSource interface {
 // always arrives after the entry it points at.
 //
 // The root directory's own entry arrives first, as a FileTypeDirectory entry
-// with the path "./", when the snapshot stores one and the restore is not
+// with the path ".", when the snapshot stores one and the restore is not
 // limited to some paths (WithRestorePaths). A sink applies it only to a target
 // the restore owns, such as a directory it created; any other target keeps
 // its own metadata, and a sink without a root directory ignores the entry.

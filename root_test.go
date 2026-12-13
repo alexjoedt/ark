@@ -63,11 +63,11 @@ func restoredEntries(t *testing.T, repo *ark.Repository, id ark.SnapshotID, opts
 	return infos
 }
 
-// wantRoot fails unless got is the root entry a reader hands out for the
-// root a source yielded as rootInfo.
-func wantRoot(t *testing.T, what string, got ark.FileInfo) {
+// wantRoot fails unless got is the root entry a reader hands out under path
+// for the root a source yielded as rootInfo.
+func wantRoot(t *testing.T, what, path string, got ark.FileInfo) {
 	t.Helper()
-	if want := rootInfo("./"); !reflect.DeepEqual(got, want) {
+	if want := rootInfo(path); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s: the root is\n %+v, want\n %+v", what, got, want)
 	}
 }
@@ -90,9 +90,9 @@ func TestSnapshotStoresItsRootDirectory(t *testing.T) {
 		if len(got) != 4 {
 			t.Fatalf("the sink received %d entries, want the root and 3: %+v", len(got), got)
 		}
-		wantRoot(t, "restore", got[0])
+		wantRoot(t, "restore", ".", got[0])
 		for _, e := range restoredEntries(t, repo, snap.ID, ark.WithRestorePaths("d")) {
-			if e.Path == "./" {
+			if e.Path == "." {
 				t.Error("a restore of some paths handed the root to the sink")
 			}
 		}
@@ -105,7 +105,7 @@ func TestSnapshotStoresItsRootDirectory(t *testing.T) {
 		if err != nil || len(walked) != 4 {
 			t.Fatalf("Walk: %d entries, %v", len(walked), err)
 		}
-		wantRoot(t, "walk", walked[0])
+		wantRoot(t, "walk", "./", walked[0])
 
 		if res, err := repo.Check(ctx); err != nil || len(res.Errors) != 0 {
 			t.Errorf("Check: %+v, %v", res, err)
@@ -219,7 +219,7 @@ func TestPruneKeepsTheRootNode(t *testing.T) {
 	if got := restoredEntries(t, repo, second.ID)[0]; got.Mode != 0o700 {
 		t.Errorf("after the prune the second root has mode %v, want 0700", got.Mode)
 	}
-	wantRoot(t, "after the prune", restoredEntries(t, repo, first.ID)[0])
+	wantRoot(t, "after the prune", ".", restoredEntries(t, repo, first.ID)[0])
 	if _, err := repo.Forget(ctx, ark.ForgetPolicy{}, ark.SnapshotFilter{IDs: []ark.SnapshotID{first.ID}}); err != nil {
 		t.Fatalf("Forget: %v", err)
 	}
@@ -345,7 +345,7 @@ func TestExportAndImportKeepTheRoot(t *testing.T) {
 	if root, _, err := ark.ManifestRoots(ctx, target, imported.ID); err != nil || root == "" {
 		t.Errorf("the imported snapshot has root %q, %v", root, err)
 	}
-	wantRoot(t, "import", restoredEntries(t, target, imported.ID)[0])
+	wantRoot(t, "import", ".", restoredEntries(t, target, imported.ID)[0])
 	if imported.Stats.DirCount != 1 {
 		t.Errorf("total_dirs is %d after the import, want 1", imported.Stats.DirCount)
 	}
