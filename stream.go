@@ -28,7 +28,8 @@ type streamSourceConfig struct{}
 
 // NewStreamSource returns a Source that yields exactly one regular file named
 // name whose content is read from r until EOF; the length need not be known.
-// The file has mode 0600, the process UID and GID and a zero ModTime, so every
+// The file reports Size 0 and yields every byte of r, the exception to the
+// Source rule that open yields at most Size bytes. It has mode 0600, the process UID and GID and a zero ModTime, so every
 // backup reads the whole stream again: there is no unchanged-file skip for
 // streams, unchanged bytes are deduplicated by their chunks instead.
 //

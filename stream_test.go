@@ -202,3 +202,27 @@ func TestStreamSinkRestoresTwiceAfterReopen(t *testing.T) {
 		t.Errorf("reused sink wrote %q, want %q", buf.String(), "firstsecond")
 	}
 }
+
+func TestStreamSourceReportsSizeZeroAndYieldsAllBytes(t *testing.T) {
+	src := ark.NewStreamSource("dump.sql", strings.NewReader("twelve bytes"))
+	walked := false
+	err := src.Walk(context.Background(), func(info ark.FileInfo, open func() (io.ReadCloser, error)) error {
+		walked = true
+		rc, err := open()
+		if err != nil {
+			return err
+		}
+		defer rc.Close()
+		data, err := io.ReadAll(rc)
+		if err != nil {
+			return err
+		}
+		if info.Size != 0 || string(data) != "twelve bytes" {
+			t.Errorf("Size %d and %q, want 0 and all 12 bytes", info.Size, data)
+		}
+		return nil
+	})
+	if err != nil || !walked {
+		t.Fatalf("Walk: %v, walked %v", err, walked)
+	}
+}

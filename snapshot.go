@@ -174,7 +174,8 @@ func WithComment(s string) BackupOption {
 	return func(o *backupOptions) { o.comment = s }
 }
 
-// WithTags attaches one or more tags to the snapshot.
+// WithTags attaches one or more tags to the snapshot. A second call replaces
+// the list of the first; [WithLabels] adds up instead.
 func WithTags(tags ...string) BackupOption {
 	return func(o *backupOptions) { o.tags = tags }
 }
