@@ -82,7 +82,9 @@ type FileInfo struct {
 	// Size is the length of a regular file in bytes, and the most its open
 	// yields. A source that does not know the length, such as
 	// [StreamSource], reports 0 and its open yields until EOF; a backup
-	// stores the bytes it read and ignores Size for the content.
+	// stores the bytes it read and ignores Size for the content. Size still
+	// takes part in the unchanged-file skip, so such a source must also
+	// report a zero ModTime, which never matches a parent entry.
 	Size int64 `json:"size"`
 	// Mode is the permission bits plus [os.ModeSetuid], [os.ModeSetgid] and
 	// [os.ModeSticky]. A backup stores these and ignores every other bit a
@@ -164,7 +166,8 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 //     reports as unreadable
 //   - for regular files, pass an open that yields at most entry.Size bytes
 //     (a source that cannot know the length, as a stream, reports Size 0
-//     and yields until EOF) and does no work until it is called; a walk
+//     and a zero ModTime, so the file is read every run, and yields until
+//     EOF) and does no work until it is called; a walk
 //     that never calls open must succeed
 //   - wrap [ErrEntryChanged] from open for a file that is no longer the
 //     walk's entry, and from the reader's Close for one that changed while

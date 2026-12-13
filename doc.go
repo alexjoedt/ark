@@ -58,7 +58,7 @@
 // The open func passed to fn is nil for everything but a regular file and an
 // entry the source could not read. For a
 // regular file it yields at most entry.Size bytes, except for a stream
-// (Size 0, yields until EOF), and does no work until it is called. The core calls it at most once, never when the parent snapshot
+// (Size 0 and a zero ModTime, yields until EOF), and does no work until it is called. The core calls it at most once, never when the parent snapshot
 // already holds the file unchanged, and closes the reader it returns. A
 // source that cannot serve an open after fn returned (a tar stream, a single
 // connection) simply returns; the next fn call advances it past the entry.
