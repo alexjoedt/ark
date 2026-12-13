@@ -16,15 +16,6 @@ import (
 	"github.com/alexjoedt/ark/arkmem"
 )
 
-// commonPrefix returns the longest prefix shared by a and b.
-func commonPrefix(a, b ark.SnapshotID) ark.SnapshotID {
-	n := 0
-	for n < len(a) && n < len(b) && a[n] == b[n] {
-		n++
-	}
-	return a[:n]
-}
-
 func TestUniquePrefixResolvesEverywhere(t *testing.T) {
 	ctx := context.Background()
 	b := arkmem.New()
@@ -64,26 +55,27 @@ func TestAmbiguousPrefixIsRejected(t *testing.T) {
 	b := arkmem.New()
 	repo := openRepo(t, b)
 
-	first, err := repo.Backup(ctx, stubSource{name: "app", content: "one"})
-	if err != nil {
-		t.Fatalf("first Backup: %v", err)
-	}
-	second, err := repo.Backup(ctx, stubSource{name: "app", content: "two"})
-	if err != nil {
-		t.Fatalf("second Backup: %v", err)
+	// Ids are hex, so 17 of them share a first digit.
+	byDigit := map[byte][]ark.SnapshotID{}
+	var shared []ark.SnapshotID
+	for i := 0; shared == nil; i++ {
+		snap, err := repo.Backup(ctx, stubSource{name: "app", content: strconv.Itoa(i)})
+		if err != nil {
+			t.Fatalf("Backup: %v", err)
+		}
+		byDigit[snap.ID[0]] = append(byDigit[snap.ID[0]], snap.ID)
+		if len(byDigit[snap.ID[0]]) == 2 {
+			shared = byDigit[snap.ID[0]]
+		}
 	}
 
-	shared := commonPrefix(first.ID, second.ID)
-	if shared == "" {
-		t.Skip("the two ids share no prefix")
-	}
-
-	_, err = repo.Snapshot(ctx, shared)
+	prefix := shared[0][:1]
+	_, err := repo.Snapshot(ctx, prefix)
 	if !errors.Is(err, ark.ErrAmbiguousID) {
-		t.Fatalf("Snapshot(%q) returned %v, want ErrAmbiguousID", shared, err)
+		t.Fatalf("Snapshot(%q) returned %v, want ErrAmbiguousID", prefix, err)
 	}
 	// The message has to name the candidates, otherwise the user cannot pick.
-	for _, id := range []ark.SnapshotID{first.ID, second.ID} {
+	for _, id := range shared {
 		if !strings.Contains(err.Error(), string(id)) {
 			t.Errorf("error does not name candidate %s: %v", id, err)
 		}

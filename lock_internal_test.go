@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -833,6 +834,44 @@ func TestRefreshCountsTheTimeAHostSlept(t *testing.T) {
 	select {
 	case <-lockCtx.Done():
 	case <-time.After(2 * time.Second):
+		t.Fatal("the operation runs on after its host slept past the stale age")
+	}
+}
+
+// A refresh reads the clock once. With one reading for the age check and one
+// for the object, a host that slept in between stored the time it slept, which
+// hands a lock others may have broken back to an operation about to abort.
+func TestRefreshReadsTheClockOnce(t *testing.T) {
+	ctx := context.Background()
+	repo, b, clock := lockRepo(t)
+	puts := make(chan struct{}, 1)
+	repo.backend = signalLocks{b, puts}
+	var armed atomic.Bool
+	var armedReadings atomic.Int32
+	repo.clock = func() time.Time {
+		if armed.Load() && armedReadings.Add(1) > 1 {
+			return clock.Now().Add(lockStaleAge)
+		}
+		return clock.Now()
+	}
+
+	restore := lockRefreshInterval
+	lockRefreshInterval = time.Millisecond
+	defer func() { lockRefreshInterval = restore }()
+
+	lockCtx, lock, err := repo.acquire(ctx, false, accessWrite)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer releaseAndWait(ctx, lock)
+
+	// The next reading is the old time, every later one a stale age on.
+	<-puts
+	armed.Store(true)
+
+	select {
+	case <-lockCtx.Done():
+	case <-time.After(5 * time.Second):
 		t.Fatal("the operation runs on after its host slept past the stale age")
 	}
 }

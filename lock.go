@@ -508,11 +508,16 @@ func (l *repoLock) keepAlive(ctx context.Context) {
 		case <-t.C:
 		}
 		// select picks either case once both are ready
-		if ctx.Err() != nil || l.expire() {
+		if ctx.Err() != nil {
 			return
 		}
 
+		// One reading serves the check and the object: a second one could
+		// land after a suspend and store the time the host slept.
 		start, now, obj := time.Now(), l.repo.lockNow(), l.obj
+		if l.expireAt(now, start) {
+			return
+		}
 		obj.Time = now.UTC()
 		if err := l.repo.putLock(ctx, l.name, obj); err != nil {
 			l.repo.logger.WarnContext(ctx, "lock refresh failed", "lock", l.name, "error", err)
@@ -548,9 +553,14 @@ func (l *repoLock) watch(interval time.Duration) {
 // is the timeout old: by the wall clock, which counts the time a suspended
 // host slept, or by the monotonic one since its write began.
 func (l *repoLock) expire() bool {
-	now := l.repo.lockNow()
+	return l.expireAt(l.repo.lockNow(), time.Now())
+}
+
+// expireAt is expire for readings of the repository clock (now, without its
+// monotonic part) and of the monotonic one (start) taken by the caller.
+func (l *repoLock) expireAt(now, start time.Time) bool {
 	l.mu.Lock()
-	since := max(now.Sub(l.stored), time.Since(l.started))
+	since := max(now.Sub(l.stored), start.Sub(l.started))
 	l.mu.Unlock()
 	if since < l.timeout {
 		return false
