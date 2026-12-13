@@ -58,7 +58,7 @@ func (*Reader) Close() error
 func (*Reader) FS(SnapshotID) (*SnapshotFS, error)
 func (*Reader) Snapshots(context.Context, SnapshotFilter) ([]*Snapshot, error)
 func (*Repository) Backup(context.Context, Source, ...BackupOption) (*Snapshot, error)
-func (*Repository) ChangePassword(context.Context, Password) error
+func (*Repository) ChangePassword(context.Context, Password, ...ChangePasswordOption) error
 func (*Repository) Check(context.Context, ...CheckOption) (*CheckResult, error)
 func (*Repository) Close() error
 func (*Repository) Export(context.Context, SnapshotID, io.Writer, ...ExportOption) error
@@ -162,6 +162,7 @@ type BackupOption func(*backupOptions)
 type BlobInfo struct
 type BlobInfo struct, Name string
 type BlobInfo struct, Size int64
+type ChangePasswordOption func(*changePasswordConfig)
 type CheckOption func(*checkConfig)
 type CheckResult struct
 type CheckResult struct, Errors []string

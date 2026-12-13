@@ -213,6 +213,12 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 	}, nil
 }
 
+// ChangePasswordOption configures ChangePassword. No option exists yet; the
+// parameter is there so one can be added without breaking a caller.
+type ChangePasswordOption func(*changePasswordConfig)
+
+type changePasswordConfig struct{}
+
 // ChangePassword replaces the key file the repository was opened with by one
 // sealed under pw, which may also be NoPassword. The master key stays,
 // so no data is rewritten; for the same reason the change does not revoke
@@ -226,7 +232,7 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 // It refuses, and writes nothing, when the new key file could be one that
 // Open does not reach: with 1000 key files in the repository, or for a
 // password with 20 key files sealed under a password.
-func (r *Repository) ChangePassword(ctx context.Context, pw Password) error {
+func (r *Repository) ChangePassword(ctx context.Context, pw Password, opts ...ChangePasswordOption) error {
 	if err := pw.validate(); err != nil {
 		return err
 	}
