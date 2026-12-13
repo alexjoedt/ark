@@ -10,7 +10,7 @@ Download the archive for your platform from the
 [GitHub releases](https://github.com/alexjoedt/ark/releases), for example
 `ark_Linux_x86_64.tar.gz` or `ark_Darwin_arm64.tar.gz`. Unpack it and put `ark` on your `PATH`.
 
-If you have Go 1.27.4 or newer, you can build it from source instead:
+If you have Go 1.27.5 or newer, you can build it from source instead:
 
 ```bash
 go install github.com/alexjoedt/ark/cmd/ark@latest
@@ -23,7 +23,7 @@ ark --version
 ```
 
 ```
-ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+ark v1.1.0 (go1.27.5, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
 ```
 
 The line is the version with a leading `v`, the Go version of the build, the build date (the commit

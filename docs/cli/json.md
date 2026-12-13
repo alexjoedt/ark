@@ -311,8 +311,8 @@ Only with a `file` operand. Without one, stdout carries the archive and no JSON.
 | Key | Type | Meaning |
 |---|---|---|
 | `version` | string | the ark version, `v1.1.0` |
-| `commit` | string | the commit it was built from |
-| `date` | string | the commit date |
+| `commit` | string | the commit it was built from; in a release the commit that bumps the requires of the `cmd/ark` tag |
+| `date` | string | the date of that commit, not the time of the build |
 | `go` | string | the Go version it was built with |
 | `format` | integer | the repository format version it writes |
 

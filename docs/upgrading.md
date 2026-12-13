@@ -8,6 +8,10 @@ The repository format didn't change. `v0.5.0` and `v1.1.0` open each other's rep
 is nothing to migrate. A repository of `v0.4.1` or earlier still doesn't open, see
 [Which build reads which repository](versioning.md#which-build-reads-which-repository).
 
+The Go minimum rose from 1.27.4 to 1.27.5, the release that fixes GO-2026-7038 in `encoding/json`.
+A Go older than 1.27.5 fetches the newer toolchain or refuses to build, depending on
+`GOTOOLCHAIN`.
+
 ## Library
 
 ### Removed and renamed

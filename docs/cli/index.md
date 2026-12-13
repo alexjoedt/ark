@@ -16,7 +16,7 @@ go install github.com/alexjoedt/ark/cmd/ark@latest
 `ark version` and `ark --version` print the same line:
 
 ```
-ark v1.1.0 (go1.27.4, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
+ark v1.1.0 (go1.27.5, 2026-12-11T10:00:00Z, 3b01c21ae5d6...)
 ```
 
 `ark version --json` prints `version`, `commit`, `date`, `go` and `format`, the repository format

@@ -48,7 +48,7 @@ same command.
 
 ## Cutting a release
 
-Run `task test` on `main`, then tag the tip of `main` with the root tag and push it:
+Run `task test` and `task modules` on `main`, then tag the tip of `main` with the root tag and push it:
 
 ```bash
 git tag -a v0.1.0 -m "ark v0.1.0" && git push origin v0.1.0

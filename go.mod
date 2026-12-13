@@ -1,6 +1,6 @@
 module github.com/alexjoedt/ark
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/kevinburke/ssh_config v1.6.0

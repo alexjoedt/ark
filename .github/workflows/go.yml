@@ -64,6 +64,17 @@ jobs:
         env:
           CGO_ENABLED: "0"
 
+      # go mod download adds a go.sum line a go.mod requires and the file lacks,
+      # so a bump that left one out shows up as a diff. Renovate cannot tidy
+      # cmd/ark and arkdocker, whose root requirement needs a tag.
+      - name: Check that go.sum holds every required version
+        run: |
+          set -eu
+          for dir in . arkdocker cmd/ark examples; do
+            (cd "$dir" && GOWORK=off go mod download)
+          done
+          git diff --exit-code -- '*.sum'
+
       # The sftp conformance run needs a real server. The authorized key has to
       # exist before sshd starts, which a services: block cannot arrange, so the
       # container runs as a step. Without ARK_SFTP_TEST_URI the run skips, which

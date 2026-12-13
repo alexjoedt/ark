@@ -1,6 +1,6 @@
 module github.com/alexjoedt/ark/cmd/ark
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/alexjoedt/ark v1.0.0

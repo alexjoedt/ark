@@ -23,7 +23,7 @@ builds:
     ldflags:
       - -s -w
       - -X github.com/alexjoedt/ark/cmd/ark/internal/version.ArkVersion={{.Version}}
-      - -X github.com/alexjoedt/ark/cmd/ark/internal/version.BuildDate={{.Date}}
+      - -X github.com/alexjoedt/ark/cmd/ark/internal/version.BuildDate={{.CommitDate}}
       - -X github.com/alexjoedt/ark/cmd/ark/internal/version.CommitHash={{.FullCommit}}
     goos:
       - linux
