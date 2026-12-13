@@ -189,7 +189,8 @@ type Leftovers interface {
 	// object. Prune calls it while it holds the exclusive lock, so no Put
 	// of an object other than a lock is in flight; a dry run does not. It
 	// skips the locks namespace, where other processes write their locks
-	// and the caller refreshes its own. A file it may not remove is logged
+	// and the caller refreshes its own; a lock temp a killed process left
+	// there stays, harmless, as a stale lock is ignored by expiry. A file it may not remove is logged
 	// and kept, so one user's leftover in a shared repository does not fail
 	// every prune.
 	RemoveTemp(ctx context.Context) error
