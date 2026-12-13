@@ -164,6 +164,9 @@ func TestOpenRejects(t *testing.T) {
 		{"scp form with password", "ark:pw@box:srv", "scp form"},
 		{"scp empty host", ":repo", "scp form"},
 		{"scp ipv6 literal", "[::1]:/srv/ark", "scp form"},
+		{"bad port", "sftp://host:x/srv/ark", "parse repository location"},
+		{"unknown sftp parameter", "sftp://host/srv/ark?identty=/keys/id", `unknown query parameter "identty"`},
+		{"local parameter", "local:///srv/ark?insecure=1", `unknown query parameter "insecure"`},
 	}
 
 	for _, tc := range tests {
@@ -175,6 +178,12 @@ func TestOpenRejects(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error is missing %q:\n%v", tc.want, err)
+			}
+			if !errors.Is(err, ErrInvalidLocation) {
+				t.Errorf("Open(%q) = %v, want ErrInvalidLocation", tc.uri, err)
+			}
+			if err := Check(tc.uri); !errors.Is(err, ErrInvalidLocation) {
+				t.Errorf("Check(%q) = %v, want ErrInvalidLocation", tc.uri, err)
 			}
 		})
 	}

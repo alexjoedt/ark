@@ -31,7 +31,7 @@ func backupCommand() *cli.Command {
    The parent is the newest snapshot with the same source type, source name and host
    unless --parent is set.`,
 		Flags: []cli.Flag{
-			&cli.StringSliceFlag{Name: "tag", Aliases: []string{"t"}, Usage: "add a `TAG`, repeatable"},
+			tagFlag(),
 			&cli.StringFlag{Name: "comment", Aliases: []string{"c"}, Usage: "free `TEXT` stored with the snapshot"},
 			&cli.StringFlag{Name: "host", Usage: "host `NAME` stored with the snapshot", Value: hostname},
 			&cli.StringFlag{Name: "parent", Usage: "explicit parent snapshot `ID`"},
@@ -167,6 +167,22 @@ func backupExit(warned bool, err error) error {
 func warnChanged(p *out.Printer) {
 	for _, line := range changedLog.take() {
 		p.WarnAlwaysf("%s", line)
+	}
+}
+
+// tagFlag is --tag of backup and docker backup: a comma splits a value into
+// tags, and an empty tag exits 2.
+func tagFlag() cli.Flag {
+	return &cli.StringSliceFlag{
+		Name:    "tag",
+		Aliases: []string{"t"},
+		Usage:   "add a `TAG`, repeatable, a,b is two tags",
+		Validator: func(tags []string) error {
+			if slices.Contains(tags, "") {
+				return errors.New("an empty tag, drop it")
+			}
+			return nil
+		},
 	}
 }
 

@@ -71,6 +71,17 @@ expect 6 "$wrong_password" --password-file "$tmp/wrong" -r "$repo" snapshots
 expect 2 "$usage" --insecure-no-password -r "$repo" snapshots
 expect 2 "$usage" -r "$repo" repair
 expect 2 "$usage" -r "$repo" repair indx
+expect 2 "$usage" -r "$repo" --concurrency 0 snapshots
+expect 2 "$usage" -r "$repo" --concurrency -3 snapshots
+expect 2 "$usage" -r "$repo" --lock-wait -1s snapshots
+expect 2 "$usage" -r "$repo" docker backup --stop-timeout -5s v
+expect 2 "$usage" -r "$tmp/new" init --chunk-min 0
+expect 2 "$usage" -r "$repo" backup -t '' "$src"
+expect 2 "$usage" help nosuch
+expect 2 "$usage" docker help nosuch
+expect 2 "$usage" -r ftp://h/p snapshots
+expect 2 "$usage" -r 'sftp://h/p?insecure=2' snapshots
+expect 2 "$usage" -r 'sftp://h/p?identty=/k' snapshots
 
 # a file the user may not read is left out with a warning: the snapshot is
 # stored and the exit code is 7; root reads the file, so it has no such case

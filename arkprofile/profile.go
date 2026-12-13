@@ -104,7 +104,7 @@ type Profile struct {
 	PasswordEnv        string        `yaml:"password-env"`
 	InsecureNoPassword bool          `yaml:"insecure-no-password"`
 	LockWait           time.Duration `yaml:"lock-wait"`
-	Concurrency        int           `yaml:"concurrency"`
+	Concurrency        int           `yaml:"concurrency"          ark:"positive"`
 	// DockerHost is the docker daemon of a volume profile, as DOCKER_HOST
 	// takes it; empty leaves the choice to the caller.
 	DockerHost string `yaml:"docker-host"`
@@ -179,9 +179,9 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // Validate reports a name outside [a-z0-9][a-z0-9._-]*, conflicting
 // password sources, a negative concurrency or lock-wait, a negative keep
 // count other than [ark.Unlimited], a backup label that
-// [ark.ValidateLabels] refuses, a keep-within window that [ark.ParseWithin]
-// refuses and a keep-tag list with an empty tag next to others, as a stray
-// comma leaves one. It refuses backup.volume beside a set backup.path,
+// [ark.ValidateLabels] refuses, an empty backup tag, a keep-within window
+// that [ark.ParseWithin] refuses and a keep-tag list with an empty tag next
+// to others, as a stray comma leaves one. It refuses backup.volume beside a set backup.path,
 // exclude key or backup.source, as [Decode] does, and a volume profile on a
 // remote docker-host (not unix:// or npipe://) without backup.host, since the
 // snapshots record the daemon's machine. An ssh:// docker-host is refused.
@@ -210,6 +210,9 @@ func (p *Profile) Validate() error {
 	}
 	if err := ark.ValidateLabels(p.Backup.Labels); err != nil {
 		return invalidf("backup.label: %w", err)
+	}
+	if slices.Contains(p.Backup.Tags, "") {
+		return invalidf("backup.tag: an empty tag, drop it")
 	}
 	if p.Concurrency < 0 {
 		return invalidf("concurrency %d: want 0 or more", p.Concurrency)

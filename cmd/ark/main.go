@@ -22,6 +22,7 @@ import (
 
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/config"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 	"github.com/alexjoedt/ark/cmd/ark/internal/out"
@@ -116,6 +117,12 @@ func runProfiled(ctx context.Context, args []string) error {
 		return err
 	}
 	err = newApp().Run(ctx, args)
+	// urfave/cli's only exit error is the help command's unknown topic, at
+	// any level and after --help too. It comes unwrapped; a wrapped one, as
+	// a password command's exec.ExitError, is not urfave's.
+	if _, ok := err.(cli.ExitCoder); ok { //nolint:errorlint // only an unwrapped urfave/cli exit error
+		err = exitcode.Usagef("%w", err)
+	}
 	if stopErr := stop(); stopErr != nil {
 		if err == nil {
 			return stopErr
@@ -209,6 +216,8 @@ func newApp() *cli.Command {
 		// help, the version and usage errors: their EPIPE counts like any other
 		Writer:    out.Stdout,
 		ErrWriter: out.Stderr,
+		// urfave/cli would end the process on its own exit errors; run decides.
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Flags: []cli.Flag{
 			// repo, password-file, password-command and insecure-no-password read their variables
 			// in openRepo, after the profile: a flag Source would count as set.
@@ -259,13 +268,15 @@ func newApp() *cli.Command {
 				Usage: "load environment variables from `FILE` before parsing flags",
 			},
 			&cli.DurationFlag{
-				Name:  "lock-wait",
-				Usage: "wait up to `DURATION` for a repository lock, as in 30s or 5m (m is minutes)",
+				Name:      "lock-wait",
+				Usage:     "wait up to `DURATION` for a repository lock, as in 30s or 5m (m is minutes)",
+				Validator: notNegative,
 			},
 			&cli.IntFlag{
-				Name:  "concurrency",
-				Usage: "max concurrent repository operations",
-				Value: 2 * runtime.NumCPU(),
+				Name:      "concurrency",
+				Usage:     "max concurrent repository operations",
+				Value:     2 * runtime.NumCPU(),
+				Validator: atLeastOne,
 			},
 		},
 		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
@@ -304,6 +315,23 @@ func newApp() *cli.Command {
 	setProfileLoad(app)
 	setNoArgs(app)
 	return app
+}
+
+// atLeastOne refuses an integer flag value below 1; urfave/cli names the
+// flag and the value.
+func atLeastOne(n int) error {
+	if n < 1 {
+		return errors.New("want 1 or more")
+	}
+	return nil
+}
+
+// notNegative refuses a negative duration flag value.
+func notNegative(d time.Duration) error {
+	if d < 0 {
+		return errors.New("want 0 or more")
+	}
+	return nil
 }
 
 // setNoArgs makes every leaf command without an ArgsUsage refuse a positional
@@ -496,11 +524,14 @@ func jsonRequested(args []string) bool {
 }
 
 // repoURI is --repo, else the profile's repo, else ARK_REPOSITORY. There is
-// no default location.
+// no default location. A location arkuri cannot use exits 2.
 func repoURI(ctx context.Context, cmd *cli.Command) (string, error) {
 	uri, _ := repoSetting(cmd.Root(), profileFrom(ctx))
 	if uri == "" {
 		return "", exitcode.Usagef("no repository given, set --repo, a profile's repo or ARK_REPOSITORY")
+	}
+	if err := arkuri.Check(uri); err != nil {
+		return "", exitcode.Usagef("%w", err)
 	}
 	return uri, nil
 }

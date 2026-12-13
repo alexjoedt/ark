@@ -30,7 +30,6 @@ const (
 	KindAmbiguousID   = "ambiguous_id"
 	KindVerifyFailed  = "verify_failed"
 	KindWrongPassword = "wrong_password"
-	KindIncomplete    = "incomplete"
 )
 
 // Error pins an exit code and a JSON code to an error. Unwrap keeps
@@ -75,7 +74,6 @@ func Reported() error {
 func Warned() error {
 	return &Error{
 		Code:   Incomplete,
-		Kind:   KindIncomplete,
 		Err:    errors.New("finished with warnings"),
 		Silent: true,
 	}

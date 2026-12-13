@@ -232,6 +232,18 @@ func TestDecodeRejects(t *testing.T) {
 			"line 3: backup.stop-timeout: excludes backup.source at line 2",
 		},
 		{"wrong kind", "concurrency: three\n", "line 1: concurrency: want a whole number"},
+		{"zero concurrency", "concurrency: 0\n", "line 1: concurrency: 0: want 1 or more"},
+		{"negative concurrency", "concurrency: -3\n", "line 1: concurrency: -3: want 1 or more"},
+		{
+			"unknown repo query parameter",
+			"repo: sftp://host/srv/ark?identty=/k\n",
+			`line 1: repo: arkuri: sftp:// unknown query parameter "identty"`,
+		},
+		{
+			"unknown repo scheme",
+			"repo: ftp://host/srv/ark\n",
+			`line 1: repo: arkuri: unsupported scheme "ftp", write /path, local:///path or sftp://[user@]host[:port]/path`,
+		},
 		{
 			"keep count not a number",
 			"forget:\n  keep-last: three\n",
@@ -347,6 +359,7 @@ func TestValidate(t *testing.T) {
 		{"keep-tag trailing comma", func(p *arkprofile.Profile) { p.Forget.KeepTags = []string{"", "pinned,"} }},
 		{"keep-tag doubled comma", func(p *arkprofile.Profile) { p.Forget.KeepTags = []string{"db,,prod"} }},
 		{"keep-tag only commas", func(p *arkprofile.Profile) { p.Forget.KeepTags = []string{" , "} }},
+		{"empty backup tag", func(p *arkprofile.Profile) { p.Backup.Tags = []string{"db", ""} }},
 		{"bad label key", func(p *arkprofile.Profile) { p.Backup.Labels = map[string]string{"-app": "x"} }},
 		{"reserved label", func(p *arkprofile.Profile) { p.Backup.Labels = map[string]string{"ark/path": "/x"} }},
 		{"volume and backup.path", func(p *arkprofile.Profile) { p.Backup.Volume = "v" }},

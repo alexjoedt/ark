@@ -135,7 +135,7 @@ func TestStopSettings(t *testing.T) {
 		timeout time.Duration
 		noStop  bool
 	}{
-		{"defaults", nil, arkprofile.Backup{}, 0, false},
+		{"defaults", nil, arkprofile.Backup{}, defaultStopTimeout, false},
 		{"profile", nil, profile, time.Minute, true},
 		{
 			"flags over the profile",
@@ -144,7 +144,8 @@ func TestStopSettings(t *testing.T) {
 			5 * time.Second,
 			false,
 		},
-		{"flags alone", []string{"--no-stop"}, arkprofile.Backup{}, 0, true},
+		{"flags alone", []string{"--no-stop"}, arkprofile.Backup{}, defaultStopTimeout, true},
+		{"zero kills at once", []string{"--stop-timeout", "0"}, profile, 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -48,6 +48,9 @@ password. `ark docker volumes` opens a repository only when one is configured.
 - The path after the host is absolute on the server. `sftp://host/srv/ark` is `/srv/ark`, not a
   path below the login directory.
 - The scp forms `host:path`, `user@host:path`, and `sftp:host:/path` are rejected.
+- A location ark can't use, such as an unknown scheme, `sftp://` without a host, or a query
+  parameter that isn't in the table below, exits 2 before anything is opened. `local://` takes no
+  query parameters.
 - A colon before the first `/` makes a location remote. A local path that contains a colon needs
   a slash in front of it: `./host:path` or `/srv/a:b`.
 
@@ -59,7 +62,7 @@ Options that aren't secret go into the URI as query parameters:
 |---|---|---|
 | `known_hosts=FILE` | the file the host key is checked against | `~/.ssh/known_hosts` |
 | `identity=FILE` | the private key file | see below |
-| `insecure=1` | skip the host key check | off |
+| `insecure=1` | skip the host key check; `1`, `t`, `T`, `true`, `TRUE`, and `True` turn it on, `0`, `f`, `F`, `false`, `FALSE`, and `False` off | off |
 
 A user, port, or identity that the URI leaves out comes from the host's entry in `~/.ssh/config`,
 then from `/etc/ssh/ssh_config`. ark reads `User`, `Port`, `IdentityFile`, and `HostName` there; a
@@ -129,8 +132,8 @@ are the same.
 | `--verbose`, `-v` | debug logs and progress per file |
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
 | `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
-| `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0; `m` is minutes, see [Durations](#durations) |
-| `--concurrency N` | the most repository operations at a time; default twice the CPU count |
+| `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0; a negative value exits 2; `m` is minutes, see [Durations](#durations) |
+| `--concurrency N` | the most repository operations at a time, at least 1; default twice the CPU count |
 
 ### Env file
 
@@ -188,7 +191,7 @@ minutes after `--lock-wait`.
 | `ARK_PASSWORD` | the password itself |
 | `ARK_PASSWORD_FILE` | a file that holds the password, as `--password-file` |
 | `ARK_PASSWORD_COMMAND` | a shell command that prints the password, as `--password-command` |
-| `ARK_INSECURE_NO_PASSWORD` | `1` for a repository without a password |
+| `ARK_INSECURE_NO_PASSWORD` | `1` for a repository without a password; also `t`, `T`, `true`, `TRUE`, or `True`; `0`, `f`, `F`, `false`, `FALSE`, `False`, or empty for one with a password; anything else exits 2 |
 | `ARK_NEW_PASSWORD` | the new password for `ark key passwd` |
 | `ARK_SFTP_PASSWORD` | the SSH password of an `sftp://` repository |
 | `ARK_SFTP_KEY_PASSPHRASE` | the passphrase of an encrypted SSH key file |
@@ -242,11 +245,14 @@ and always with `--json`, they exit 2 unless `--yes` is set.
 | 4 | `not_found`, `ambiguous_id` | snapshot not found, an ID prefix matches several, or a path of `ls` or `restore --path` matches nothing in the snapshot |
 | 5 | `verify_failed` | damage, see below |
 | 6 | `wrong_password` | wrong password |
-| 7 | `incomplete` | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran; `restore` or `docker restore` skipped an entry or couldn't set all of its metadata, see below |
+| 7 | | `backup` stored a snapshot, but left out entries it couldn't read or that changed while it ran; `restore` or `docker restore` skipped an entry or couldn't set all of its metadata, see below |
 
 Exit 2 covers:
 
-- a bad flag or argument
+- a bad flag or argument, also `help` with an unknown command
+- a value out of range: `--concurrency` below 1, a negative `--lock-wait` or `--stop-timeout`, an
+  empty `--tag`, or chunk sizes `init` can't store
+- a repository location ark can't use
 - a bad profile
 - a conflicting password source
 - an empty password from a file, command, or prompt

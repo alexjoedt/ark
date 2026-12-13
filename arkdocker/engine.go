@@ -60,10 +60,11 @@ func WithDockerHost(host string) Option {
 }
 
 // WithStopTimeout sets the graceful container stop timeout, in whole seconds
-// rounded up. Zero keeps the default of 30 seconds.
+// rounded up; without it the timeout is 30 seconds. Zero gives no grace: the
+// daemon kills the containers at once. A negative d keeps the default.
 func WithStopTimeout(d time.Duration) Option {
 	return func(e *Engine) {
-		if d > 0 {
+		if d >= 0 {
 			e.config.StopTimeout = d
 		}
 	}

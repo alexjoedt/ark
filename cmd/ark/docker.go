@@ -44,7 +44,8 @@ const defaultStopTimeout = 30 * time.Second
 
 // stopOptions are --no-stop and --stop-timeout, each over b's no-stop and
 // stop-timeout when not given: the backup section of a profile, or none for a
-// restore. A timeout of 0 is arkdocker's default.
+// restore. A profile's stop-timeout of 0 is unset and keeps the default; a
+// --stop-timeout of 0 kills at once.
 func stopOptions(cmd *cli.Command, b arkprofile.Backup) []arkdocker.Option {
 	timeout, noStop := stopSettings(cmd, b)
 	opts := []arkdocker.Option{arkdocker.WithStopTimeout(timeout)}
@@ -56,6 +57,9 @@ func stopOptions(cmd *cli.Command, b arkprofile.Backup) []arkdocker.Option {
 
 func stopSettings(cmd *cli.Command, b arkprofile.Backup) (time.Duration, bool) {
 	timeout, noStop := b.StopTimeout, b.NoStop
+	if timeout == 0 {
+		timeout = defaultStopTimeout
+	}
 	if cmd.IsSet("stop-timeout") {
 		timeout = cmd.Duration("stop-timeout")
 	}
@@ -71,9 +75,10 @@ func stopFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.BoolFlag{Name: "no-stop", Usage: "do not stop containers"},
 		&cli.DurationFlag{
-			Name:  "stop-timeout",
-			Usage: "graceful stop `DURATION`, whole seconds, rounded up, as in 30s or 2m (m is minutes)",
-			Value: defaultStopTimeout,
+			Name:      "stop-timeout",
+			Usage:     "graceful stop `DURATION`, whole seconds, rounded up, as in 30s or 2m (m is minutes)",
+			Value:     defaultStopTimeout,
+			Validator: notNegative,
 		},
 	}
 }
@@ -361,7 +366,7 @@ func dockerBackupCommand() *cli.Command {
 			hostFlag(),
 			&cli.StringFlag{Name: "parent", Usage: "explicit parent snapshot `ID`"},
 			timeFlag(),
-			&cli.StringSliceFlag{Name: "tag", Aliases: []string{"t"}, Usage: "add a `TAG`, repeatable"},
+			tagFlag(),
 			&cli.StringFlag{Name: "comment", Aliases: []string{"c"}, Usage: "free `TEXT` stored with the snapshot"},
 			labelFlag("record the label `KEY=VALUE`, repeatable, the value may hold commas"),
 		}, stopFlags()...),

@@ -63,7 +63,7 @@ snapshot ID on stdout.
 
 | Flag | Meaning |
 |---|---|
-| `--tag TAG`, `-t` | add a tag; repeatable |
+| `--tag TAG`, `-t` | add a tag; repeatable; a comma splits the value, so `-t a,b` is two tags; an empty tag exits 2 |
 | `--comment TEXT`, `-c` | free text stored with the snapshot |
 | `--source NAME`, `-s` | the source name; default: the absolute path, or with `-P` the profile's `backup.source` |
 | `--host NAME` | the host; default: the machine's hostname |
@@ -663,7 +663,7 @@ that isn't running a minute later exits 1 after the snapshot is printed.
 |---|---|
 | `--tag`, `--comment`, `--label`, `--host`, `--parent`, `--time` | as for [`ark backup`](#backup) |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `m` is minutes, see [Durations](index.md#durations) |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `0` kills it at once, a negative value exits 2; `m` is minutes, see [Durations](index.md#durations) |
 
 The host defaults to this machine's hostname, or to the daemon's own name for a remote
 `--docker-host`.
@@ -688,7 +688,7 @@ in a container, so ark doesn't learn which metadata it set.
 | `--dry-run`, `-n` | show the affected containers and whether data is replaced |
 | `--yes`, `-y` | skip the confirmation prompt |
 | `--no-stop` | don't stop the containers |
-| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `m` is minutes, see [Durations](index.md#durations) |
+| `--stop-timeout DURATION` | how long a container gets to stop; default 30s, whole seconds, rounded up; `0` kills it at once, a negative value exits 2; `m` is minutes, see [Durations](index.md#durations) |
 
 Refuses a snapshot whose source type isn't `docker-volume`.
 

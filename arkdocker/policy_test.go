@@ -100,8 +100,11 @@ func TestStopTimeoutDefaults(t *testing.T) {
 	if got := unreachableEngine(t).config.StopTimeout; got != 30*time.Second {
 		t.Errorf("default StopTimeout is %v, want 30s", got)
 	}
-	if got := unreachableEngine(t, WithStopTimeout(0)).config.StopTimeout; got != 30*time.Second {
-		t.Errorf("WithStopTimeout(0) gives %v, want the default", got)
+	if got := unreachableEngine(t, WithStopTimeout(0)).config.StopTimeout; got != 0 {
+		t.Errorf("WithStopTimeout(0) gives %v, want 0, a kill at once", got)
+	}
+	if got := unreachableEngine(t, WithStopTimeout(-time.Second)).config.StopTimeout; got != 30*time.Second {
+		t.Errorf("WithStopTimeout(-1s) gives %v, want the default", got)
 	}
 	if got := unreachableEngine(t, WithStopTimeout(5*time.Second)).config.StopTimeout; got != 5*time.Second {
 		t.Errorf("WithStopTimeout(5s) gives %v", got)

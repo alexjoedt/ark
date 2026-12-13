@@ -58,7 +58,7 @@ type Hooks struct, RunBefore string `yaml:"run-before"     ark:"raw"`
 type Hooks struct, RunFinally string `yaml:"run-finally"    ark:"raw"`
 type Profile struct
 type Profile struct, Backup Backup `yaml:"backup"`
-type Profile struct, Concurrency int `yaml:"concurrency"`
+type Profile struct, Concurrency int `yaml:"concurrency"          ark:"positive"`
 type Profile struct, DockerHost string `yaml:"docker-host"`
 type Profile struct, Forget Forget `yaml:"forget"`
 type Profile struct, InsecureNoPassword bool `yaml:"insecure-no-password"`
