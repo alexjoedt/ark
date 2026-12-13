@@ -458,7 +458,10 @@ func WithForgetDryRun() ForgetOption { return func(c *forgetConfig) { c.dryRun =
 // lock and before it removes anything. An error from fn stops Forget, which
 // removes nothing and returns that error. A dry run does not call fn. A
 // caller that asks a person lets them pick while the exclusive lock is held,
-// so what they confirm is what goes, and a backup waits meanwhile.
+// so what they confirm is what goes, and a backup waits meanwhile. fn may
+// drop entries from Remove, which then stay. An entry Forget did not choose,
+// added to Remove or left there under another ID, fails Forget before it
+// removes anything; the error names the IDs.
 func WithForgetConfirm(fn func(*ForgetResult) error) ForgetOption {
 	return func(c *forgetConfig) { c.confirm = fn }
 }
