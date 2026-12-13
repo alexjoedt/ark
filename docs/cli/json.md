@@ -52,6 +52,8 @@ The error object has one key, `error`.
 | `verify_failed` | 5 |
 | `wrong_password` | 6 |
 
+A later release may add a code. Treat a `code` you don't know like `error`: the command failed.
+
 Some failures print their result and no error object:
 
 - `ark verify`, `ark check`, and `ark repair index` print their report and exit 5 when it lists
