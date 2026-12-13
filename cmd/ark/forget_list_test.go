@@ -190,19 +190,23 @@ func TestForgetBesideAReaderFailsBeforeTheQuestion(t *testing.T) {
 	}
 }
 
-func TestForgetByIDRefusesAFilterFlag(t *testing.T) {
-	repo, ids := forgetListRepo(t, 1)
-	for _, flags := range [][]string{
-		{"--source", "nosuch"}, {"-s", "docs"}, {"--type", "file"}, {"--host", "nosuch"},
-		{"-t", "x"}, {"--tag", "x"}, {"--label", "a=b"},
-	} {
-		args := append([]string{"-r", repo, "forget", ids[0], "--yes"}, flags...)
-		code, out, logs := runCaptureAll(t, args...)
-		if code != 2 || out != "" || !strings.Contains(logs, "a named id takes no filter") {
-			t.Fatalf("%v: exit %d, stdout %q, stderr %q", flags, code, out, logs)
-		}
+func TestForgetByIDAppliesAFilterFlagAndWarnsOnAKeptID(t *testing.T) {
+	repo, ids := forgetListRepo(t, 2)
+	code, out, logs := runCaptureAll(t, "-r", repo, "forget", ids[0], "--yes", "--host", "nosuch")
+	if code != 0 || !strings.Contains(logs, "keep 1 of the 1 named snapshots") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
 	}
 	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 || !strings.Contains(out, ids[0]) {
-		t.Fatalf("a refused forget removed the snapshot: %d %q", code, out)
+		t.Fatalf("a filtered-out id was removed: %d %q", code, out)
+	}
+	code, out, logs = runCaptureAll(t, "-r", repo, "forget", ids[0], "--yes", "--source", "nosuch")
+	if code != 0 || !strings.Contains(logs, "keep 1 of the 1 named snapshots") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
+	}
+	if code, out, logs = runCaptureAll(t, "-r", repo, "forget", ids[0], "--yes", "--source", "docs"); code != 0 || strings.Contains(logs, "named snapshots") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
+	}
+	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 || strings.Contains(out, `"id": "`+ids[0]) {
+		t.Fatalf("a matching id was not removed: %d %q", code, out)
 	}
 }

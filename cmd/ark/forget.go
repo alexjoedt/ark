@@ -100,11 +100,6 @@ func forgetCommand() *cli.Command {
 			scope := lp
 			if len(ids) > 0 {
 				scope = nil
-				for _, name := range []string{"source", "type", "host", "tag", "label"} {
-					if cmd.IsSet(name) {
-						return exitcode.Usagef("a named id takes no filter, do not give --%s", name)
-					}
-				}
 			}
 			policy, err := forgetPolicy(cmd, scope)
 			if err != nil {
@@ -204,6 +199,7 @@ func runForget(
 			return fmt.Errorf("forget: %w", err)
 		}
 		warnSetAside(p, res)
+		warnFilteredNamed(p, filter, res)
 		return printForget(cmd, res)
 	}
 
@@ -214,6 +210,7 @@ func runForget(
 	var declined error
 	res, err := repo.Forget(ctx, policy, filter, ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
 		warnSetAside(p, res)
+		warnFilteredNamed(p, filter, res)
 		if len(res.Remove) == 0 {
 			return nil
 		}
@@ -343,6 +340,23 @@ func forgetPolicy(cmd *cli.Command, lp *loadedProfile) (ark.ForgetPolicy, error)
 
 // warnSetAside names the snapshots a policy run kept without a rule seeing
 // them: those dated in the future and those whose tree is not stored.
+// warnFilteredNamed says so when a filter flag beside named ids kept some of
+// them, which would otherwise read as a removal that did nothing.
+func warnFilteredNamed(p *out.Printer, filter ark.SnapshotFilter, res *ark.ForgetResult) {
+	if len(filter.IDs) == 0 ||
+		(filter.Source == "" && filter.Type == "" && filter.Host == "" &&
+			len(filter.Tags) == 0 && len(filter.Labels) == 0) {
+		return
+	}
+	named := make(map[ark.SnapshotID]bool, len(filter.IDs))
+	for _, id := range filter.IDs {
+		named[id] = true
+	}
+	if kept := len(named) - len(res.Remove); kept > 0 {
+		p.Warnf("the filter flags keep %d of the %d named snapshots, they are not removed", kept, len(named))
+	}
+}
+
 func warnSetAside(p *out.Printer, res *ark.ForgetResult) {
 	for _, s := range res.Future {
 		warnFuture(p, s)
