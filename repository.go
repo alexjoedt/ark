@@ -32,10 +32,14 @@ type openConfig struct {
 // Option configures a Repository at Open time.
 type Option func(*openConfig)
 
-// WithLogger sets the logger for the repository. Without it the repository
-// logs nothing.
+// WithLogger sets the logger for the repository. Without it, or with nil, the
+// repository logs nothing.
 func WithLogger(l *slog.Logger) Option {
-	return func(c *openConfig) { c.logger = l }
+	return func(c *openConfig) {
+		if l != nil {
+			c.logger = l
+		}
+	}
 }
 
 // WithLockWait makes an operation retry a blocked lock for up to d instead of

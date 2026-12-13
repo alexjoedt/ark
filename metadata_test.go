@@ -17,6 +17,7 @@ type metadataSink struct {
 	recordingSink
 	warnOn   map[string]bool
 	skipOn   map[string]bool
+	failOn   map[string]error
 	closeErr error
 }
 
@@ -26,6 +27,9 @@ func (s *metadataSink) Receive(ctx context.Context, info ark.FileInfo, r io.Read
 	}
 	if s.warnOn[info.Path] {
 		return fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata)
+	}
+	if err := s.failOn[info.Path]; err != nil {
+		return errors.Join(fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), err)
 	}
 	if s.skipOn[info.Path] {
 		return fmt.Errorf("node: %w (%w)", fmt.Errorf("mode not set: %w", ark.ErrEntryMetadata), ark.ErrEntrySkipped)
@@ -63,6 +67,11 @@ func TestRestoreCountsAnEntryWithoutItsMetadata(t *testing.T) {
 			name: "from receive",
 			sink: &metadataSink{warnOn: map[string]bool{"a/two.bin": true}},
 			want: []string{"a/two.bin: mode not set"},
+		},
+		{
+			name:     "from receive, next to a failure",
+			sink:     &metadataSink{failOn: map[string]error{"a/two.bin": broken}},
+			wantFail: true,
 		},
 		{
 			name: "from close, joined",

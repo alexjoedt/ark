@@ -532,3 +532,10 @@ func TestVolumeKeepsItsRoot(t *testing.T) {
 		t.Errorf("a volume restored from the path d holds, with its root, %q, want d and 0:0 755", got)
 	}
 }
+
+func TestNilLoggerMeansNoLogging(t *testing.T) {
+	e := testEngineOn(t, arkmem.New(), WithLogger(nil))
+	if e.logger == nil {
+		t.Fatal("WithLogger(nil) left the engine without a logger")
+	}
+}

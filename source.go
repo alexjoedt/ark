@@ -233,7 +233,10 @@ type RewalkSource interface {
 //     restore counts the entry as restored, goes on and reports it in
 //     RestoreResult.Warnings. One such error per entry: what Close applies
 //     later, such as a directory's mode and mtime, Close reports instead,
-//     together with what Receive could not set on that entry
+//     together with what Receive could not set on that entry. A Receive
+//     error wraps ErrEntrySkipped, wraps ErrEntryMetadata, or wraps neither
+//     and fails the restore; one that joins ErrEntryMetadata with another
+//     failure fails it too, as it does from Close
 //   - from Close, join with [errors.Join] one error per entry it could not
 //     finish, each naming the entry's path; those wrapping ErrEntryMetadata
 //     become warnings, any other fails the restore

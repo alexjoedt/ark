@@ -272,7 +272,7 @@ func receive(
 		// without the privilege, costs that entry and not the restore. It
 		// goes first: an entry not created has no metadata to warn about.
 		stats.Skipped = append(stats.Skipped, fmt.Errorf("restore: skipped %s: %w", fe.Path, err))
-	case err == nil || errors.Is(err, ErrEntryMetadata):
+	case err == nil || errors.Is(err, ErrEntryMetadata) && metadataOnly(err):
 		stats.FilesRestored += files
 		if rd != nil {
 			stats.BytesRestored += fe.Size
@@ -281,6 +281,11 @@ func receive(
 			stats.Warnings = append(stats.Warnings, fmt.Errorf("restore: %s: %w", fe.Path, err))
 		}
 	default:
+		// Metadata leaves next to a failure are dropped, as sortMetadata
+		// drops them for Close: the failure alone fails the restore.
+		if _, failed := sortMetadata(err); failed != nil {
+			err = failed
+		}
 		return fmt.Errorf("restore: sink error for %s: %w", fe.Path, err)
 	}
 
@@ -293,6 +298,13 @@ func receive(
 		BytesDone:   stats.BytesRestored,
 	})
 	return nil
+}
+
+// metadataOnly reports whether err holds nothing but [ErrEntryMetadata]
+// leaves, so a Receive error that joins one with a real failure is not one.
+func metadataOnly(err error) bool {
+	_, failed := sortMetadata(err)
+	return failed == nil
 }
 
 // sortMetadata sorts the error of Sink.Close into the entries it restored

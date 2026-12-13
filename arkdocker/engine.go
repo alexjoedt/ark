@@ -81,9 +81,14 @@ func WithHelperImage(ref string) Option {
 	return func(e *Engine) { e.config.HelperImage = ref }
 }
 
-// WithLogger sets the logger for the engine and its client. Without it the engine logs nothing.
+// WithLogger sets the logger for the engine and its client. Without it, or with nil, the engine
+// logs nothing.
 func WithLogger(l *slog.Logger) Option {
-	return func(e *Engine) { e.logger = l }
+	return func(e *Engine) {
+		if l != nil {
+			e.logger = l
+		}
+	}
 }
 
 // BackupOption configures Engine.BackupVolume.
