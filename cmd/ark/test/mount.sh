@@ -195,4 +195,18 @@ if mountpoint -q "$mnt"; then bad "$mnt is still mounted after the second SIGHUP
 locks=$(ls -A "$repo/locks")
 [ -z "$locks" ] || bad "locks left after the second SIGHUP: $locks"
 if [ "$fail" = "$before" ]; then echo "ok: a second SIGHUP does not quit a busy mount"; fi
+
+# A mountpoint that is a regular file is refused before anything is mounted.
+before=$fail
+: > "$tmp/file"
+set +e
+"$ark" -r "$repo" mount "$tmp/file" > /dev/null 2>&1
+code=$?
+set -e
+[ "$code" = 1 ] || bad "ark mount of a regular file exited $code, want 1"
+if mountpoint -q "$tmp/file" || mount | grep -qF "$tmp/file"; then
+	bad "a mount is left on the regular file"
+	fusermount3 -u "$tmp/file" 2>/dev/null || true
+fi
+if [ "$fail" = "$before" ]; then echo "ok: a regular file is no mountpoint and nothing is mounted"; fi
 [ "$fail" = 0 ]

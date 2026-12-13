@@ -186,6 +186,28 @@ func TestMountRefusesNestedRepository(t *testing.T) {
 	}
 }
 
+// TestMountRefusesARegularFile: a file as mountpoint exits 1 before anything
+// is mounted; a symlink to a directory stays a mountpoint.
+func TestMountRefusesARegularFile(t *testing.T) {
+	mountable(t)
+	repo := initRepo(t)
+	file := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := runCapture(t, "-r", repo, "mount", file); code != 1 {
+		t.Errorf("regular file as mountpoint: exit %d, want 1", code)
+	}
+	info, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(info), file) {
+		_ = exec.Command("fusermount3", "-u", file).Run()
+		t.Errorf("a mount is left on %s", file)
+	}
+}
+
 // mountable skips the test where no FUSE mount can be made.
 func mountable(t *testing.T) {
 	t.Helper()
