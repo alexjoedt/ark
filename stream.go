@@ -20,6 +20,12 @@ type StreamSource struct {
 	consumed bool
 }
 
+// StreamSourceOption configures NewStreamSource. No option exists yet; the
+// parameter is there so one can be added without breaking a caller.
+type StreamSourceOption func(*streamSourceConfig)
+
+type streamSourceConfig struct{}
+
 // NewStreamSource returns a Source that yields exactly one regular file named
 // name whose content is read from r until EOF; the length need not be known.
 // The file has mode 0600, the process UID and GID and a zero ModTime, so every
@@ -30,7 +36,7 @@ type StreamSource struct {
 // empty, no slash, not "." or "..". Walk rejects any other name. r is read
 // once, by the first Walk; a later Walk fails instead of yielding an empty
 // file. r is never closed; the caller owns it.
-func NewStreamSource(name string, r io.Reader) *StreamSource {
+func NewStreamSource(name string, r io.Reader, opts ...StreamSourceOption) *StreamSource {
 	return &StreamSource{name: name, r: r}
 }
 
@@ -68,11 +74,17 @@ type StreamSink struct {
 	file string
 }
 
+// StreamSinkOption configures NewStreamSink. No option exists yet; the
+// parameter is there so one can be added without breaking a caller.
+type StreamSinkOption func(*streamSinkConfig)
+
+type streamSinkConfig struct{}
+
 // NewStreamSink returns a Sink that writes the bytes of the one regular file
 // of a [SourceTypeStream] snapshot to w. Directories are ignored; a second
 // regular file, a symlink, a hardlink or any other entry fails the restore
 // with an error naming it. w is never closed; the caller owns it.
-func NewStreamSink(w io.Writer) *StreamSink {
+func NewStreamSink(w io.Writer, opts ...StreamSinkOption) *StreamSink {
 	return &StreamSink{w: w}
 }
 

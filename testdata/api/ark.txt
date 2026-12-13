@@ -104,8 +104,8 @@ func CheckName(string) error
 func Init(context.Context, Backend, Password, ...InitOption) error
 func Instrument(Backend) *InstrumentedBackend
 func NewPassword(string) Password
-func NewStreamSink(io.Writer) *StreamSink
-func NewStreamSource(string, io.Reader) *StreamSource
+func NewStreamSink(io.Writer, ...StreamSinkOption) *StreamSink
+func NewStreamSource(string, io.Reader, ...StreamSourceOption) *StreamSource
 func NoPassword() Password
 func Open(context.Context, Backend, Password, ...Option) (*Repository, error)
 func ParseKeepCount(string) (KeepCount, error)
@@ -352,7 +352,9 @@ type StoredSizes struct, Other int64
 type StoredSizes struct, Snapshots int64
 type StoredSizes struct, TreePacks int64
 type StreamSink struct
+type StreamSinkOption func(*streamSinkConfig)
 type StreamSource struct
+type StreamSourceOption func(*streamSourceConfig)
 type UnlockOption func(*unlockConfig)
 type VerifyOption func(*verifyConfig)
 type VerifyResult struct
