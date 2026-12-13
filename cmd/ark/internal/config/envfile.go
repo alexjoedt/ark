@@ -64,7 +64,7 @@ func parseEnv(text string) (map[string]string, error) {
 	lines := map[string]int{}
 	for i, line := range strings.Split(text, "\n") {
 		n := i + 1
-		line = strings.TrimSpace(line)
+		line = strings.Trim(line, " \t\r")
 		if line == "" || line[0] == '#' {
 			continue
 		}
@@ -77,9 +77,9 @@ func parseEnv(text string) (map[string]string, error) {
 		case !ok:
 			return nil, fmt.Errorf("line %d: not KEY=VALUE", n)
 		case !validEnvName(name):
-			return nil, fmt.Errorf("line %d: %q is not a variable name", n, name)
+			return nil, fmt.Errorf("line %d: not a variable name before =", n)
 		}
-		value = strings.TrimSpace(value)
+		value = strings.Trim(value, " \t")
 		if value != "" && (value[0] == '\'' || value[0] == '"') {
 			if len(value) < 2 || value[len(value)-1] != value[0] {
 				return nil, fmt.Errorf("line %d: unclosed quote", n)

@@ -217,6 +217,7 @@ func TestEnvFileSyntax(t *testing.T) {
 		{"hash in value", "ENVT_A=a # b\nENVT_B=a#b\n", map[string]string{"ENVT_A": "a # b", "ENVT_B": "a#b"}},
 		{"quote inside", "ENVT_A=it's\nENVT_B=a\"b\n", map[string]string{"ENVT_A": "it's", "ENVT_B": `a"b`}},
 		{"crlf", "ENVT_A=v\r\nENVT_B=\"w\"\r\n", map[string]string{"ENVT_A": "v", "ENVT_B": "w"}},
+		{"other whitespace stays", "ENVT_A=v\u00a0\nENVT_B=\vw\f\n", map[string]string{"ENVT_A": "v\u00a0", "ENVT_B": "\vw\f"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := loadEnvText(t, tc.text)
@@ -236,6 +237,8 @@ func TestEnvFileRefusesALineWithItsNumberAndNeverItsValue(t *testing.T) {
 		{"bad name", "\n1ENVT=secretvalue\n", "line 2"},
 		{"space in name", "ENVT A=secretvalue\n", "line 1"},
 		{"empty name", "=secretvalue\n", "line 1"},
+		{"colon instead of equals", "ENVT_A: secretvalue==\n", "line 1"},
+		{"wrapped base64", "ENVT_A=aGVsbG8\nsecretvalue+d29y==\n", "line 2"},
 		{"unclosed quote", "# c\nENVT_A=\"secretvalue\n", "line 2"},
 		{"mixed quotes", "ENVT_A='secretvalue\"\n", "line 1"},
 		{"lone quote", "ENVT_A='\n", "line 1"},
