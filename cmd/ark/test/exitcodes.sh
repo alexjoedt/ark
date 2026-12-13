@@ -65,6 +65,7 @@ expect 2 "$usage" -r "local://$repo?a=1&a=2" snapshots
 expect 2 "$usage" -r "$repo" inspect
 expect 2 "$usage" -r "$repo" restore --bogus "$id" "$tmp/out"
 expect 2 "$usage" -r "$repo" snapshots "$id"
+expect 2 "$usage" -r "$repo" forget --yes "$id" --source nosuch
 expect 4 "$not_found" -r "$repo" inspect nope
 expect 4 "$not_found" -r "$repo" verify nope
 expect 4 "$not_found" -r "$repo" ls "$id" nosuch

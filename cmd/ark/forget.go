@@ -95,6 +95,11 @@ func forgetCommand() *cli.Command {
 			scope := lp
 			if len(ids) > 0 {
 				scope = nil
+				for _, name := range []string{"source", "type", "host", "tag", "label"} {
+					if cmd.IsSet(name) {
+						return exitcode.Usagef("a named id takes no filter, do not give --%s", name)
+					}
+				}
 			}
 			policy, err := forgetPolicy(cmd, scope)
 			if err != nil {

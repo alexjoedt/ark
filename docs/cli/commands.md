@@ -466,6 +466,9 @@ ark forget --keep-last 5 --keep-tag pinned
   snapshot after removing it. It asks while it holds the exclusive lock, so a running backup or
   mount fails the run before the question, and a backup started meanwhile fails, or waits for the
   answer with `--lock-wait`.
+- **Named IDs.** `ark forget <id>...` removes exactly those snapshots. A filter flag (`--source`,
+  `--type`, `--host`, `--tag`, `--label`) beside an ID exits 2 and removes nothing, as a keep rule
+  or `--all` does.
 - **No rule.** A policy without a keep rule and without IDs exits 2. `--all` removes every
   matching snapshot on purpose; it exits 2 beside a keep flag, and it ignores the forget
   policy of a profile: `ark forget -P NAME --all` removes every snapshot in the profile's scope

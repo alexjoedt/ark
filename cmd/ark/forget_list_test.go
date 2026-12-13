@@ -189,3 +189,20 @@ func TestForgetBesideAReaderFailsBeforeTheQuestion(t *testing.T) {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, logs)
 	}
 }
+
+func TestForgetByIDRefusesAFilterFlag(t *testing.T) {
+	repo, ids := forgetListRepo(t, 1)
+	for _, flags := range [][]string{
+		{"--source", "nosuch"}, {"-s", "docs"}, {"--type", "file"}, {"--host", "nosuch"},
+		{"-t", "x"}, {"--tag", "x"}, {"--label", "a=b"},
+	} {
+		args := append([]string{"-r", repo, "forget", ids[0], "--yes"}, flags...)
+		code, out, logs := runCaptureAll(t, args...)
+		if code != 2 || out != "" || !strings.Contains(logs, "a named id takes no filter") {
+			t.Fatalf("%v: exit %d, stdout %q, stderr %q", flags, code, out, logs)
+		}
+	}
+	if code, out := runCapture(t, "--json", "-r", repo, "snapshots"); code != 0 || !strings.Contains(out, ids[0]) {
+		t.Fatalf("a refused forget removed the snapshot: %d %q", code, out)
+	}
+}
