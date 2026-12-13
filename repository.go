@@ -72,8 +72,10 @@ func WithLockEvent(fn func(LockEvent)) Option {
 	return func(c *openConfig) { c.lockEvent = fn }
 }
 
-// WithConcurrency caps how many backend operations run at once. Values below
-// one fall back to the default, twice the number of CPUs.
+// WithConcurrency caps how many backend operations the stage of a call that
+// moves data runs at once; the call has up to two more in flight, see
+// [Backend]. Values below one fall back to the default, twice the number of
+// CPUs.
 func WithConcurrency(n int) Option {
 	return func(c *openConfig) {
 		if n > 0 {

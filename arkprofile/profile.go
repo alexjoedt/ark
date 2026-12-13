@@ -10,7 +10,7 @@
 //	repo: sftp://backup@nas/srv/ark  # a path, local:// or sftp:// location
 //	password-file: ~/.config/ark/docs.pw  # or password-env: VAR, or insecure-no-password: true
 //	lock-wait: 30s                   # retry a held lock this long
-//	concurrency: 4                   # backend operations at once
+//	concurrency: 4                   # backend operations per stage
 //	backup:
 //	  path: ~/Documents              # the directory to back up
 //	  tag: [docs, daily]

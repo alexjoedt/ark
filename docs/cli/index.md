@@ -136,7 +136,7 @@ are the same.
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
 | `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
 | `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0; a negative value exits 2; `m` is minutes, see [Durations](#durations) |
-| `--concurrency N` | the most repository operations at a time, at least 1; default twice the CPU count |
+| `--concurrency N` | the most backend operations the stage that moves data runs at a time, at least 1; default twice the CPU count; a run has up to two more in flight |
 
 ### Env file
 

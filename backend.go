@@ -110,8 +110,15 @@ type BlobInfo struct {
 
 // Backend is the storage abstraction for all repository objects.
 //
-// All methods must be safe for concurrent use. The core issues at most
-// WithConcurrency operations at a time, defaulting to [runtime.NumCPU]*2, so a
+// All methods must be safe for concurrent use. One call of the core has at
+// most WithConcurrency+2 operations in flight, WithConcurrency defaulting to
+// [runtime.NumCPU]*2: WithConcurrency for the stage that moves data (the chunk
+// stores of Backup and Import, which also upload the packs, at most four at a
+// time, and write the index; the pack reads of Restore, Export and a Reader),
+// one for the walk and the index loads beside that stage, and one for the
+// lock refresh. A listing of the snapshots that reads each manifest while it
+// lists holds two, with no data stage beside it. Calls that run at the same
+// time add up, and so do reads of one Reader from several goroutines. A
 // remote backend can size its connection pool from that bound.
 //
 // A backend maps Handle.Type to a namespace by its String() value. A backend
