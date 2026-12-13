@@ -72,8 +72,10 @@ func WithLockEvent(fn func(LockEvent)) Option {
 	return func(c *openConfig) { c.lockEvent = fn }
 }
 
-// WithConcurrency caps how many backend operations run at once. Values below
-// one fall back to the default, twice the number of CPUs.
+// WithConcurrency caps how many backend operations the stage of a call that
+// moves data runs at once; the call has up to two more in flight, see
+// [Backend]. Values below one fall back to the default, twice the number of
+// CPUs.
 func WithConcurrency(n int) Option {
 	return func(c *openConfig) {
 		if n > 0 {
@@ -166,6 +168,9 @@ func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Reposit
 		concurrency: runtime.NumCPU() * 2,
 	}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 
@@ -316,6 +321,9 @@ func (r *Repository) ID() string { return r.id }
 func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOption) (*Snapshot, error) {
 	o := &backupOptions{}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(o)
 	}
 	// Nobody would see the totals, so the second walk is not paid for.
@@ -374,6 +382,9 @@ func (r *Repository) Restore(
 	}
 	o := &restoreOptions{}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(o)
 	}
 	o.progress = r.observer(OperationRestore, o.progress)
@@ -559,6 +570,9 @@ func (r *Repository) Forget(
 
 	cfg := &forgetConfig{loc: time.Local}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 	progress := r.observer(OperationForget, nil)
@@ -587,8 +601,25 @@ func (r *Repository) Forget(
 		return result, nil
 	}
 	if cfg.confirm != nil {
+		chosen := make(map[*Snapshot]SnapshotID, len(result.Remove))
+		for _, s := range result.Remove {
+			chosen[s] = s.ID
+		}
 		if err := cfg.confirm(result); err != nil {
 			return nil, err
+		}
+		var added []string
+		seen := make(map[*Snapshot]bool, len(result.Remove))
+		for _, s := range result.Remove {
+			id, ok := chosen[s]
+			if !ok || s.ID != id || seen[s] {
+				added = append(added, string(s.ID))
+			}
+			seen[s] = true
+		}
+		if len(added) > 0 {
+			return nil, fmt.Errorf("forget: the confirmation added snapshots the policy did not choose: %s",
+				strings.Join(added, ", "))
 		}
 	}
 
@@ -738,6 +769,9 @@ func WithPruneDryRun() PruneOption { return func(c *pruneConfig) { c.dryRun = tr
 func (r *Repository) Prune(ctx context.Context, opts ...PruneOption) (*PruneResult, error) {
 	cfg := &pruneConfig{}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 	progress := r.observer(OperationPrune, nil)
@@ -892,6 +926,9 @@ func WithCheckReadPacks() CheckOption { return func(c *checkConfig) { c.readPack
 func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResult, error) {
 	var cfg checkConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 	progress := r.observer(OperationCheck, nil)

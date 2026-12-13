@@ -674,6 +674,9 @@ func WithUnlockForce() UnlockOption { return func(c *unlockConfig) { c.force = t
 func (r *Repository) Unlock(ctx context.Context, opts ...UnlockOption) (int64, error) {
 	cfg := &unlockConfig{}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(cfg)
 	}
 	gate, err := checkFeatures(ctx, r.backend, r.codec, r.key)

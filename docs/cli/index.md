@@ -51,6 +51,9 @@ password. `ark docker volumes` opens a repository only when one is configured.
 - A location ark can't use, such as an unknown scheme, `sftp://` without a host, or a query
   parameter that isn't in the table below, exits 2 before anything is opened. `local://` takes no
   query parameters.
+- A URI takes no fragment: `local:///srv/ark#x` exits 2. Write a `#` in the path of a URI as
+  `%23`, as in `local:///srv/ark%23x`; a plain path such as `/srv/ark#x` needs no escape. A query
+  parameter given twice and a query with a `;` exit 2 as well.
 - A colon before the first `/` makes a location remote. A local path that contains a colon needs
   a slash in front of it: `./host:path` or `/srv/a:b`.
 
@@ -125,7 +128,7 @@ are the same.
 | `--repo URI`, `-r` | the repository; env `ARK_REPOSITORY` |
 | `--profile NAME`, `-P` | fill the flags from the profile NAME, see [Profiles](profiles.md) |
 | `--profile-file FILE`, `-f` | fill the flags from the profile in FILE; with `-P`, exit 2 |
-| `--password-file FILE` | read the password from FILE; env `ARK_PASSWORD_FILE` |
+| `--password-file FILE` | read the password from FILE, `-` names a file called `-`, not stdin; env `ARK_PASSWORD_FILE` |
 | `--password-command COMMAND` | read the password from the output of `sh -c COMMAND`; env `ARK_PASSWORD_COMMAND` |
 | `--insecure-no-password` | the repository has no password; env `ARK_INSECURE_NO_PASSWORD` |
 | `--json`, `-j` | machine-readable output on stdout, logs on stderr |
@@ -133,7 +136,7 @@ are the same.
 | `--quiet`, `-q` | errors only, no progress; with `--verbose`, exit 2 |
 | `--env-file FILE` | load environment variables from FILE before the flags are read; a variable that is already set wins; see [Env file](#env-file) |
 | `--lock-wait DURATION` | wait up to DURATION for a repository lock instead of failing at once; default 0; a negative value exits 2; `m` is minutes, see [Durations](#durations) |
-| `--concurrency N` | the most repository operations at a time, at least 1; default twice the CPU count |
+| `--concurrency N` | the most backend operations the stage that moves data runs at a time, at least 1; default twice the CPU count; a run has up to two more in flight |
 
 ### Env file
 
@@ -178,10 +181,22 @@ minutes after `--lock-wait`.
 | Flag, profile key | Syntax | Examples |
 |---|---|---|
 | `--keep-within`, `--keep-within-hourly`, `--keep-within-daily`, `--keep-within-weekly`, `--keep-within-monthly`, `--keep-within-yearly`, and the `forget` keys of the same names | whole numbers of `y` (years), `m` (months, up to 11), `d` (days) and `h` (hours), each at most once and in that order; no `s`, no minutes | `30d`, `72h`, `1y6m` |
-| `--lock-wait`, `lock-wait` | a Go duration: numbers with `ns`, `us`, `ms`, `s`, `m` (minutes) and `h`, in any order; `0` waits not at all | `30s`, `5m`, `1h30m` |
+| `--lock-wait`, `lock-wait` | a Go duration: numbers with `ns`, `us`, `ms`, `s`, `m` (minutes) and `h`, in any order; `0` waits not at all, and a profile writes it `0s`, since `lock-wait: 0` exits 2 | `30s`, `5m`, `1h30m` |
 | `--stop-timeout`, `backup.stop-timeout` | a Go duration, as `--lock-wait`, in whole seconds, rounded up | `30s`, `2m` |
 
 `--time` is a time, not a duration: see [Backdated snapshots](commands.md#backdated-snapshots).
+
+## Sizes
+
+`--chunk-min`, `--chunk-avg`, `--chunk-max`, and `--cache` take a SIZE: a number, then a unit.
+
+- The number may have a fraction, such as `1.5M`. The result is rounded down to whole bytes and
+  must be at least 1 byte; `--cache 0` is the one exception, it turns the cache off.
+- The unit is `K`, `M`, `G`, `T`, `P`, or `E`, in either case, alone or followed by `B`, `i`, or
+  `iB`. Every unit is binary: `MB`, `M`, and `MiB` each mean 1048576 bytes, never 1000000.
+- A number without a unit, or with `B` alone, is bytes: `4096`.
+- A space between number and unit is allowed: `2 MB`.
+- Anything else exits 2, such as `1e3`, `-1`, or `1x`.
 
 ## Environment variables
 
@@ -199,7 +214,9 @@ minutes after `--lock-wait`.
 | `XDG_CONFIG_HOME` | the base of the profile directory; else `~/.config` |
 | `TZ` | the time zone `ark forget` counts days, weeks, months, and years in |
 
-Profile hooks see `ARK_PROFILE`, `ARK_COMMAND`, and `ARK_ERROR`. See [Hooks](profiles.md#hooks).
+Profile hooks see `ARK_PROFILE`, `ARK_COMMAND`, and `ARK_ERROR`. `ARK_COMMAND` is `backup` for
+`ark backup`, `ark docker backup`, and `ark profile backup`, and `forget` for `ark forget`. See
+[Hooks](profiles.md#hooks).
 
 ## Output
 
@@ -252,7 +269,7 @@ Exit 2 covers:
 
 - a bad flag or argument, also `help` with an unknown command
 - a value out of range: `--concurrency` below 1, a negative `--lock-wait` or `--stop-timeout`, an
-  empty `--tag`, or chunk sizes `init` can't store
+  empty `--tag` of `backup`, `snapshots`, `find` or `forget`, or chunk sizes `init` can't store
 - a repository location ark can't use
 - a bad profile
 - a conflicting password source

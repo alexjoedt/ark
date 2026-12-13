@@ -173,6 +173,9 @@ func NewSource(root string, opts ...SourceOption) (ark.Source, error) {
 		dataless: dataless,
 	}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		if err := opt(s); err != nil {
 			return nil, err
 		}

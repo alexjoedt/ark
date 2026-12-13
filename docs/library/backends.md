@@ -193,8 +193,13 @@ Three more points:
   `ark.UnknownNamespace`; a backend may reject it.
 - **Sharding.** A backend that stores objects as files shards `ark.DataPackFile` and
   `ark.TreePackFile` one level deep by the first two characters of the name, and nothing else.
-- **Concurrency.** The core runs at most `ark.WithConcurrency` operations at a time, twice the
-  CPU count by default. A remote backend can size its connection pool from that number.
+- **Concurrency.** One call has at most `ark.WithConcurrency` + 2 operations in flight, with
+  `ark.WithConcurrency` twice the CPU count by default. The stage that moves data takes
+  `ark.WithConcurrency` of them: the chunk stores of a backup or import, which also upload the
+  packs and write the index, or the pack reads of a restore, export or `Reader`. One more is the
+  walk and the index loads beside it, and one the lock refresh. Calls that run at the same time
+  add up, and so do reads of one `Reader` from several goroutines. A remote backend can size its
+  connection pool from that number.
 
 `Put` doesn't have to make the object durable. `Sync` does that. A store that makes every write
 durable on its own returns nil from `Sync` without doing anything.

@@ -50,7 +50,8 @@ Writes the repository config and a key file sealed with the password.
   hides the warning; `--json` output doesn't change.
 - The chunk sizes default to 256KiB, 1MiB, and 4MiB. They are stored in the repository and can't
   be changed later.
-- `--chunk-avg` must be a power of two, and `--chunk-max` can be at most 64MiB.
+- `--chunk-avg` must be a power of two, and `--chunk-max` can be at most 64MiB. SIZE is in
+  [Sizes](index.md#sizes).
 
 ## backup
 
@@ -71,7 +72,7 @@ snapshot ID on stdout.
 | `--parent ID` | use this snapshot as the parent |
 | `--time TIME` | the time of the snapshot instead of now, as `"2006-01-02 15:04:05"` in local time or as RFC 3339, such as `2026-12-11T10:00:00Z` |
 | `--exclude PATTERN`, `-e` | leave out paths that match PATTERN; repeatable |
-| `--exclude-file FILE` | read exclude patterns from FILE; repeatable |
+| `--exclude-file FILE` | read exclude patterns from FILE; repeatable; `-` names a file called `-`, not stdin |
 | `--exclude-cloud-files` | leave out files that exist only in the cloud |
 
 The parent is the newest snapshot of the same [series](../series.md): the same source type, source
@@ -259,7 +260,7 @@ always carries `skipped` and `warnings`, as empty lists when there are none.
 |---|---|
 | `--path PREFIX`, `-p` | restore only the entries under PREFIX; repeatable; a PREFIX that matches no entry exits 4 and writes nothing |
 | `--dry-run`, `-n` | list what would be restored, write nothing |
-| `--cache SIZE` | the chunk cache during the restore; `0` disables it; default 256MiB |
+| `--cache SIZE` | the chunk cache during the restore; `0` disables it; default 256MiB; see [Sizes](index.md#sizes) |
 
 Docker volume snapshots are refused. Use [`ark docker restore`](#docker), or unpack one into a
 directory with `ark export <id> | tar x`.
@@ -466,6 +467,9 @@ ark forget --keep-last 5 --keep-tag pinned
   snapshot after removing it. It asks while it holds the exclusive lock, so a running backup or
   mount fails the run before the question, and a backup started meanwhile fails, or waits for the
   answer with `--lock-wait`.
+- **Named IDs.** `ark forget <id>...` removes exactly those snapshots. A filter flag (`--source`,
+  `--type`, `--host`, `--tag`, `--label`) beside an ID exits 2 and removes nothing, as a keep rule
+  or `--all` does.
 - **No rule.** A policy without a keep rule and without IDs exits 2. `--all` removes every
   matching snapshot on purpose; it exits 2 beside a keep flag, and it ignores the forget
   policy of a profile: `ark forget -P NAME --all` removes every snapshot in the profile's scope
@@ -611,8 +615,9 @@ delete.
 ark export <id> [file]
 ```
 
-Writes a snapshot as an uncompressed tar stream to `file` or stdout: `metadata.json` first, then
-`data/<path>`. Pipe it through `gzip` to compress it.
+Writes a snapshot as an uncompressed tar stream to `file` or, without a file, to stdout:
+`metadata.json` first, then `data/<path>`. A file of `-` names a file called `-`. Pipe the stdout
+stream through `gzip` to compress it.
 
 The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
 read. An entry carries its mtime to the nanosecond, also one before 1970, and its xattrs as

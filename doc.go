@@ -57,8 +57,8 @@
 //
 // The open func passed to fn is nil for everything but a regular file and an
 // entry the source could not read. For a
-// regular file it yields at most entry.Size bytes and does no work until it
-// is called. The core calls it at most once, never when the parent snapshot
+// regular file it yields at most entry.Size bytes, except for a stream
+// (Size 0 and a zero ModTime, yields until EOF), and does no work until it is called. The core calls it at most once, never when the parent snapshot
 // already holds the file unchanged, and closes the reader it returns. A
 // source that cannot serve an open after fn returned (a tar stream, a single
 // connection) simply returns; the next fn call advances it past the entry.
@@ -79,6 +79,8 @@
 // that error, and yields nothing below it. Each path comes once, as an entry
 // or as unreadable. A failure that is not about one entry, an I/O error for
 // one, is returned as it is and fails the backup.
+// An error fn returns fails the backup too, also when the source ends Walk
+// with nil.
 //
 // A source whose opens may run after fn returned, on any goroutine and
 // concurrently, also implements ConcurrentSource with ConcurrentOpen

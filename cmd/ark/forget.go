@@ -77,7 +77,12 @@ func forgetCommand() *cli.Command {
 				Name:  "type",
 				Usage: "filter by source `TYPE`, file, docker-volume or stream, other values exit 2, embedder types are listed without the flag",
 			},
-			&cli.StringSliceFlag{Name: "tag", Aliases: []string{"t"}, Usage: "filter by `TAG`, repeatable"},
+			&cli.StringSliceFlag{
+				Name:      "tag",
+				Aliases:   []string{"t"},
+				Usage:     "filter by `TAG`, repeatable",
+				Validator: noEmptyTag,
+			},
 			&cli.StringFlag{Name: "host", Usage: "filter by host `NAME`"},
 			labelFlag("must carry the label `KEY=VALUE`, repeatable, all must match"),
 			&cli.BoolFlag{Name: "prune", Usage: "run prune afterwards"},
@@ -194,6 +199,7 @@ func runForget(
 			return fmt.Errorf("forget: %w", err)
 		}
 		warnSetAside(p, res)
+		warnFilteredNamed(p, filter, res)
 		return printForget(cmd, res)
 	}
 
@@ -204,6 +210,7 @@ func runForget(
 	var declined error
 	res, err := repo.Forget(ctx, policy, filter, ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
 		warnSetAside(p, res)
+		warnFilteredNamed(p, filter, res)
 		if len(res.Remove) == 0 {
 			return nil
 		}
@@ -333,6 +340,23 @@ func forgetPolicy(cmd *cli.Command, lp *loadedProfile) (ark.ForgetPolicy, error)
 
 // warnSetAside names the snapshots a policy run kept without a rule seeing
 // them: those dated in the future and those whose tree is not stored.
+// warnFilteredNamed says so when a filter flag beside named ids kept some of
+// them, which would otherwise read as a removal that did nothing.
+func warnFilteredNamed(p *out.Printer, filter ark.SnapshotFilter, res *ark.ForgetResult) {
+	if len(filter.IDs) == 0 ||
+		(filter.Source == "" && filter.Type == "" && filter.Host == "" &&
+			len(filter.Tags) == 0 && len(filter.Labels) == 0) {
+		return
+	}
+	named := make(map[ark.SnapshotID]bool, len(filter.IDs))
+	for _, id := range filter.IDs {
+		named[id] = true
+	}
+	if kept := len(named) - len(res.Remove); kept > 0 {
+		p.Warnf("the filter flags keep %d of the %d named snapshots, they are not removed", kept, len(named))
+	}
+}
+
 func warnSetAside(p *out.Printer, res *ark.ForgetResult) {
 	for _, s := range res.Future {
 		warnFuture(p, s)

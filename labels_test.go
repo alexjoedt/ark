@@ -157,3 +157,16 @@ func TestWithLabelsAddUp(t *testing.T) {
 		t.Errorf("ValidateBackupOptions error = %v, want ErrInvalidLabel", err)
 	}
 }
+
+func TestWithTagsTheLastCallReplacesTheList(t *testing.T) {
+	ctx := context.Background()
+	repo := openRepo(t, arkmem.New())
+	snap, err := repo.Backup(ctx, stubSource{name: "docs", content: "one"},
+		ark.WithTags("a", "b"), ark.WithTags("c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Tags) != 1 || snap.Tags[0] != "c" {
+		t.Errorf("tags = %v, want [c]", snap.Tags)
+	}
+}

@@ -10,7 +10,7 @@
 //	repo: sftp://backup@nas/srv/ark  # a path, local:// or sftp:// location
 //	password-file: ~/.config/ark/docs.pw  # or password-env: VAR, or insecure-no-password: true
 //	lock-wait: 30s                   # retry a held lock this long
-//	concurrency: 4                   # backend operations at once
+//	concurrency: 4                   # backend operations per stage
 //	backup:
 //	  path: ~/Documents              # the directory to back up
 //	  tag: [docs, daily]
@@ -133,6 +133,8 @@ type Backup struct {
 	Labels map[string]string `yaml:"label"`
 	// NoStop and StopTimeout are for a volume: the containers that use it keep
 	// running, or get StopTimeout to stop, 0 meaning the default of the caller.
+	// Do not pass the zero to [arkdocker.WithStopTimeout]: there it kills the
+	// containers at once.
 	NoStop      bool          `yaml:"no-stop"      conflicts:"path source"`
 	StopTimeout time.Duration `yaml:"stop-timeout" conflicts:"path source"`
 

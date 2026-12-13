@@ -1,9 +1,9 @@
 // Package arksftp implements [ark.Backend] over an SFTP connection.
 //
 // One Backend owns one SSH connection and one SFTP client. Requests are
-// multiplexed over that single connection; there is no pool. The Repository
-// concurrency bound (ark.WithConcurrency, [runtime.NumCPU] times two by
-// default) caps how many requests are in flight, so the caller sizes the load
+// multiplexed over that single connection; there is no pool. One Repository
+// call has at most ark.WithConcurrency ([runtime.NumCPU] times two by default)
+// plus two requests in flight, see [ark.Backend], so the caller sizes the load
 // on that one connection.
 //
 // Every call returns when its context ends, also on a link that stopped

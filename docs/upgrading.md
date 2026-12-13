@@ -45,7 +45,9 @@ These functions gained a trailing variadic option parameter: `ark.Repository.Ver
 `arkuri.Open`, `arkdocker.NewClient`, `arkdocker.NewVolumeSource`, `arkdocker.NewVolumeSink`,
 `arkdocker.Engine.DryRunVolume`, `arktest.RunBackendTests`, `arktest.RunSourceSinkTests` and
 `arktest.RunStreamTests`. A call compiles unchanged. A function value of the old type doesn't; wrap
-the call in a function literal instead.
+the call in a function literal instead. The same goes for an interface of your own that lists one of
+these methods with its old parameters: `*ark.Repository` and `*arkdocker.Engine` no longer satisfy
+it. Add the option parameter to the interface's method.
 
 ### Behavior
 

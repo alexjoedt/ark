@@ -149,7 +149,8 @@ func (p *Profile) Filter() (ark.SnapshotFilter, error) {
 
 // Open opens the repository at repo through [arkuri.Open] with pw, applying
 // lock-wait and concurrency when set; opts come after them and win. The
-// returned repository closes the backend on Close.
+// returned repository closes the backend on Close. The location is opened
+// with [arkuri.Open] and no arkuri option: opts are ark options only.
 func (p *Profile) Open(ctx context.Context, pw ark.Password, opts ...ark.Option) (*ark.Repository, error) {
 	if p.Repo == "" {
 		return nil, invalidf("repo is empty: set it to a path, local:// or sftp:// location")

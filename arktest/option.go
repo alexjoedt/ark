@@ -9,6 +9,9 @@ type options struct{}
 func apply(opts []Option) {
 	var o options
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(&o)
 	}
 }

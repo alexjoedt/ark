@@ -3,6 +3,8 @@ package ark_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -178,4 +180,80 @@ func TestForgetConfirmRunsUnderTheExclusiveLock(t *testing.T) {
 	if snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{}); err != nil || len(snaps) != 2 {
 		t.Errorf("Snapshots after the refusal = %d, %v; want both", len(snaps), err)
 	}
+}
+
+// TestForgetConfirmEditsToRemove: a confirmation may drop what Forget chose,
+// and an entry Forget did not choose fails the run before anything is removed.
+func TestForgetConfirmEditsToRemove(t *testing.T) {
+	ctx := context.Background()
+	policy := ark.ForgetPolicy{KeepLast: 1}
+	setup := func(t *testing.T) (*ark.Repository, *ark.Snapshot, *ark.Snapshot) {
+		repo := openRepo(t, arkmem.New())
+		old := mustBackup(t, repo, smallFiles("app", 2))
+		newest := mustBackup(t, repo, smallFiles("app", 3))
+		return repo, old, newest
+	}
+
+	t.Run("added entry", func(t *testing.T) {
+		repo, _, newest := setup(t)
+		_, err := repo.Forget(ctx, policy, ark.SnapshotFilter{},
+			ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
+				res.Remove = append(res.Remove, res.Keep...)
+				return nil
+			}))
+		if err == nil || !strings.Contains(err.Error(), string(newest.ID)) {
+			t.Fatalf("Forget = %v, want an error naming %s", err, newest.ID)
+		}
+		if snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{}); err != nil || len(snaps) != 2 {
+			t.Errorf("Snapshots = %d, %v; want both", len(snaps), err)
+		}
+	})
+
+	t.Run("renamed and repeated entries", func(t *testing.T) {
+		for name, edit := range map[string]func(res *ark.ForgetResult){
+			"renamed": func(res *ark.ForgetResult) { res.Remove[0].ID = res.Keep[0].ID },
+			"repeated": func(res *ark.ForgetResult) {
+				res.Remove = append(res.Remove, res.Remove[0])
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				repo, _, _ := setup(t)
+				_, err := repo.Forget(ctx, policy, ark.SnapshotFilter{},
+					ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
+						edit(res)
+						return nil
+					}))
+				if err == nil {
+					t.Fatal("Forget succeeded, want an error")
+				}
+				if snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{}); err != nil || len(snaps) != 2 {
+					t.Errorf("Snapshots = %d, %v; want both", len(snaps), err)
+				}
+			})
+		}
+	})
+
+	t.Run("dropped entry", func(t *testing.T) {
+		repo, old, _ := setup(t)
+		mustBackup(t, repo, smallFiles("app", 4))
+		res, err := repo.Forget(ctx, policy, ark.SnapshotFilter{},
+			ark.WithForgetConfirm(func(res *ark.ForgetResult) error {
+				if len(res.Remove) != 2 {
+					t.Fatalf("Remove has %d entries, want 2", len(res.Remove))
+				}
+				res.Remove = slices.DeleteFunc(res.Remove, func(s *ark.Snapshot) bool { return s.ID == old.ID })
+				return nil
+			}))
+		if err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		if len(res.Remove) != 1 {
+			t.Errorf("result Remove has %d entries, want 1", len(res.Remove))
+		}
+		snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{})
+		isOld := func(s *ark.Snapshot) bool { return s.ID == old.ID }
+		if err != nil || len(snaps) != 2 || !slices.ContainsFunc(snaps, isOld) {
+			t.Errorf("Snapshots = %d, %v; want the dropped %s kept beside the newest", len(snaps), err, old.ID)
+		}
+	})
 }

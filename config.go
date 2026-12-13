@@ -246,6 +246,9 @@ func Init(ctx context.Context, b Backend, pw Password, opts ...InitOption) error
 	}
 	var cfg initConfig
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(&cfg)
 	}
 

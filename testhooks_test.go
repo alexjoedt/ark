@@ -170,6 +170,14 @@ func IndexedPacks(ctx context.Context, r *Repository, h Handle) ([]string, int, 
 	return names, t.count(), nil
 }
 
+// SetLockRefreshInterval sets how often a held lock is rewritten, for every
+// lock taken until the returned func restores the old interval.
+func SetLockRefreshInterval(d time.Duration) (restore func()) {
+	old := lockRefreshInterval
+	lockRefreshInterval = d
+	return func() { lockRefreshInterval = old }
+}
+
 // SetPackLimits lowers the size that closes a pack of r and the number of
 // blobs a run of r stores before it lists them in an index object, so a small
 // source fills several packs and several index objects.

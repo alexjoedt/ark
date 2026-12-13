@@ -79,7 +79,13 @@ type FileInfo struct {
 	// do LinkDest and the Xattrs keys. Encoding FileInfo as JSON replaces
 	// such bytes with U+FFFD.
 	Path string `json:"path"`
-	Size int64  `json:"size"`
+	// Size is the length of a regular file in bytes, and the most its open
+	// yields. A source that does not know the length, such as
+	// [StreamSource], reports 0 and its open yields until EOF; a backup
+	// stores the bytes it read and ignores Size for the content. Size still
+	// takes part in the unchanged-file skip, so such a source must also
+	// report a zero ModTime, which never matches a parent entry.
+	Size int64 `json:"size"`
 	// Mode is the permission bits plus [os.ModeSetuid], [os.ModeSetgid] and
 	// [os.ModeSticky]. A backup stores these and ignores every other bit a
 	// Source sets; the file type is in Type. A Sink receives exactly these
@@ -132,6 +138,10 @@ type FileInfo struct {
 // entry is gone. The caller calls that open once, only to take the error; it
 // drops the entry with a warning and goes on, and fails the backup when open
 // returns anything else.
+//
+// When fn returns an error the source stops and returns that error from Walk.
+// The backup fails with the first error fn returned also when Walk returns
+// nil, so a source that ignores it stores no snapshot.
 type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 
 // Source drives the backup pipeline entry by entry.
@@ -155,8 +165,10 @@ type WalkFunc func(entry FileInfo, open func() (io.ReadCloser, error)) error
 //   - pass open = nil for everything but regular files and the entries it
 //     reports as unreadable
 //   - for regular files, pass an open that yields at most entry.Size bytes
-//     and does no work until it is called; a walk that never calls open
-//     must succeed
+//     (a source that cannot know the length, as a stream, reports Size 0
+//     and a zero ModTime, so the file is read every run, and yields until
+//     EOF) and does no work until it is called; a walk
+//     that never calls open must succeed
 //   - wrap [ErrEntryChanged] from open for a file that is no longer the
 //     walk's entry, and from the reader's Close for one that changed while
 //     it was read, and use it for nothing else

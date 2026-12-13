@@ -158,7 +158,10 @@ func (r *Repository) runBackup(
 		}
 		extra[normEntryPath(path)] = pairs
 	}
-	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
+	// fnErr is the first error fn returned. A Source that ignores it and ends
+	// Walk with nil must not turn the refused entry into a snapshot without it.
+	var fnErr error
+	walkEntry := func(entry FileInfo, open func() (io.ReadCloser, error)) error {
 		if open != nil && entry.Type != FileTypeRegular {
 			// The source could not read the entry and says so through open
 			// (WalkFunc). It keeps a place until dropChanged, as a file
@@ -267,11 +270,21 @@ func (r *Repository) runBackup(
 
 		scannedEntries = append(scannedEntries, fe)
 		return nil
+	}
+	err = src.Walk(ctx, func(entry FileInfo, open func() (io.ReadCloser, error)) error {
+		if fnErr != nil {
+			return fnErr
+		}
+		err := walkEntry(entry, open)
+		if err != nil && fnErr == nil {
+			fnErr = err
+		}
+		return err
 	})
 	// A file that failed first stopped the walk and is the cause; a walk that
 	// failed on its own stops the readers.
 	fileFailed := chunkErr != nil || indexErr != nil || readers != nil && readers.failure() != nil
-	if err != nil {
+	if err != nil || fnErr != nil {
 		cancel()
 	}
 	if readers != nil {
@@ -279,6 +292,9 @@ func (r *Repository) runBackup(
 	}
 	werr := w.wait()
 	scan.stop()
+	if fnErr != nil && !fileFailed {
+		return nil, nil, fmt.Errorf("backup: walk failed: %w", fnErr)
+	}
 	if err != nil && !fileFailed {
 		return nil, nil, fmt.Errorf("backup: walk failed: %w", err)
 	}

@@ -78,6 +78,9 @@ func NewClient(dockerHost string, opts ...ClientOption) (*Client, error) {
 		stopSlack:      stopSlack,
 	}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		o(c)
 	}
 	return c, nil

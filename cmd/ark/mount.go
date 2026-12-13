@@ -162,9 +162,18 @@ func unmount(srv *fuse.Server, served <-chan struct{}, notef func(string, ...any
 	}
 }
 
-// checkMountpoint refuses a mountpoint and a local repository of which one
+// checkMountpoint refuses a mountpoint that is no directory, and a mountpoint and a local repository of which one
 // contains the other: the mount would list itself, or hide the repository.
 func checkMountpoint(dir, uri string) error {
+	// A regular file is refused by the kernel only after go-fuse has mounted
+	// it, which leaves a dead mount behind.
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("mount %s: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("mount %s: not a directory", dir)
+	}
 	repo, ok := arkuri.LocalPath(uri)
 	if !ok {
 		return nil

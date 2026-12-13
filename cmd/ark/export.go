@@ -20,7 +20,7 @@ func exportCommand() *cli.Command {
 		ArgsUsage: "<id> [file]",
 		UsageText: `ark export <id> [file]
 
-   Writes snapshot <id> as an uncompressed tar stream to [file] or stdout.
+   Writes snapshot <id> as an uncompressed tar stream to [file] or, without one, to stdout.
    Layout: metadata.json first, then data/<path>. Pipe through gzip if wanted.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() < 1 || cmd.NArg() > 2 {

@@ -75,6 +75,9 @@ func validateLabel(key, value string) error {
 func ValidateBackupOptions(opts ...BackupOption) error {
 	o := &backupOptions{}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(o)
 	}
 	if err := o.checkTime(); err != nil {
