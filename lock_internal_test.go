@@ -814,7 +814,7 @@ func TestRefreshCountsTheTimeAHostSlept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.release(ctx)
+	defer releaseAndWait(ctx, lock)
 
 	// The second refresh starts once the first is stored, so the age runs
 	// from a reading of the clock with a monotonic part.
