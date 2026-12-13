@@ -83,13 +83,21 @@ func snapshotsCommand() *cli.Command {
 			for _, s := range snaps {
 				rows = append(rows, []string{
 					out.ShortID(s.ID), out.TimeLong(s.CreatedAt), s.SourceName, string(s.SourceType), s.Host,
-					out.Bytes(s.Stats.TotalSize), strings.Join(s.Tags, ","),
+					out.Bytes(s.Stats.TotalSize), warnCell(s.Stats.Warnings), strings.Join(s.Tags, ","),
 				})
 			}
-			p.Table([]string{"ID", "TIME", "SOURCE", "TYPE", "HOST", "SIZE", "TAGS"}, rows)
+			p.Table([]string{"ID", "TIME", "SOURCE", "TYPE", "HOST", "SIZE", "WARN", "TAGS"}, rows)
 			return nil
 		},
 	}
+}
+
+// warnCell marks a snapshot whose backup left entries out with their count.
+func warnCell(n int64) string {
+	if n == 0 {
+		return ""
+	}
+	return out.Count(n)
 }
 
 // lastPerSeries keeps the newest n snapshots of every series: source type,

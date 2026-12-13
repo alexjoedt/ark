@@ -133,6 +133,12 @@ The snapshot stores the count: `--json` has it in `stats.warnings` and the lines
 and `ark inspect` shows it later. The paths themselves aren't stored, so keep the output of the
 run if you need them.
 
+A backup that leaves out at least one entry and keeps none below `<path>` stores no snapshot and
+exits 1, as for a `<path>` that can't be listed: such a snapshot would hold nothing, and `forget`
+would count it like the good one before it. A `<path>` that is empty, with nothing left out,
+still stores its empty snapshot. One file read beside unreadable directories is enough to store
+the snapshot, with its warnings.
+
 Only a missing permission is skipped. Any other read error, an I/O error for example, fails the
 backup with exit 1 and stores no snapshot, and so does a `<path>` that can't be listed itself. A
 path that matches an exclude pattern is never looked at and gets no warning. A file that the
@@ -268,6 +274,9 @@ Lists snapshots, newest first.
 | `--host NAME` | only this host |
 | `--label KEY=VALUE` | only snapshots with this label; repeatable, all must match |
 | `--last N` | the newest N of every series; 0 is no limit, a negative N exits 2 |
+
+The `WARN` column shows how many entries the backup left out, empty when it left out none. See
+[Unreadable files](#unreadable-files). `--json` has the count in `stats.warnings`.
 
 With `-P`, only the profile's snapshots are listed. See
 [Which snapshots a profile selects](profiles.md#which-snapshots-a-profile-selects).
@@ -460,6 +469,10 @@ ark forget --keep-last 5 --keep-tag pinned
 - **Future snapshots.** A snapshot dated after the time of the run is kept, and `forget` warns
   about it on stderr. See
   [Snapshots dated in the future](../retention.md#snapshots-dated-in-the-future).
+- **Warnings.** A snapshot whose backup left out entries counts in every rule like any other.
+  `forget` warns on stderr about each such snapshot it keeps, and its removal lines add the count,
+  so a snapshot that lacks files doesn't quietly displace a complete one. See
+  [Unreadable files](#unreadable-files).
 - **Missing tree.** A snapshot whose tree isn't stored is kept and counted in no rule, and
   `forget` warns about it on stderr. See
   [Snapshots whose tree is missing](../retention.md#snapshots-whose-tree-is-missing).

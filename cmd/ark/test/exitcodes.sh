@@ -79,6 +79,14 @@ if [ "$(id -u)" != 0 ]; then
 	"$ark" -r "$tmp/repo7" init > /dev/null
 	expect 7 "j['stats']['total_files'] == 1 and j['stats']['warnings'] == 1 and len(j['warnings']) == 1" \
 		-r "$tmp/repo7" backup "$tmp/src7"
+	# a backup that could read no entry below its root stores nothing and
+	# exits 1, so retention never counts it against the snapshot before
+	mkdir -p "$tmp/src1/locked"
+	printf 'secret' > "$tmp/src1/locked/b.txt"
+	chmod 000 "$tmp/src1/locked"
+	expect 1 "j['error']['code'] == 'error' and 'nothing is stored' in j['error']['message']" \
+		-r "$tmp/repo7" backup "$tmp/src1"
+	chmod 700 "$tmp/src1/locked"
 fi
 
 # a restore that cannot set an xattr restores the file, warns and exits 7; so

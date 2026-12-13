@@ -109,9 +109,9 @@ ark snapshots
 ```
 
 ```
-ID        TIME                 SOURCE    TYPE  HOST    SIZE       TAGS
-15370171  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB  daily
-f3261dd9  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB  daily
+ID        TIME                 SOURCE    TYPE  HOST    SIZE       WARN  TAGS
+15370171  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB        daily
+f3261dd9  2026-11-20 22:02:15  /srv/app  file  laptop  293.0 KiB        daily
 ```
 
 Wherever a command takes a snapshot ID, the short form from this list is enough.

@@ -167,3 +167,63 @@ func TestBackupRefusesAMisreportedEntry(t *testing.T) {
 		})
 	}
 }
+
+// TestBackupStoresNothingWhenNoEntryIsRead: a backup that dropped entries and
+// kept none below its root fails and stores no snapshot, which retention would
+// count like the good one before it. A source that is honestly empty, and one
+// whose only file changed but stayed, still store their snapshot.
+func TestBackupStoresNothingWhenNoEntryIsRead(t *testing.T) {
+	denied := fmt.Errorf("open: %w: %w", fs.ErrPermission, ark.ErrEntryUnreadable)
+	gone := fmt.Errorf("lstat: %w: %w", fs.ErrNotExist, ark.ErrEntryChanged)
+	root := changeEntry{info: ark.FileInfo{Path: ".", Mode: 0o755, Type: ark.FileTypeDirectory}}
+	dir := func(path string, err error) changeEntry {
+		return changeEntry{info: ark.FileInfo{Path: path, Mode: 0o755, Type: ark.FileTypeDirectory}, openErr: err}
+	}
+	file := func(path string, err error) changeEntry {
+		f := changeFile(path, "secret")
+		f.openErr = err
+		return f
+	}
+	torn := changeFile("a", "torn")
+	torn.closeErr = fmt.Errorf("size changed: %w", ark.ErrEntryChanged)
+	tests := []struct {
+		name    string
+		entries []changeEntry
+		wantIs  error // nil: the snapshot is stored
+	}{
+		{"every directory unreadable", []changeEntry{root, dir("a", denied), dir("b", denied)}, ark.ErrEntryUnreadable},
+		{"every file unreadable", []changeEntry{root, file("x", denied), changeLink("l", "x")}, ark.ErrEntryUnreadable},
+		{"every entry gone", []changeEntry{dir("a", gone)}, ark.ErrEntryChanged},
+		{"honestly empty", []changeEntry{root}, nil},
+		{"no entry at all", nil, nil},
+		{"one torn file kept", []changeEntry{root, torn}, nil},
+		{
+			"one file read beside unreadable directories",
+			[]changeEntry{root, dir("a", denied), changeFile("f", "x")},
+			nil,
+		},
+	}
+	for _, tt := range tests {
+		for _, concurrent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/concurrent=%v", tt.name, concurrent), func(t *testing.T) {
+				ctx := context.Background()
+				repo := openConcRepo(t, 4)
+				_, err := repo.Backup(ctx, &changeSource{concurrent: concurrent, entries: tt.entries})
+				if tt.wantIs == nil {
+					if err != nil {
+						t.Fatalf("Backup: %v", err)
+					}
+				} else if !errors.Is(err, tt.wantIs) || !strings.Contains(err.Error(), "nothing is stored") {
+					t.Fatalf("Backup = %v, want an error that nothing is stored wrapping %v", err, tt.wantIs)
+				}
+				snaps, err := repo.Snapshots(ctx, ark.SnapshotFilter{})
+				if err != nil {
+					t.Fatalf("Snapshots: %v", err)
+				}
+				if want := tt.wantIs == nil; (len(snaps) == 1) != want {
+					t.Errorf("stored %d snapshots, want a snapshot: %v", len(snaps), want)
+				}
+			})
+		}
+	}
+}

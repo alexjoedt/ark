@@ -327,6 +327,14 @@ func warnSetAside(p *out.Printer, res *ark.ForgetResult) {
 			"forget keeps it and counts it in no rule, name its id to remove it",
 			out.ShortID(s.ID), timeAndHost(s))
 	}
+	// A kept snapshot that lacks entries its backup could not read counts in
+	// the rules like any other, so the plan names it.
+	for _, s := range res.Keep {
+		if s.Stats.Warnings > 0 {
+			p.Warnf("snapshot %s (%s) is kept and carries %s: entries its backup could not read are missing",
+				out.ShortID(s.ID), timeAndHost(s), out.Warnings(s.Stats.Warnings))
+		}
+	}
 }
 
 func printForget(cmd *cli.Command, res *ark.ForgetResult) error {
@@ -353,6 +361,10 @@ func printRemoveLines(p *out.Printer, verb string, snaps []*ark.Snapshot) {
 			p.Linef("%s %s (unread manifest)", verb, p.Name(string(s.ID)))
 			continue
 		}
-		p.Linef("%s %s %s (%s)", verb, p.Name(string(s.ID)), out.Time(s.CreatedAt), p.Name(s.SourceName))
+		note := ""
+		if s.Stats.Warnings > 0 {
+			note = ", " + out.Warnings(s.Stats.Warnings)
+		}
+		p.Linef("%s %s %s (%s%s)", verb, p.Name(string(s.ID)), out.Time(s.CreatedAt), p.Name(s.SourceName), note)
 	}
 }

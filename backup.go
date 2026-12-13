@@ -303,6 +303,15 @@ func (r *Repository) runBackup(
 	}
 	// After checkReused, which numbers the entries as the walk appended them.
 	scannedEntries, warnings := dropChanged(scannedEntries, changes)
+	// A backup that dropped entries and kept none would store a snapshot that
+	// retention counts like the good one before it. An honestly empty source
+	// drops nothing and still stores its empty snapshot.
+	if len(changes) > 0 && !slices.ContainsFunc(scannedEntries, func(fe fileEntry) bool {
+		return normEntryPath(fe.Path) != ""
+	}) {
+		return nil, nil, fmt.Errorf("backup: no entry below the root could be read, so nothing is stored; "+
+			"%d dropped, the first: %w", len(warnings), warnings[0])
+	}
 	warnings = append(lookupWarning, warnings...)
 	stats.Warnings = int64(len(warnings))
 	for i := range scannedEntries {
