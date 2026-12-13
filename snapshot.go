@@ -36,7 +36,9 @@ type Snapshot struct {
 	// path and wrapping ErrEntryChanged or ErrEntryUnreadable. The backup
 	// also logs each one
 	// when it sees it. A backup that found no parent because a manifest
-	// refused or could not be read adds one first, wrapping that error.
+	// refused or could not be read, or used none because the parent belongs
+	// to another source or its tree did not load, adds one first, wrapping
+	// that error.
 	// Only the snapshot Backup returns carries it;
 	// the repository stores the count in Stats.Warnings, so Snapshots returns
 	// it nil.
@@ -62,7 +64,8 @@ func (s *Snapshot) series() seriesKey { return seriesKey{s.SourceType, s.SourceN
 // backup dropped or stored as read because they changed while it ran
 // (ErrEntryChanged) and those it dropped because the source could not read
 // them (ErrEntryUnreadable), plus one when it found no parent because a manifest
-// refused or could not be read; a dropped entry counts nowhere else.
+// refused or could not be read, or used none because the parent belongs to
+// another source or its tree did not load; a dropped entry counts nowhere else.
 //
 // FileCount counts regular files and hardlink entries. TotalSize sums the
 // bytes of the regular files, so the content of a hardlinked file counts once.

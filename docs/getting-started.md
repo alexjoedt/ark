@@ -8,7 +8,9 @@ path or a server you reach over SSH.
 
 Download the archive for your platform from the
 [GitHub releases](https://github.com/alexjoedt/ark/releases), for example
-`ark_Linux_x86_64.tar.gz` or `ark_Darwin_arm64.tar.gz`. Unpack it and put `ark` on your `PATH`.
+`ark_Linux_x86_64.tar.gz` or `ark_Darwin_arm64.tar.gz`. There are archives for Linux and macOS
+(darwin), each on amd64 and arm64. Check the archive against the SHA-256 sums in the release's
+`ark_<version>_checksums.txt`; the archives are not signed. Unpack it and put `ark` on your `PATH`.
 
 If you have Go 1.27.5 or newer, you can build it from source instead:
 

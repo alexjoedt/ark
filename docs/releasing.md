@@ -6,13 +6,15 @@ archives built from the `cmd/ark` tag.
 
 ## Versioning
 
-Repository format version 1 is frozen since `v0.5.0`; the Go API and the CLI may change until
-`v1.1.0`. What is promised from `v1.1.0` on, and what is not, is in
+Repository format version 1 is frozen since `v0.5.0`, and the Go API and the CLI are stable since
+`v1.1.0`: a minor or patch release does not break them. What is promised, and what is not, is in
 [Versioning and compatibility](versioning.md).
 
 For the maintainer:
 
 - Minor tags are cut by hand when a release is due. No change requires one.
+- A change that breaks the promise has no release to go into: majors from 2 on are refused (see
+  [Cutting a release](#cutting-a-release)).
 - `repoFormatVersion` (config.go) is bumped only when no move in
   [How version 1 grows](format.md#how-version-1-grows) can carry the change: a bump is a new
   repository for every user. Since `v0.5.0`, a change that an older build would misread goes
@@ -51,12 +53,12 @@ same command.
 Run `task test` and `task modules` on `main`, then tag the tip of `main` with the root tag and push it:
 
 ```bash
-git tag -a v0.1.0 -m "ark v0.1.0" && git push origin v0.1.0
+git tag -a vX.Y.Z -m "ark vX.Y.Z" && git push origin vX.Y.Z
 ```
 
 The `release` workflow (`.github/workflows/release.yml`) takes it from there. It checks that the tag
 is the tip of `main`, waits for a green Go run on the tagged commit, runs
-`scripts/release.sh --push 0.1.0` for the two nested tags, then builds and publishes the archives
+`scripts/release.sh --push X.Y.Z` for the two nested tags, then builds and publishes the archives
 from the `cmd/ark` tag. If a step fails, fix the cause and re-run the job: tags that exist are
 skipped.
 
@@ -78,10 +80,11 @@ goreleaser runs inside `cmd/ark` (`cmd/ark/.goreleaser.yaml`). It builds the bin
 goreleaser OSS cannot strip the `cmd/ark/` prefix from a tag. The release therefore runs under the
 root tag of the same version (`GORELEASER_CURRENT_TAG=vX.Y.Z`) with `--skip=validate`, because that
 tag does not point at HEAD. The GitHub release lands on `vX.Y.Z`, and `ark version` prints `vX.Y.Z`.
-A version with a prerelease suffix such as `0.1.0-rc.1` becomes a GitHub prerelease.
+A version with a prerelease suffix such as `X.Y.Z-rc.1` becomes a GitHub prerelease.
 
 Each archive holds `ark`, `LICENSE` and `README.md`. The release notes start with the upgrade note
-in `cmd/ark/release-header.md` (a v0.4.1 repository does not open), followed by the commit list
+in `cmd/ark/release-header.md` (what `v1.1.0` promises, and that a v0.4.1 repository does not
+open), followed by the commit list
 without `docs`, `test` and `chore` commits. To put the same note on an older release, prepend that
 file to its body with `gh release edit`.
 
@@ -89,9 +92,9 @@ file to its body with `gh release edit`.
 
 The same steps by hand, with goreleaser v2 and a clean tree on `main`:
 
-1. Preview: `scripts/release.sh --dry-run 0.1.0`
-2. Tag and push: `scripts/release.sh --push 0.1.0`
-3. `git checkout cmd/ark/v0.1.0`
+1. Preview: `scripts/release.sh --dry-run X.Y.Z`
+2. Tag and push: `scripts/release.sh --push X.Y.Z`
+3. `git checkout cmd/ark/vX.Y.Z`
 4. `GITHUB_TOKEN=<token with contents:write> task release-publish`
 5. `git checkout main`
 

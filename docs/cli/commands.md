@@ -319,7 +319,7 @@ wide: `"0755"`, `"04755"`, `"0000"`.
 `restore --dry-run --json` prints the same.
 
 The root directory's own entry isn't listed, and neither does `restore --dry-run` list it.
-[`ark debug node`](#debug) shows it.
+[`ark debug node`](#debug-node) shows it.
 
 Names are raw bytes. On a terminal, `ls` and `find` write every byte that isn't valid UTF-8 and
 every byte of a control or format character (such as a bidi override or a zero-width space) or a
