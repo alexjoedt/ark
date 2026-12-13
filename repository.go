@@ -1011,6 +1011,12 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 	return result, nil
 }
 
+// WalkOption configures a Walk call. No option exists yet; the parameter is
+// there so one can be added without breaking a caller.
+type WalkOption func(*walkConfig)
+
+type walkConfig struct{}
+
 // Walk calls fn for every entry of a snapshot in tree order, parents before
 // children, without materialising the list. snapshotID is a full snapshot
 // ID or a unique prefix. An error from fn ends the walk and is returned.
@@ -1018,7 +1024,12 @@ func (r *Repository) Check(ctx context.Context, opts ...CheckOption) (*CheckResu
 // Directory paths carry a trailing slash, the way tar names them; every other
 // entry carries the plain path a Source yielded. A snapshot whose source
 // yielded its root directory starts with that entry, under the path "./".
-func (r *Repository) Walk(ctx context.Context, snapshotID SnapshotID, fn func(FileInfo) error) error {
+func (r *Repository) Walk(
+	ctx context.Context,
+	snapshotID SnapshotID,
+	fn func(FileInfo) error,
+	opts ...WalkOption,
+) error {
 	ctx, lock, err := r.acquire(ctx, false, accessRead)
 	if err != nil {
 		return err

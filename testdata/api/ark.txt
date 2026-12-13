@@ -67,7 +67,7 @@ func (*Repository) ID() string
 func (*Repository) Import(context.Context, io.Reader, ...ImportOption) (*Snapshot, error)
 func (*Repository) Info(context.Context, ...InfoOption) (*RepositoryInfo, error)
 func (*Repository) Locks(context.Context) ([]LockInfo, error)
-func (*Repository) OpenReader(context.Context) (*Reader, error)
+func (*Repository) OpenReader(context.Context, ...ReaderOption) (*Reader, error)
 func (*Repository) Prune(context.Context, ...PruneOption) (*PruneResult, error)
 func (*Repository) RebuildIndex(context.Context, ...RebuildIndexOption) (*RebuildIndexResult, error)
 func (*Repository) Restore(context.Context, SnapshotID, Sink, ...RestoreOption) (*RestoreResult, error)
@@ -75,7 +75,7 @@ func (*Repository) Snapshot(context.Context, SnapshotID) (*Snapshot, error)
 func (*Repository) Snapshots(context.Context, SnapshotFilter) ([]*Snapshot, error)
 func (*Repository) Unlock(context.Context, ...UnlockOption) (int64, error)
 func (*Repository) Verify(context.Context, SnapshotID, ...VerifyOption) (*VerifyResult, error)
-func (*Repository) Walk(context.Context, SnapshotID, func(FileInfo) error) error
+func (*Repository) Walk(context.Context, SnapshotID, func(FileInfo) error, ...WalkOption) error
 func (*SnapshotFS) Lstat(string) (fs.FileInfo, error)
 func (*SnapshotFS) Open(string) (fs.File, error)
 func (*SnapshotFS) ReadDir(string) ([]fs.DirEntry, error)
@@ -267,6 +267,7 @@ type PruneResult struct, BytesUnused int64
 type PruneResult struct, DryRun bool
 type PruneResult struct, PacksDeleted int64
 type Reader struct
+type ReaderOption func(*readerConfig)
 type RebuildIndexOption func(*rebuildIndexConfig)
 type RebuildIndexResult struct
 type RebuildIndexResult struct, BlobsIndexed int64
@@ -361,6 +362,7 @@ type VerifyResult struct, MissingChunks []string
 type VerifyResult struct, OK bool
 type VerifyResult struct, SnapshotID SnapshotID
 type WalkFunc func(FileInfo, func() (io.ReadCloser, error)) error
+type WalkOption func(*walkConfig)
 type Within struct
 type Within struct, Days int
 type Within struct, Hours int

@@ -25,6 +25,12 @@ type Match struct {
 	File ark.FileInfo
 }
 
+// Option configures a Find call. No option exists yet; the parameter is there
+// so one can be added without breaking a caller.
+type Option func(*config)
+
+type config struct{}
+
 // Find calls fn for every entry of the snapshots selected by filter whose path
 // matches any of patterns.
 //
@@ -52,6 +58,7 @@ func Find(
 	filter ark.SnapshotFilter,
 	patterns []string,
 	fn func(Match) error,
+	opts ...Option,
 ) error {
 	if len(patterns) == 0 {
 		return fmt.Errorf("arkfind: no pattern: %w", path.ErrBadPattern)

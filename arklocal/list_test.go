@@ -75,7 +75,7 @@ func TestListFollowsSymlinks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBackend(t)
 			putAll(t, b, tc.hs...)
-			moveBehindLink(t, filepath.Join(b.BasePath(), tc.link))
+			moveBehindLink(t, filepath.Join(b.basePath, tc.link))
 			var want []string
 			for _, h := range tc.hs {
 				want = append(want, h.Name)
@@ -96,7 +96,7 @@ func TestListSkipsEntriesOutsideTheLayout(t *testing.T) {
 		ark.Handle{Type: ark.DataPackFile, Name: "b"}, // shorter than a shard, stored flat
 		ark.Handle{Type: ark.LockFile, Name: "l1"},
 	)
-	root := b.BasePath()
+	root := b.basePath
 	for _, d := range []string{
 		"datapacks/@eaDir/aa02",
 		"datapacks/aa/@eaDir/aa03",
@@ -178,7 +178,7 @@ func TestListFailsWhenAnEntryCannotBeRead(t *testing.T) {
 			}
 			b := newBackend(t)
 			putAll(t, b, ark.Handle{Type: ark.DataPackFile, Name: "aa01"})
-			tc.setup(t, b.BasePath())
+			tc.setup(t, b.basePath)
 			err := b.List(context.Background(), ark.DataPackFile, func(ark.BlobInfo) error { return nil })
 			if err == nil {
 				t.Error("List = nil, want an error")

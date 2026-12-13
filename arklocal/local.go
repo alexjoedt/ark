@@ -56,9 +56,6 @@ func New(dir string) (*Backend, error) {
 	return &Backend{basePath: dir, root: root}, nil
 }
 
-// BasePath returns the root directory of the local backend.
-func (b *Backend) BasePath() string { return b.basePath }
-
 // namespace returns the directory holding objects of type t.
 func (b *Backend) namespace(t ark.HandleType) (string, error) {
 	ns := t.String()

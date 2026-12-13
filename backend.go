@@ -122,6 +122,10 @@ type BlobInfo struct {
 // Handle refuses a name [CheckName] refuses with an error wrapping
 // [ErrInvalidName], List never yields such a name, and a method called with a
 // done ctx returns an error wrapping ctx.Err().
+//
+// A backend that wraps another one forwards [Leftovers] itself, as
+// [InstrumentedBackend] does: Prune and Check find it by a type assertion on
+// the Backend they were given, and nothing unwraps a wrapper.
 type Backend interface {
 	// Put stores r under h atomically: a reader never observes a partial
 	// object, and a Put that fails or is cut off leaves either the object

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
 	"github.com/alexjoedt/ark/arksftp"
 )
@@ -28,8 +30,15 @@ func openLocal(t *testing.T, s, want string) {
 	if !ok {
 		t.Fatalf("Open(%q) returned %T, want *arklocal.Backend", s, b)
 	}
-	if local.BasePath() != want {
-		t.Errorf("BasePath = %q, want %q", local.BasePath(), want)
+	probe := ark.Handle{Type: ark.SnapshotFile, Name: "probe"}
+	if err := os.MkdirAll(filepath.Join(want, probe.Type.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(want, probe.Type.String(), probe.Name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.Stat(t.Context(), probe); err != nil {
+		t.Errorf("Open(%q) is not rooted at %q: %v", s, want, err)
 	}
 }
 

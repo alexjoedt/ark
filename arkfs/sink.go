@@ -87,6 +87,12 @@ func (u *unset) err(path string) error {
 	return fmt.Errorf("arkfs: not set on %s: %s: %w", path, strings.Join(*u, ", "), ark.ErrEntryMetadata)
 }
 
+// SinkOption configures NewSink. No option exists yet; the parameter is there
+// so one can be added without breaking a caller.
+type SinkOption func(*sinkConfig)
+
+type sinkConfig struct{}
+
 // NewSink creates an ark.Sink that writes restored entries under root.
 // The directory is created (along with parents) when Open is called. root may
 // be or run through a symlink, which is followed; below root the sink follows
@@ -128,7 +134,7 @@ func (u *unset) err(path string) error {
 // and setgid bits; as root, the report names them next to the owner. On
 // Linux before 6.6 without /proc the mode of a fifo or device node cannot be
 // set without following a symlink, and is reported.
-func NewSink(root string) (ark.Sink, error) {
+func NewSink(root string, opts ...SinkOption) (ark.Sink, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("arkfs: resolve path %q: %w", root, err)
