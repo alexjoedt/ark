@@ -17,16 +17,20 @@ func exportCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "export",
 		Usage:     "write a snapshot as a tar archive",
-		ArgsUsage: "<id> [file]",
+		ArgsUsage: "<id> [file|-]",
 		UsageText: `ark export <id> [file]
 
-   Writes snapshot <id> as an uncompressed tar stream to [file] or stdout.
+   Writes snapshot <id> as an uncompressed tar stream to [file] or stdout, and to
+   stdout for a file of "-"; ./- names a file called -.
    Layout: metadata.json first, then data/<path>. Pipe through gzip if wanted.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() < 1 || cmd.NArg() > 2 {
 				return exitcode.Usagef("usage: ark export <id> [file]")
 			}
 			id, file := ark.SnapshotID(cmd.Args().Get(0)), cmd.Args().Get(1)
+			if file == "-" {
+				file = ""
+			}
 
 			repo, err := openRepo(ctx, cmd)
 			if err != nil {

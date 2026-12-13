@@ -128,7 +128,7 @@ are the same.
 | `--repo URI`, `-r` | the repository; env `ARK_REPOSITORY` |
 | `--profile NAME`, `-P` | fill the flags from the profile NAME, see [Profiles](profiles.md) |
 | `--profile-file FILE`, `-f` | fill the flags from the profile in FILE; with `-P`, exit 2 |
-| `--password-file FILE` | read the password from FILE; env `ARK_PASSWORD_FILE` |
+| `--password-file FILE` | read the password from FILE, `-` names a file called `-`, not stdin; env `ARK_PASSWORD_FILE` |
 | `--password-command COMMAND` | read the password from the output of `sh -c COMMAND`; env `ARK_PASSWORD_COMMAND` |
 | `--insecure-no-password` | the repository has no password; env `ARK_INSECURE_NO_PASSWORD` |
 | `--json`, `-j` | machine-readable output on stdout, logs on stderr |

@@ -71,7 +71,7 @@ snapshot ID on stdout.
 | `--parent ID` | use this snapshot as the parent |
 | `--time TIME` | the time of the snapshot instead of now, as `"2006-01-02 15:04:05"` in local time or as RFC 3339, such as `2026-12-11T10:00:00Z` |
 | `--exclude PATTERN`, `-e` | leave out paths that match PATTERN; repeatable |
-| `--exclude-file FILE` | read exclude patterns from FILE; repeatable |
+| `--exclude-file FILE` | read exclude patterns from FILE; repeatable; `-` names a file called `-`, not stdin |
 | `--exclude-cloud-files` | leave out files that exist only in the cloud |
 
 The parent is the newest snapshot of the same [series](../series.md): the same source type, source
@@ -611,10 +611,11 @@ delete.
 ## export
 
 ```
-ark export <id> [file]
+ark export <id> [file|-]
 ```
 
-Writes a snapshot as an uncompressed tar stream to `file` or stdout: `metadata.json` first, then
+Writes a snapshot as an uncompressed tar stream to `file` or stdout, `-` meaning stdout as it does
+for `ark import -`; `./-` names a file called `-`: `metadata.json` first, then
 `data/<path>`. Pipe it through `gzip` to compress it.
 
 The archive is in the PAX format (POSIX.1-2001), which GNU tar, bsdtar, and every current tar
