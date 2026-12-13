@@ -3,24 +3,25 @@
 package config
 
 import (
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
-
-	"github.com/joho/godotenv"
 
 	"github.com/alexjoedt/ark/arkprofile"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
 )
 
-// LoadEnvFile reads a .env-style file and sets each entry as an environment
-// variable. Existing env vars are NOT overwritten — real env vars always win.
-// Uses godotenv, which handles KEY=value, quoted values, export prefixes, and
-// comment/blank lines. Never logs values to protect secrets.
+// LoadEnvFile reads an env file and sets each entry as an environment
+// variable. Existing env vars are NOT overwritten: real env vars always win.
+// The syntax is ark's own (docs/cli/index.md, Env file): KEY=VALUE, an
+// optional export before KEY, # lines and blank lines ignored, no expansion.
+// An error names the file and the line, never a value.
 //
 // Like a profile file, a file that cannot be read, that someone else could
-// have written, or that holds an entry the environment cannot take is refused
-// before any variable is set (usage error, exit 2): the file can carry
+// have written, or that holds a line that is not an entry is refused before
+// any variable is set (usage error, exit 2): the file can carry
 // ARK_PASSWORD_COMMAND. A character device such as /dev/null is only written
 // by its kernel driver and skips the permission check.
 func LoadEnvFile(path string) error {
@@ -38,16 +39,13 @@ func LoadEnvFile(path string) error {
 			return exitcode.Usagef("env-file %s: %w", path, err)
 		}
 	}
-	env, err := godotenv.Parse(f)
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return exitcode.Usagef("env-file %s: %w", path, err)
 	}
-	for k, v := range env {
-		if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) {
-			return exitcode.Usagef(
-				"env-file %s: entry %q cannot be set: empty or invalid name, or a NUL byte in the value",
-				path, k)
-		}
+	env, err := parseEnv(string(data))
+	if err != nil {
+		return exitcode.Usagef("env-file %s: %w", path, err)
 	}
 	for k, v := range env {
 		if _, set := os.LookupEnv(k); !set {
@@ -57,6 +55,57 @@ func LoadEnvFile(path string) error {
 		}
 	}
 	return nil
+}
+
+// parseEnv parses the text of an env file. The error names the line, never
+// its value.
+func parseEnv(text string) (map[string]string, error) {
+	env := map[string]string{}
+	lines := map[string]int{}
+	for i, line := range strings.Split(text, "\n") {
+		n := i + 1
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "export"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			line = strings.TrimLeft(rest, " \t")
+		}
+		name, value, ok := strings.Cut(line, "=")
+		name = strings.TrimRight(name, " \t")
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("line %d: not KEY=VALUE", n)
+		case !validEnvName(name):
+			return nil, fmt.Errorf("line %d: %q is not a variable name", n, name)
+		}
+		value = strings.TrimSpace(value)
+		if value != "" && (value[0] == '\'' || value[0] == '"') {
+			if len(value) < 2 || value[len(value)-1] != value[0] {
+				return nil, fmt.Errorf("line %d: unclosed quote", n)
+			}
+			value = value[1 : len(value)-1]
+		}
+		if strings.ContainsRune(value, 0) {
+			return nil, fmt.Errorf("line %d: a NUL byte in the value", n)
+		}
+		if first, dup := lines[name]; dup {
+			return nil, fmt.Errorf("line %d: %s is set again (first on line %d)", n, name, first)
+		}
+		lines[name], env[name] = n, value
+	}
+	return env, nil
+}
+
+// validEnvName reports whether name matches [A-Za-z_][A-Za-z0-9_]*.
+func validEnvName(name string) bool {
+	for i, r := range name {
+		letter := r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		if !letter && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // Flag is one flag found by [ScanFlags].

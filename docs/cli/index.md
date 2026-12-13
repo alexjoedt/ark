@@ -134,13 +134,31 @@ are the same.
 
 ### Env file
 
+An env file holds one entry per line:
+
+- `KEY=VALUE`, with `KEY` made of letters, digits and `_` and not starting with a digit, and
+  `export ` allowed in front of `KEY`
+- Blank lines and lines that start with `#` are ignored. There are no inline comments: a `#` in a
+  value is part of it.
+- Space and tabs around an unquoted value are dropped, and the line may end in CRLF.
+- A value wholly enclosed in `'...'` or `"..."` loses the quotes, and what is inside stays as it
+  is, spaces included. There are no escapes and no values over several lines.
+- `$` is a plain character everywhere: `ARK_PASSWORD=p$HOME` sets the password `p$HOME`, and
+  nothing is expanded.
+- The first `=` ends the name, so a value may hold more of them.
+
+Any other line, such as one without `=`, one with a name that doesn't fit or an unclosed quote,
+exits 2 with the file and the line number, never the value. A key that appears twice exits 2 too.
+A variable that is already set in the environment wins over the file. This syntax is part of the
+promise in [Versioning](../versioning.md): a minor release doesn't change what a valid line sets.
+
 An env file can set `ARK_PASSWORD_COMMAND`, so ark refuses one that someone else could have
 written. A missing file, a file that doesn't parse, and the files below exit 2 before any variable
 is set:
 
 - a file writable by the group or by others
 - a file owned by someone other than you or root
-- an entry with a NUL byte in its value
+- a line with a NUL byte in its value
 
 Under `sudo`, you're root, so the env file must belong to root: a file of the user who ran `sudo`
 is refused. A file on a file system without Unix permissions, such as FAT, exFAT, or SMB, reports
