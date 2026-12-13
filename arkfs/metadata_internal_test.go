@@ -99,6 +99,8 @@ func TestSinkReportsMetadataItCannotSet(t *testing.T) {
 		UID: os.Getuid(), GID: os.Getgid(), Size: int64(len("content"))}
 	dir := ark.FileInfo{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o750, ModTime: mtime,
 		UID: os.Getuid(), GID: os.Getgid()}
+	link := ark.FileInfo{Path: "l", Type: ark.FileTypeSymlink, Mode: 0o777, LinkDest: "f", ModTime: mtime,
+		UID: os.Getuid(), GID: os.Getgid()}
 	withXattr := func(e ark.FileInfo) ark.FileInfo {
 		e.Xattrs = map[string][]byte{refusedXattr: []byte("v")}
 		return e
@@ -119,6 +121,8 @@ func TestSinkReportsMetadataItCannotSet(t *testing.T) {
 			entry: withXattr(file), at: "f", want: []string{"xattr " + refusedXattr}},
 		{name: "mode and times of a file, once", setup: func(t *testing.T, _ string) { failMode(t); failTimes(t) },
 			entry: file, at: "f", want: []string{"mode", "times"}},
+		{name: "times of a symlink, a warning", setup: func(t *testing.T, _ string) { failTimes(t) },
+			entry: link, at: "l", want: []string{"times"}},
 		{name: "mode of a directory", setup: func(t *testing.T, _ string) { failMode(t) },
 			entry: dir, at: "close", want: []string{"mode"}},
 		{name: "mtime of a directory", setup: func(t *testing.T, _ string) { failTimes(t) },
@@ -151,12 +155,19 @@ func TestSinkReportsMetadataItCannotSet(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the entry was not restored: %v", err)
 			}
-			if c.entry.Type == ark.FileTypeRegular {
+			switch c.entry.Type { //nolint:exhaustive // the types of the cases
+			case ark.FileTypeRegular:
 				if b, err := os.ReadFile(filepath.Join(root, c.entry.Path)); err != nil || string(b) != "content" {
 					t.Errorf("content %q, %v, want it restored", b, err)
 				}
-			} else if !fi.IsDir() {
-				t.Errorf("restored a %v, want a directory", fi.Mode())
+			case ark.FileTypeSymlink:
+				if fi.Mode()&os.ModeSymlink == 0 {
+					t.Errorf("restored a %v, want a symlink", fi.Mode())
+				}
+			default:
+				if !fi.IsDir() {
+					t.Errorf("restored a %v, want a directory", fi.Mode())
+				}
 			}
 		})
 	}
