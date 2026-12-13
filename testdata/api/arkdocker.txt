@@ -11,22 +11,28 @@ func (*Client) Ping(context.Context) error
 func (*Client) ServerVersion(context.Context) (string, error)
 func (*Client) Volume(context.Context, string) (*VolumeInfo, error)
 func (*Client) VolumeExists(context.Context, string) (bool, error)
-func (*Engine) BackupVolume(context.Context, string, ...ark.BackupOption) (*ark.Snapshot, error)
+func (*Engine) BackupVolume(context.Context, string, ...BackupOption) (*ark.Snapshot, error)
 func (*Engine) Client() *Client
 func (*Engine) Close() error
-func (*Engine) DryRunVolume(context.Context, ark.SnapshotID, string) (*DryRunVolumeResult, error)
-func (*Engine) RestoreVolume(context.Context, ark.SnapshotID, string, ...ark.RestoreOption) (*ark.RestoreResult, error)
+func (*Engine) DryRunVolume(context.Context, ark.SnapshotID, string, ...DryRunOption) (*DryRunVolumeResult, error)
+func (*Engine) RestoreVolume(context.Context, ark.SnapshotID, string, ...RestoreOption) (*ark.RestoreResult, error)
 func CheckDockerHost(string) error
 func New(*ark.Repository, ...Option) (*Engine, error)
-func NewClient(string) (*Client, error)
-func NewVolumeSink(*Client, string) ark.Sink
-func NewVolumeSource(*Client, string) ark.Source
+func NewClient(string, ...ClientOption) (*Client, error)
+func NewVolumeSink(*Client, string, ...SinkOption) ark.Sink
+func NewVolumeSource(*Client, string, ...SourceOption) ark.Source
+func WithBackupOptions(...ark.BackupOption) BackupOption
+func WithClientHelperImage(string) ClientOption
+func WithClientLogger(*slog.Logger) ClientOption
 func WithDockerHost(string) Option
 func WithHelperImage(string) Option
 func WithLogger(*slog.Logger) Option
+func WithRestoreOptions(...ark.RestoreOption) RestoreOption
 func WithStopTimeout(time.Duration) Option
 func WithoutStop() Option
+type BackupOption func(*backupConfig)
 type Client struct
+type ClientOption func(*Client)
 type ContainerInfo struct
 type ContainerInfo struct, ComposeProject string
 type ContainerInfo struct, ComposeService string
@@ -38,6 +44,7 @@ type ContainerInfo struct, Mounts []string
 type ContainerInfo struct, Name string
 type ContainerInfo struct, State string
 type ContainerInfo struct, Status string
+type DryRunOption func(*dryRunConfig)
 type DryRunVolumeResult struct
 type DryRunVolumeResult struct, ContainersAffected []string
 type DryRunVolumeResult struct, SnapshotID ark.SnapshotID
@@ -47,6 +54,9 @@ type DryRunVolumeResult struct, Warnings []string
 type DryRunVolumeResult struct, WillEraseData bool
 type Engine struct
 type Option func(*Engine)
+type RestoreOption func(*restoreConfig)
+type SinkOption func(*sinkConfig)
+type SourceOption func(*sourceConfig)
 type VolumeInfo struct
 type VolumeInfo struct, CreatedAt time.Time
 type VolumeInfo struct, Driver string

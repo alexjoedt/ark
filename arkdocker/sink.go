@@ -69,10 +69,19 @@ func (checkSink) Receive(context.Context, ark.FileInfo, io.Reader) error { retur
 
 func (checkSink) Close() error { return nil }
 
+// SinkOption configures NewVolumeSink. None exists yet.
+type SinkOption func(*sinkConfig)
+
+type sinkConfig struct{}
+
 // NewVolumeSink returns a Sink that restores into the named volume, for
 // callers that compose with ark.Repository directly. Engine.RestoreVolume
 // adds the container stop and restart around it.
-func NewVolumeSink(client *Client, volume string) ark.Sink {
+func NewVolumeSink(client *Client, volume string, opts ...SinkOption) ark.Sink {
+	var cfg sinkConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	return &dockerVolumeSink{client: client, volume: volume}
 }
 

@@ -316,7 +316,7 @@ func TestFailedOperationAndRestartJoin(t *testing.T) {
 		want error
 	}{
 		{"backup", func(e *Engine, _ *fakeDaemon) (bool, error) {
-			snap, err := e.BackupVolume(context.Background(), "v", ark.WithParent(unknown))
+			snap, err := e.BackupVolume(context.Background(), "v", WithBackupOptions(ark.WithParent(unknown)))
 			return snap != nil, err
 		}, ark.ErrNotFound},
 		{"restore", func(e *Engine, fd *fakeDaemon) (bool, error) {
@@ -423,7 +423,8 @@ func TestRestoreVolumeChecksBeforeTheDaemon(t *testing.T) {
 		{"other source type", other.ID, nil, ark.ErrIncompatibleSourceType},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := e.RestoreVolume(context.Background(), c.id, "v", c.opts...); !errors.Is(err, c.want) {
+			_, err := e.RestoreVolume(context.Background(), c.id, "v", WithRestoreOptions(c.opts...))
+			if !errors.Is(err, c.want) {
 				t.Errorf("RestoreVolume = %v, want %v", err, c.want)
 			}
 		})

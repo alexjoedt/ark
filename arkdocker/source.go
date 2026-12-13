@@ -28,10 +28,19 @@ type dockerVolumeSource struct {
 	meta   ark.SourceMeta
 }
 
+// SourceOption configures NewVolumeSource. None exists yet.
+type SourceOption func(*sourceConfig)
+
+type sourceConfig struct{}
+
 // NewVolumeSource returns a Source over the named volume, for callers that
 // compose with ark.Repository directly. Engine.BackupVolume adds the container
 // stop and restart around it.
-func NewVolumeSource(client *Client, volume string) ark.Source {
+func NewVolumeSource(client *Client, volume string, opts ...SourceOption) ark.Source {
+	var cfg sourceConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	return newVolumeSource(client, volume, nil)
 }
 

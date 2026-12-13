@@ -525,7 +525,7 @@ func TestVolumeKeepsItsRoot(t *testing.T) {
 		t.Errorf("uid 472 in the restored volume: %q, %v, want it to write and read", out, err)
 	}
 
-	if _, err := e.RestoreVolume(ctx, snap.ID, some, ark.WithRestorePaths("d")); err != nil {
+	if _, err := e.RestoreVolume(ctx, snap.ID, some, WithRestoreOptions(ark.WithRestorePaths("d"))); err != nil {
 		t.Fatalf("RestoreVolume of a path: %v", err)
 	}
 	if got := runListing(t, c, some, "ls /data && "+root); !strings.HasPrefix(got, "d\n0:0 755 ") {

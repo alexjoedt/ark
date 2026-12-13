@@ -22,6 +22,7 @@ import (
 // version prefix.
 type fakeDaemon struct {
 	client *Client
+	addr   string // the daemon address NewClient takes
 	mux    *http.ServeMux
 
 	// stop is closed before the server shuts down, so a handler that hangs
@@ -77,7 +78,8 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(fd.stop) })
 
-	c, err := NewClient("tcp://" + srv.Listener.Addr().String())
+	fd.addr = "tcp://" + srv.Listener.Addr().String()
+	c, err := NewClient(fd.addr)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}

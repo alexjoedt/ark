@@ -47,7 +47,8 @@ if err != nil {
 	return err
 }
 defer eng.Close()
-snap, err := eng.BackupVolume(ctx, "postgres_data", ark.WithHost("db1"))
+snap, err := eng.BackupVolume(ctx, "postgres_data",
+	arkdocker.WithBackupOptions(ark.WithHost("db1")))
 if err != nil {
 	return err
 }
@@ -55,6 +56,9 @@ _, err = eng.RestoreVolume(ctx, snap.ID, "postgres_copy")
 ```
 
 - The daemon comes from `DOCKER_HOST`, or from `arkdocker.WithDockerHost`.
+- ark's own options go in through `arkdocker.WithBackupOptions` and `arkdocker.WithRestoreOptions`.
+- The helper containers run `busybox:stable`. `arkdocker.WithHelperImage` picks another image, for
+  a mirror. It needs a POSIX `sh` with `rm`.
 - `RestoreVolume` creates a missing volume.
 - `RestoreVolume` replaces the contents of an existing volume. The running containers that use it
   are stopped for the restore and started again afterward. Restore into a new volume name unless
@@ -66,6 +70,20 @@ _, err = eng.RestoreVolume(ctx, snap.ID, "postgres_copy")
   `docker run --rm`, which Docker removes when it stops. When the backup or restore itself
   succeeded, the snapshot or the `RestoreResult` comes back beside that error, so check the result
   before the error. When both failed, the result is nil and the error holds both.
+
+To compose with the repository yourself, build a `Client` and pass it to `arkdocker.NewVolumeSource`
+or `arkdocker.NewVolumeSink`. Nothing stops the containers that use the volume then:
+
+```go
+cli, err := arkdocker.NewClient("", arkdocker.WithClientHelperImage("mirror.example.com/busybox:stable"))
+if err != nil {
+	return err
+}
+defer cli.Close()
+snap, err := repo.Backup(ctx, arkdocker.NewVolumeSource(cli, "postgres_data"))
+```
+
+`arkdocker.WithClientLogger` gives the client a logger. Without one, it logs nothing.
 
 ## A byte stream
 

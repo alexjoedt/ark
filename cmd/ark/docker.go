@@ -415,14 +415,14 @@ func runVolumeBackup(
 		p := printer(cmd)
 		pr := startProgress(p, "backup volume "+volume)
 		// --label adds to the profile's labels, a key in both takes the flag's value
-		snap, err := e.BackupVolume(ctx, volume, append(at,
+		snap, err := e.BackupVolume(ctx, volume, arkdocker.WithBackupOptions(append(at,
 			ark.WithTags(b.Tags...),
 			ark.WithComment(b.Comment),
 			ark.WithHost(host),
 			ark.WithParent(ark.SnapshotID(cmd.String("parent"))),
 			ark.WithLabels(b.Labels),
 			ark.WithLabels(labels),
-		)...)
+		)...))
 		warned, err = reportVolumeBackup(p, pr, volume, snap, err)
 		return err
 	})
@@ -548,7 +548,7 @@ func dockerRestoreCommand() *cli.Command {
 			}
 			pr := startProgress(p, "restore "+out.ShortID(snap.ID)+" into volume "+volume)
 			res, err := e.RestoreVolume(ctx, snap.ID, volume,
-				ark.WithRestorePaths(paths...),
+				arkdocker.WithRestoreOptions(ark.WithRestorePaths(paths...)),
 			)
 			return reportVolumeRestore(p, pr, snap.ID, volume, res, err)
 		},

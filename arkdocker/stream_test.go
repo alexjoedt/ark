@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -221,6 +223,58 @@ func backupThroughFake(t *testing.T, repo *ark.Repository, content []byte) *ark.
 		t.Fatalf("Backup: %v", err)
 	}
 	return snap
+}
+
+// TestClientOptionsWithoutEngine backs up a volume through a Client of its
+// own, given a mirror helper image and a logger without an Engine.
+func TestClientOptionsWithoutEngine(t *testing.T) {
+	const mirror = "mirror-busybox:stable"
+	fd := newFakeDaemon(t)
+	fd.handle("GET /containers/{id}/archive", serveArchive(volumeArchive(t, []byte("x")), 0))
+	var mu sync.Mutex
+	var images []string
+	fd.handle("GET /images/{name}/json", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		images = append(images, r.PathValue("name"))
+		mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"Id": "sha256:helper"})
+	})
+	fd.handle("POST /containers/create", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Image string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode create: %v", err)
+		}
+		mu.Lock()
+		images = append(images, req.Image)
+		mu.Unlock()
+		fd.create(w, r)
+	})
+
+	var logs bytes.Buffer
+	c, err := NewClient(fd.addr,
+		WithClientHelperImage(mirror),
+		WithClientLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer c.Close()
+	if _, err := testRepo(t, arkmem.New()).Backup(context.Background(), NewVolumeSource(c, "v")); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(images) == 0 {
+		t.Fatal("the daemon saw no image")
+	}
+	for _, img := range images {
+		if img != mirror {
+			t.Errorf("helper image %q, want %q", img, mirror)
+		}
+	}
+	if !strings.Contains(logs.String(), "starting streaming backup") {
+		t.Errorf("the client logger got nothing of the backup: %q", logs.String())
+	}
 }
 
 // TestHelperCallsKeepTheTimeout hangs one daemon call around the stream at a
