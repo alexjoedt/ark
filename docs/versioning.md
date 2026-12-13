@@ -15,7 +15,7 @@ From `v1.1.0` on, a minor or patch release doesn't break any of these:
 | `--json` output | keeps every key and its type and only gains fields, see [JSON output](cli/json.md) |
 | Exit codes | keep their meaning, see [Exit codes](cli/index.md#exit-codes); a minor release may move a failure from exit 1 to a new, more specific code, so treat every unknown non-zero code as a failure, and an unknown `error.code` like `error`, see [JSON output](cli/json.md#error-object) |
 | Environment variables | the variables in [Environment variables](cli/index.md#environment-variables), including `DOCKER_HOST`, `XDG_CONFIG_HOME`, `TZ` and the hook variables `ARK_PROFILE`, `ARK_COMMAND` and `ARK_ERROR`, keep their name and meaning; a minor release adds variables. The syntax of the [env file](cli/index.md#env-file) is inside the promise too. `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY` and `DOCKER_API_VERSION` are read by the Docker SDK, not by ark: ark keeps handing them to it, and they mean what the Docker client makes of them |
-| Profile keys | the keys of a [profile](cli/profiles.md#keys) keep their name and mean what the flag of the same name means; a minor release adds keys |
+| Profile keys | the keys of a [profile](cli/profiles.md#keys) keep their name and mean what the flag of the same name means, except that `stop-timeout: 0s` keeps the default where `--stop-timeout 0` kills at once; a minor release adds keys |
 | `ark export` | writes plain tar in the PAX format (POSIX.1-2001), and `ark import` reads it, see [Export archive](format/archive.md) |
 
 Outside the promise are:
