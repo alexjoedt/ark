@@ -317,8 +317,9 @@ wasn't set, at most one per entry. What the sink sets only in `Close`, such as a
 and mtime, it reports there: `Close` returns `errors.Join` of one error per such entry, each
 naming the entry's path. The restore counts these entries in `FilesRestored` and lists the errors
 in `RestoreResult.Warnings`; any other error from `Close` fails the restore. `arkfs` reports a
-mode, mtime or extended attribute it couldn't set this way, and as root an owner. Without root it
-sets no owner and reports none.
+mode, mtime or extended attribute it couldn't set this way, and an owner it may set: any as root,
+without root a file of the user's own and a group they are in. Any other owner it leaves alone and
+reports none.
 
 ## Test your source and sink
 

@@ -89,11 +89,10 @@ func TestSinkDropsSetuidAndSetgidWithoutTheOwner(t *testing.T) {
 	}
 }
 
-// TestSinkMakesNoChownCallWithoutRoot: a user may give a file of theirs to
-// another group they are in, so a chown call would succeed here and keep
-// setgid. Without root the sink makes none: the file keeps the group it was
-// created with and loses the bit.
-func TestSinkMakesNoChownCallWithoutRoot(t *testing.T) {
+// TestSinkGivesAFileToASupplementaryGroupWithoutRoot: a user may give a file
+// of theirs to a group they are in, so the sink does, and the file keeps
+// setuid and setgid, as v0.5.0 restored it.
+func TestSinkGivesAFileToASupplementaryGroupWithoutRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root sets every owner")
 	}
@@ -105,17 +104,62 @@ func TestSinkMakesNoChownCallWithoutRoot(t *testing.T) {
 	if other < 0 {
 		t.Skip("the user is in no second group")
 	}
-	f := receiveAll(t, t.TempDir(), ark.FileInfo{Path: "f", Type: ark.FileTypeRegular,
-		Mode: os.ModeSetuid | os.ModeSetgid | 0o755, UID: os.Getuid(), GID: groups[other]})
-	fi, err := os.Lstat(f["f"])
-	if err != nil {
-		t.Fatal(err)
+	gid := groups[other]
+	for _, e := range []ark.FileInfo{
+		{Path: "f", Type: ark.FileTypeRegular, Mode: os.ModeSetuid | os.ModeSetgid | 0o755},
+		{Path: "d", Type: ark.FileTypeDirectory, Mode: 0o755},
+		{Path: "l", Type: ark.FileTypeSymlink, LinkDest: "f", Mode: 0o777},
+		{Path: "p", Type: ark.FileTypeFifo, Mode: os.ModeSetgid | 0o644},
+	} {
+		e.UID, e.GID = os.Getuid(), gid
+		got := receiveAll(t, t.TempDir(), e)
+		fi, err := os.Lstat(got[e.Path])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, g := fileOwner(fi); g != gid {
+			t.Errorf("%s has the group %d, want %d", e.Path, g, gid)
+		}
+		if e.Type == ark.FileTypeRegular || e.Type == ark.FileTypeFifo {
+			if want := e.Mode &^ os.ModeType; fi.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModePerm) != want {
+				t.Errorf("%s has mode %v, want %v", e.Path, fi.Mode(), want)
+			}
+		}
 	}
-	if _, gid := fileOwner(fi); gid == groups[other] {
-		t.Errorf("the file has the stored group %d: the sink called chown", gid)
+}
+
+// TestSinkLeavesAnEntryOfAnotherOwnerAloneWithoutRoot: a foreign uid, or a
+// group the user is not in, is no chown call: the entry keeps what it was
+// created with and loses setuid and setgid.
+func TestSinkLeavesAnEntryOfAnotherOwnerAloneWithoutRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root sets every owner")
 	}
-	if got := fi.Mode() &^ os.ModeType; got != 0o755 {
-		t.Errorf("mode %v, want 0755 without setuid and setgid", got)
+	groups, _ := os.Getgroups()
+	foreign := 61000
+	for slices.Contains(groups, foreign) || foreign == os.Getegid() {
+		foreign++
+	}
+	for _, c := range []struct{ uid, gid int }{
+		{uid: os.Getuid() + 1, gid: os.Getegid()},
+		{uid: os.Getuid(), gid: foreign},
+	} {
+		f := ark.FileInfo{Path: "f", Type: ark.FileTypeRegular, Mode: os.ModeSetuid | os.ModeSetgid | 0o755,
+			UID: c.uid, GID: c.gid}
+		got := receiveReporting(t, t.TempDir(), f)
+		if len(got) != 0 {
+			t.Errorf("uid %d gid %d: reported %v, want nothing", c.uid, c.gid, got)
+		}
+		fi, err := os.Lstat(receiveAll(t, t.TempDir(), f)["f"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid, gid := fileOwner(fi); uid != os.Getuid() || gid == foreign {
+			t.Errorf("uid %d gid %d: entry has %d:%d, want it left alone", c.uid, c.gid, uid, gid)
+		}
+		if got := fi.Mode() &^ os.ModeType; got != 0o755 {
+			t.Errorf("mode %v, want 0755 without setuid and setgid", got)
+		}
 	}
 }
 

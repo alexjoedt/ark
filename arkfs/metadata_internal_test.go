@@ -202,7 +202,7 @@ func TestSinkReportsNothingWhenAllIsSet(t *testing.T) {
 }
 
 // TestSinkReportsAFailedChownAsRoot: as root a chown that fails is reported
-// like any other metadata; without root none is tried (TestSinkMakesNoChownCallWithoutRoot).
+// like any other metadata; without root only an allowed one is tried.
 func TestSinkReportsAFailedChownAsRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("only root sets owners")

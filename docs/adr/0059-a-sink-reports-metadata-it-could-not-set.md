@@ -8,8 +8,8 @@ Date: 2026-12-11
 The `arkfs` sink dropped every failure to set an owner, a mode, times or an extended attribute.
 `RestoreResult` had no place for it, and `ark restore` exited 0 for a tree that came back without
 its modes or attributes. The user decided on 2026-12-08: the content is restored, one warning per
-entry, counted, exit 7; as root a failed chown counts like the others, without root no owner is
-set and one line says so, exit 0.
+entry, counted, exit 7; as root a failed chown counts like the others, without root an owner the
+user may not give is not set and one line says so, exit 0.
 
 `ark.Sink` has `Open`, `Receive` and `Close`. The only soft error was `ErrEntrySkipped`, for an
 entry the sink did not create. Directory mode and mtime are set in `Close`, after the children,
@@ -28,8 +28,12 @@ so several of them can fail at once and after the last `Receive`.
 - A sink owes at most one error per entry. `arkfs` holds the owner and xattr failures of a
   directory back and reports them with its mode and mtime in `Close`. Each `arkfs` error names
   the target path and each thing not set with its cause.
-- Without root, that is with an effective uid other than 0, `arkfs` makes no chown call and does
-  not try `security.*` and `trusted.*` attributes; neither warns. The CLI prints the owner line
+- Without root, that is with an effective uid other than 0, `arkfs` does not try `security.*` and
+  `trusted.*` attributes, and makes a chown call only when the stored uid is the effective uid and
+  the stored gid is the effective gid or one of the supplementary groups (amended 2026-12-13: it
+  made none, so a file of a secondary group lost its group and setgid, which v0.5.0 restored). A
+  failed chown in that case warns like any other metadata; every other owner is left alone and
+  warns not. The CLI prints the owner line
   from `os.Geteuid()`, stderr only, with no JSON key and no library surface. A target without
   xattr support (`ENOTSUP`) warns per entry that has some.
 - `ark restore --json` carries `warnings` next to `skipped`, both always present. The warnings

@@ -120,9 +120,10 @@ func (u *unset) err(path string) error {
 // has some.
 //
 // Owners are restored as root, that is with the effective uid 0, and a failed
-// chown is reported the same way. Without root the sink makes no chown call
-// and leaves out the extended attributes only root writes (security.*,
-// trusted.*); neither is reported. An entry other than a directory that does
+// chown is reported the same way. Without root the sink sets an owner only
+// for the user's own uid and a group the user is in, and leaves any other
+// alone; it also leaves out the extended attributes only root writes
+// (security.*, trusted.*); neither is reported. An entry other than a directory that does
 // not end up with its stored owner and group is restored without its setuid
 // and setgid bits; as root, the report names them next to the owner. On
 // Linux before 6.6 without /proc the mode of a fifo or device node cannot be

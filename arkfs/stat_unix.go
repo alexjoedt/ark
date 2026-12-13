@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -28,14 +29,29 @@ func fileOwner(fi os.FileInfo) (uid, gid int) {
 // not belong to its stored owner: nobody asked for another one.
 var errNoRoot = errors.New("arkfs: owner not set without root")
 
-// fchown sets the owner of the open file fd when the restore runs as root,
-// that is with the effective uid 0. Without root it makes no chown call, since
-// only root may give a file away, and reports errNoRoot unless the file
-// already has that owner and group, as a file the restoring user stored
-// themself has. A user who holds CAP_CHOWN without uid 0 restores no owners
-// either.
-func fchown(fd, uid, gid int) error {
+// mayChown reports whether a restore may give a file the owner uid and the
+// group gid: root may give any, anybody else a file of their own to their
+// effective or one of their supplementary groups.
+func mayChown(uid, gid int) bool {
 	if os.Geteuid() == 0 {
+		return true
+	}
+	if uid != os.Geteuid() {
+		return false
+	}
+	if gid == os.Getegid() {
+		return true
+	}
+	groups, err := os.Getgroups()
+	return err == nil && slices.Contains(groups, gid)
+}
+
+// fchown sets the owner of the open file fd when the restore may (mayChown).
+// Otherwise it makes no chown call and reports errNoRoot unless the file
+// already has that owner and group. A user who holds CAP_CHOWN without uid 0
+// is not tried.
+func fchown(fd, uid, gid int) error {
+	if mayChown(uid, gid) {
 		return setOwner(fd, uid, gid)
 	}
 	var st unix.Stat_t
@@ -45,7 +61,7 @@ func fchown(fd, uid, gid int) error {
 // fchownat is fchown for name in the directory parent, never through a
 // symlink under that name.
 func fchownat(parent int, name string, uid, gid int) error {
-	if os.Geteuid() == 0 {
+	if mayChown(uid, gid) {
 		return unix.Fchownat(parent, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW)
 	}
 	var st unix.Stat_t

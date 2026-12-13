@@ -204,11 +204,15 @@ the restore doesn't clean up the target.
 in `<dest>` is replaced where the snapshot holds a directory or a file of that name, and a path
 that would still run through a symlink fails the restore with an error that names the entry.
 
-Owners need root. As root, every entry gets its stored owner and group. Without root, that is
-with an effective user ID other than 0, ark doesn't try to set them: every entry belongs to the
-user who runs the restore, one line on stderr says `owners were not set: only root can set them`,
-and the exit code stays 0. `--quiet` hides the line. Extended attributes that only root can
-write, `security.*` and `trusted.*`, are left out the same way.
+Owners need root, with one exception. As root, every entry gets its stored owner and group.
+Without root, that is with an effective user ID other than 0, an entry gets its stored owner and
+group only when the stored user ID is the effective user ID of the user who runs the restore and
+the stored group is their effective group or one of their supplementary groups; a chown that then
+fails is a warning, as for the other metadata. Every other entry belongs to the user who runs the
+restore with the group it was created with: one line on stderr says
+`owners were not set: only root can set them`, and the exit code stays 0. `--quiet` hides the
+line. Extended attributes that only root can write, `security.*` and `trusted.*`, are left out the
+same way.
 
 An entry other than a directory that doesn't end up with its stored owner and group loses its
 setuid and setgid bits, as `cp` does, so a restored program doesn't run as the user who restored
@@ -216,8 +220,8 @@ it. A directory keeps them.
 
 Every entry gets its stored mtime, a symlink its own and not that of its target.
 
-An entry whose mode, mtime or extended attributes the restore can't set, or as root its owner, is
-still restored with its content. The restore prints one `warning: restore: <path>: ...` line per
+An entry whose mode, mtime or extended attributes the restore can't set, or its owner where the restore may set
+it, is still restored with its content. The restore prints one `warning: restore: <path>: ...` line per
 such entry on stderr, naming what wasn't set, also with `--json` and `--quiet`, and `--json` lists
 the lines under `warnings`. The restore goes on and exits 7. A target filesystem without extended
 attributes warns of every entry that has some. Owners without root don't count: they never warn.
