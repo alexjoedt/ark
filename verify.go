@@ -306,12 +306,12 @@ func (s *objectStore) checkSuspects(ctx context.Context, result *CheckResult) er
 
 // readPacks reads every stored pack of s whole and reports each that is not
 // named by the SHA-256 of its bytes as an error and each that cannot be read
-// in result.Unread, with one event per pack it read. A pack that comes back damaged is asked for once more, as
-// a rebuild does: a read that came back short looks the same. An object whose
-// name is no pack name is reported unread. A pack checkSuspects reported as
-// not named by its hash and one that is gone since the listing are passed
-// over. Only the caller's cancellation and a listing that fails are returned
-// as an error.
+// in result.Unread, with one event per pack it read. A pack that comes back
+// damaged is asked for once more, as a rebuild does: a read that came back
+// short looks the same. An object whose name is no pack name is reported as an
+// error, not as unread. A pack checkSuspects reported as not named by its hash
+// and one that is gone since the listing are passed over. Only the caller's
+// cancellation and a listing that fails are returned as an error.
 func (s *objectStore) readPacks(ctx context.Context, result *CheckResult, progress func(pack string, size int)) error {
 	space := s.space
 	names, err := s.index.names(ctx, space.packs)
