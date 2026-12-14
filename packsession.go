@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -101,6 +102,26 @@ func (r *Repository) writeSession() *packSession {
 	}
 	return p
 }
+
+// dryRun makes the session store nothing: its packs, index objects and
+// syncs go to a backend that drops them, and a load that finds a lost pack
+// stores no marker. Lookups still see what the run put, through held and the
+// index the run wrote in memory.
+func (p *packSession) dryRun() {
+	b := dryRunBackend{p.backend}
+	p.backend = b
+	for _, s := range []*objectStore{p.chunks, p.trees} {
+		s.writer.backend, s.index.backend = b, b
+		s.index.lost = nil
+	}
+}
+
+// dryRunBackend drops every write and passes reads through.
+type dryRunBackend struct{ Backend }
+
+func (dryRunBackend) Put(context.Context, Handle, io.Reader) error { return nil }
+func (dryRunBackend) Delete(context.Context, Handle) error         { return nil }
+func (dryRunBackend) Sync(context.Context) error                   { return nil }
 
 // packStored records a pack whose Put returned and writes a checkpoint when
 // one is due.

@@ -47,6 +47,11 @@ func backupCommand() *cli.Command {
 			},
 			&listFlag{Name: "exclude-file", Usage: "read exclude patterns from `FILE`, one per line, repeatable"},
 			&cli.BoolFlag{Name: "exclude-cloud-files", Usage: "leave out files that exist only in the cloud"},
+			&cli.BoolFlag{
+				Name:    "dry-run",
+				Aliases: []string{"n"},
+				Usage:   "show what the backup would add, store nothing",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			labels, err := labelValue(cmd, false)
@@ -87,8 +92,14 @@ func runFileBackup(
 	at []ark.BackupOption,
 ) error {
 	dir := eff.Backup.Path
+	dry := cmd.Bool("dry-run")
+	hooks := lp
+	if dry {
+		// a dry run stores nothing, so the hooks around a backup do not run
+		hooks = nil
+	}
 	var warned bool
-	err := withHooks(ctx, lp, "backup", func(ctx context.Context) error {
+	err := withHooks(ctx, hooks, "backup", func(ctx context.Context) error {
 		uri, err := repoURI(ctx, cmd)
 		if err != nil {
 			return err
@@ -131,6 +142,9 @@ func runFileBackup(
 		if cmd.IsSet("comment") {
 			bopts = append(bopts, ark.WithComment(cmd.String("comment")))
 		}
+		if dry {
+			bopts = append(bopts, ark.WithBackupDryRun())
+		}
 		// The counting scan only feeds the live display's totals and ETA.
 		if p.Live() {
 			bopts = append(bopts, ark.WithBackupScan())
@@ -151,6 +165,7 @@ func runFileBackup(
 
 // reportBackup prints the warnings and the result of a stored snapshot and
 // reports whether it had warnings. They explain exit 7, so --quiet shows them.
+// A dry run, a snapshot without an ID, prints no result line.
 func reportBackup(p *out.Printer, snap *ark.Snapshot) (warned bool, err error) {
 	for _, w := range snap.Warnings {
 		p.WarnAlwaysf("%v", w)
@@ -159,7 +174,7 @@ func reportBackup(p *out.Printer, snap *ark.Snapshot) (warned bool, err error) {
 		if err := p.JSON(out.NewBackup(snap)); err != nil {
 			return false, err
 		}
-	} else {
+	} else if snap.ID != "" {
 		p.Result("snapshot", string(snap.ID))
 	}
 	return len(snap.Warnings) > 0, nil

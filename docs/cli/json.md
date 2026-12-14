@@ -144,6 +144,7 @@ The stored snapshot. `ark profile backup` and `ark docker backup` print the same
 |---|---|---|
 | `.` | [Snapshot](#snapshot) | the snapshot |
 | `warnings` | array of strings | one message per entry left out or cut short, and for a parent not used |
+| `dry_run` | boolean, optional | `true` with `--dry-run`, whose snapshot has an empty `id` and was not stored; left out otherwise |
 
 ### ark restore
 

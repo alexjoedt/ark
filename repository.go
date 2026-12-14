@@ -189,7 +189,7 @@ func (r *Repository) now() time.Time {
 // that takes no lock, such as Snapshots or Info without WithInfoExact, is checked
 // here only. A feature the object requires only to write leaves the
 // repository open: Backup, Import, Forget, Prune, RebuildIndex, ChangePassword
-// and Unlock then return ErrUnsupportedFormat, a dry run of Forget or Prune and
+// and Unlock then return ErrUnsupportedFormat, a dry run of Backup, Forget or Prune and
 // every other call run and store nothing but their lock. Unsealing a password
 // protected key file runs argon2id with 64 MiB of memory.
 func Open(ctx context.Context, b Backend, pw Password, opts ...Option) (*Repository, error) {
@@ -390,11 +390,20 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		return nil, fmt.Errorf("backup: %w", err)
 	}
 
-	ctx, lock, err := r.acquire(ctx, false, accessWrite)
+	access := accessWrite
+	if o.dryRun {
+		access = accessRead
+	}
+	ctx, lock, err := r.acquire(ctx, false, access)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.release(ctx)
+	if o.dryRun {
+		// The session drops every write, so checkLock has none to refuse in a
+		// repository this build may not write to.
+		lock.noWrite = nil
+	}
 
 	if o.parent != "" {
 		parent, resolveErr := r.resolveID(ctx, o.parent)
@@ -404,6 +413,9 @@ func (r *Repository) Backup(ctx context.Context, src Source, opts ...BackupOptio
 		o.parent = parent
 	}
 	session := r.writeSession()
+	if o.dryRun {
+		session.dryRun()
+	}
 	m, warnings, err := r.runBackup(ctx, src, meta, *o, session)
 	if err != nil {
 		if serr := session.salvage(ctx); serr != nil {

@@ -306,6 +306,6 @@ A hook is a shell command that runs around `backup` or `forget`. Each section ta
   `password-file`, which carry no secret. The SFTP password and key passphrase have no file or
   command form: such a hook reaches an `sftp://` repository through ssh-agent (`SSH_AUTH_SOCK`
   stays) or a key without a passphrase.
-- The hooks of `forget` don't run with `--dry-run`.
+- The hooks of `backup` and `forget` don't run with `--dry-run`.
 - A backup that stored its snapshot with warnings (exit 7) is a success for the hooks: `run-after`
   runs. When a hook fails as well, the command exits 1.

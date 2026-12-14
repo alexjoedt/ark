@@ -809,6 +809,14 @@ func testAFeatureRequired(t *testing.T, key string, refused access) {
 			return err
 		}},
 		{"Prune dry run", accessRead, func() error { _, err := repo.Prune(ctx, WithPruneDryRun()); return err }},
+		{"Backup dry run", accessRead, func() error {
+			// Content the repository lacks, so the run reaches its index write.
+			snap, err := repo.Backup(ctx, NewStreamSource("f", bytes.NewReader(content[1<<19:])), WithBackupDryRun())
+			if err == nil && snap.Stats.ChunksNew == 0 {
+				err = errors.New("the dry run found no new chunk")
+			}
+			return err
+		}},
 		{"Backup", accessWrite, func() error {
 			_, err := repo.Backup(ctx, NewStreamSource("f", bytes.NewReader(content)))
 			return err
