@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -111,6 +112,29 @@ func TestEmpty(t *testing.T) {
 	}
 	if empty, err := b.Empty(ctx); err != nil || empty {
 		t.Fatalf("Empty after a Put = %v, %v, want false, nil", empty, err)
+	}
+}
+
+// TestListSeesAPutAtOnce checks the assumption of the lock protocol: a List
+// issued right after a Put returns the new name.
+func TestListSeesAPutAtOnce(t *testing.T) {
+	b, _ := openFresh(t, storeLocation(t))
+	ctx := t.Context()
+	for i := range 100 {
+		name := fmt.Sprintf("lock-%03d", i)
+		if err := b.Put(ctx, ark.Handle{Type: ark.LockFile, Name: name}, strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		if err := b.List(ctx, ark.LockFile, func(info ark.BlobInfo) error {
+			found = found || info.Name == name
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			t.Fatalf("run %d: List right after the Put of %s misses it", i, name)
+		}
 	}
 }
 
