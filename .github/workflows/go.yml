@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     env:
-      # renovate: datasource=docker depName=pgsty/silo versioning=loose
+      # renovate: datasource=docker depName=pgsty/silo versioning=regex:^RELEASE\.(?<major>\d+)-(?<minor>\d+)-(?<patch>\d+)T(?<build>\d+)-\d+-\d+Z$
       ARK_SILO_TAG: RELEASE.2026-12-07T07-00-00Z
       # renovate: datasource=docker depName=rustfs/rustfs
       ARK_RUSTFS_TAG: 1.0.7
