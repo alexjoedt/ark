@@ -13,12 +13,15 @@
 package arks3
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -30,9 +33,6 @@ import (
 
 // Compile-time check that *Backend satisfies ark.Backend.
 var _ ark.Backend = (*Backend)(nil)
-
-// errNotImplemented is returned by the object methods until they exist.
-var errNotImplemented = errors.New("arks3: not implemented")
 
 // Config describes how to reach a bucket. Zero values fall back to the
 // documented defaults.
@@ -67,6 +67,8 @@ type Backend struct {
 	bucket    string
 	prefix    string
 	region    string
+	// bucketFound records that the bucket answered once, see missing.
+	bucketFound atomic.Bool
 }
 
 // New returns a Backend for the bucket cfg names. It resolves the credentials
@@ -224,34 +226,212 @@ func (b *Backend) CreateBucket(ctx context.Context) error {
 // listOne lists at most one key under the prefix, which needs the permission
 // List needs.
 func (b *Backend) listOne(ctx context.Context) error {
+	_, err := b.anyKey(ctx)
+	return err
+}
+
+// anyKey reports whether a listing of at most one key under the prefix finds
+// one.
+func (b *Backend) anyKey(ctx context.Context) (bool, error) {
 	prefix := b.prefix
 	if prefix != "" {
 		prefix += "/"
 	}
 	for obj := range b.client.ListObjectsIter(ctx, b.bucket, minio.ListObjectsOptions{Prefix: prefix, MaxKeys: 1}) {
-		return obj.Err
+		return obj.Err == nil, obj.Err
 	}
-	return ctx.Err()
+	return false, ctx.Err()
 }
 
-// Put is not implemented yet.
-func (b *Backend) Put(context.Context, ark.Handle, io.Reader) error { return errNotImplemented }
-
-// Get is not implemented yet.
-func (b *Backend) Get(context.Context, ark.Handle) (io.ReadCloser, error) {
-	return nil, errNotImplemented
+// Empty reports whether the bucket holds no key under the prefix. [ark.Init]
+// writes into a location that holds unrelated objects; a caller that must not
+// do so asks Empty first. A missing bucket is an error, not empty.
+func (b *Backend) Empty(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("arks3: %w", err)
+	}
+	found, err := b.anyKey(ctx)
+	if err != nil {
+		return false, b.wrap(ctx, "list", b.prefix, err)
+	}
+	return !found, nil
 }
 
-// GetRange is not implemented yet.
-func (b *Backend) GetRange(context.Context, ark.Handle, int64, int64) ([]byte, error) {
-	return nil, errNotImplemented
+// key returns the object key of h, or an error wrapping ark.ErrInvalidName.
+func (b *Backend) key(h ark.Handle) (string, error) {
+	if err := ark.CheckName(h.Name); err != nil {
+		return "", fmt.Errorf("arks3: %w", err)
+	}
+	return b.namespace(h.Type) + h.Name, nil
 }
 
-// Exists is not implemented yet.
-func (b *Backend) Exists(context.Context, ark.Handle) (bool, error) { return false, errNotImplemented }
+// namespace returns the key prefix of the objects of type t, ending in a
+// slash.
+func (b *Backend) namespace(t ark.HandleType) string {
+	if b.prefix == "" {
+		return t.String() + "/"
+	}
+	return b.prefix + "/" + t.String() + "/"
+}
 
-// Delete is not implemented yet.
-func (b *Backend) Delete(context.Context, ark.Handle) error { return errNotImplemented }
+// wrap names the operation, key and bucket in err and makes it match a ctx
+// that ended during the call, which minio-go does not always report.
+func (b *Backend) wrap(ctx context.Context, op, key string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+		err = fmt.Errorf("%w: %w", ctxErr, err)
+	}
+	return fmt.Errorf("arks3: %s %s in bucket %q: %w", op, key, b.bucket, err)
+}
+
+// missing reports whether err says the key does not exist, as an error for
+// [Backend.wrap] or nil when it does not. A HEAD answer has no body, so a
+// store without an error code header answers a missing bucket with the same
+// 404 as a missing key; the bucket is checked the first time.
+func (b *Backend) missing(ctx context.Context, op, key string, err error) error {
+	resp := minio.ToErrorResponse(err)
+	if resp.Code != minio.NoSuchKey && (resp.StatusCode != http.StatusNotFound || resp.Code == minio.NoSuchBucket) {
+		return b.wrap(ctx, op, key, err)
+	}
+	if !b.bucketFound.Load() {
+		found, bErr := b.client.BucketExists(ctx, b.bucket)
+		switch {
+		case bErr != nil:
+			return b.wrap(ctx, op, key, bErr)
+		case !found:
+			return b.wrap(ctx, op, key, minio.ErrorResponse{
+				StatusCode: http.StatusNotFound,
+				Code:       minio.NoSuchBucket,
+				Message:    "The specified bucket does not exist",
+				BucketName: b.bucket,
+			})
+		}
+		b.bucketFound.Store(true)
+	}
+	return fmt.Errorf("arks3: %s %s: %w", op, key, ark.ErrObjectNotFound)
+}
+
+// Put reads r to its end and stores it with one PUT that carries the length
+// and Content-MD5, so the store commits the whole object or nothing. The
+// object is held in memory while it uploads.
+func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("arks3: put: %w", err)
+	}
+	key, err := b.key(h)
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return fmt.Errorf("arks3: put %s: read source: %w", key, err)
+	}
+	_, err = b.client.PutObject(ctx, b.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
+		SendContentMd5:   true,
+		DisableMultipart: true,
+		ContentType:      "application/octet-stream",
+	})
+	if err != nil {
+		return b.wrap(ctx, "put", key, err)
+	}
+	return nil
+}
+
+// Get returns the body of the object under h. The request is sent before Get
+// returns, so a missing object fails here and not at the first read.
+func (b *Backend) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("arks3: get: %w", err)
+	}
+	key, err := b.key(h)
+	if err != nil {
+		return nil, err
+	}
+	rc, _, _, err := minio.Core{Client: b.client}.GetObject(ctx, b.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, b.missing(ctx, "get", key, err)
+	}
+	return rc, nil
+}
+
+// GetRange reads length bytes at offset with one ranged GET. A store answers
+// a start past the end with 416 and an end past it with a short 206; both are
+// [io.ErrUnexpectedEOF].
+func (b *Backend) GetRange(ctx context.Context, h ark.Handle, offset, length int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("arks3: get range: %w", err)
+	}
+	key, err := b.key(h)
+	if err != nil {
+		return nil, err
+	}
+	if offset < 0 || length < 0 {
+		return nil, fmt.Errorf("arks3: get range %s: invalid range offset %d length %d", key, offset, length)
+	}
+	if length == 0 || offset > math.MaxInt64-length {
+		// No GET can ask for these; the size settles them.
+		info, err := b.Stat(ctx, h)
+		if err != nil {
+			return nil, err
+		}
+		if offset > info.Size || length > info.Size-offset {
+			return nil, fmt.Errorf("arks3: get range %s: offset %d length %d past size %d: %w",
+				key, offset, length, info.Size, io.ErrUnexpectedEOF)
+		}
+		return []byte{}, nil
+	}
+	opts := minio.GetObjectOptions{}
+	if err := opts.SetRange(offset, offset+length-1); err != nil {
+		return nil, fmt.Errorf("arks3: get range %s: %w", key, err)
+	}
+	rc, info, _, err := minio.Core{Client: b.client}.GetObject(ctx, b.bucket, key, opts)
+	if err != nil {
+		if minio.ToErrorResponse(err).StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			return nil, fmt.Errorf("arks3: get range %s: offset %d past the end: %w", key, offset, io.ErrUnexpectedEOF)
+		}
+		return nil, b.missing(ctx, "get range", key, err)
+	}
+	defer rc.Close()
+	switch {
+	case info.Size < length:
+		return nil, fmt.Errorf("arks3: get range %s: offset %d length %d: store sent %d bytes: %w",
+			key, offset, length, info.Size, io.ErrUnexpectedEOF)
+	case info.Size > length:
+		return nil, fmt.Errorf("arks3: get range %s: store sent %d bytes for a range of %d", key, info.Size, length)
+	}
+	buf := make([]byte, length)
+	if _, err := io.ReadFull(rc, buf); err != nil {
+		return nil, b.wrap(ctx, "get range", key, err)
+	}
+	return buf, nil
+}
+
+// Exists reports whether an object is stored under h.
+func (b *Backend) Exists(ctx context.Context, h ark.Handle) (bool, error) {
+	_, err := b.Stat(ctx, h)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ark.ErrObjectNotFound):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// Delete removes the object under h. S3 answers a missing key with success.
+func (b *Backend) Delete(ctx context.Context, h ark.Handle) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("arks3: delete: %w", err)
+	}
+	key, err := b.key(h)
+	if err != nil {
+		return err
+	}
+	if err := b.client.RemoveObject(ctx, b.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		return b.wrap(ctx, "delete", key, err)
+	}
+	return nil
+}
 
 // Sync does nothing: an S3 store makes an object durable before its upload
 // returns. It returns an error only for a done ctx.
@@ -262,14 +442,45 @@ func (b *Backend) Sync(ctx context.Context) error {
 	return nil
 }
 
-// List is not implemented yet.
-func (b *Backend) List(context.Context, ark.HandleType, func(ark.BlobInfo) error) error {
-	return errNotImplemented
+// List calls fn for each key directly under the namespace of t, passing over
+// a name ark.CheckName refuses.
+func (b *Backend) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobInfo) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("arks3: list: %w", err)
+	}
+	ns := b.namespace(t)
+	for obj := range b.client.ListObjectsIter(ctx, b.bucket, minio.ListObjectsOptions{Prefix: ns}) {
+		if obj.Err != nil {
+			return b.wrap(ctx, "list", ns, obj.Err)
+		}
+		name := strings.TrimPrefix(obj.Key, ns)
+		if ark.CheckName(name) != nil {
+			continue
+		}
+		if err := fn(ark.BlobInfo{Name: name, Size: obj.Size}); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("arks3: list %s: %w", ns, err)
+	}
+	return nil
 }
 
-// Stat is not implemented yet.
-func (b *Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error) {
-	return ark.BlobInfo{}, errNotImplemented
+// Stat returns the name and size of the object under h.
+func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return ark.BlobInfo{}, fmt.Errorf("arks3: stat: %w", err)
+	}
+	key, err := b.key(h)
+	if err != nil {
+		return ark.BlobInfo{}, err
+	}
+	info, err := b.client.StatObject(ctx, b.bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		return ark.BlobInfo{}, b.missing(ctx, "stat", key, err)
+	}
+	return ark.BlobInfo{Name: h.Name, Size: info.Size}, nil
 }
 
 // Close drops the idle connections of the backend. It is safe to call more

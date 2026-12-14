@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arks3"
 )
 
@@ -285,5 +286,48 @@ func TestCredentialLookupIsBounded(t *testing.T) {
 				t.Fatalf("New took %v, %v", d, err)
 			}
 		})
+	}
+}
+
+// TestStatOfAMissingKeyChecksTheBucketOnce serves a HEAD 404 without a body or
+// error code header, as AWS does for a missing key and for a missing bucket.
+func TestStatOfAMissingKeyChecksTheBucketOnce(t *testing.T) {
+	t.Parallel()
+	for _, bucketFound := range []bool{true, false} {
+		var mu sync.Mutex
+		var seen []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			seen = append(seen, r.Method+" "+r.URL.Path)
+			mu.Unlock()
+			if r.URL.Path != "/bucket/" || !bucketFound {
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		cfg := staticConfig()
+		cfg.Endpoint = strings.TrimPrefix(srv.URL, "http://")
+		cfg.Region = "us-east-1"
+		cfg.Prefix = "repo"
+		b, err := arks3.New(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := ark.Handle{Type: ark.KeyFile, Name: "k"}
+		for range 2 {
+			_, err = b.Stat(t.Context(), h)
+			if errors.Is(err, ark.ErrObjectNotFound) != bucketFound ||
+				!bucketFound && !strings.Contains(err.Error(), `"bucket"`) {
+				t.Errorf("bucket found %v: Stat = %v", bucketFound, err)
+			}
+		}
+		want := []string{"HEAD /bucket/repo/keys/k", "HEAD /bucket/", "HEAD /bucket/repo/keys/k"}
+		if !bucketFound {
+			want = append(want, "HEAD /bucket/")
+		}
+		if !slices.Equal(seen, want) {
+			t.Errorf("bucket found %v: requests %q, want %q", bucketFound, seen, want)
+		}
+		_ = b.Close()
+		srv.Close()
 	}
 }
