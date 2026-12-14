@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# release.sh - Tag ark, arkdocker and cmd/ark in lockstep
+# release.sh - Tag ark, arkdocker, arks3 and cmd/ark in lockstep
 # Usage: ./scripts/release.sh [--dry-run] [--push] <X.Y.Z | X.Y.Z-rc.N>
 #
 # Order: tag vX.Y.Z at the tip of main, bump arkdocker's require, tidy, commit, tag
-# arkdocker/vX.Y.Z, then cmd/ark with both requires. Each tidy resolves the previous
-# tag from the remote, so a real run pushes each tag before the next step. main is
+# arkdocker/vX.Y.Z, the same for arks3, then cmd/ark with all three requires. Each tidy
+# resolves the previous tag from the remote, so a real run pushes each tag before the next step. main is
 # protected (pull requests only), so the bump commits sit on a detached HEAD next to
 # main and only the tags reach the remote; main's requires follow in a normal PR.
 # Existing tags are skipped: after a failure, fix the cause and rerun the same command.
@@ -13,6 +13,7 @@ set -Eeuo pipefail
 
 readonly ROOT_MOD=github.com/alexjoedt/ark
 readonly DOCKER_MOD=$ROOT_MOD/arkdocker
+readonly S3_MOD=$ROOT_MOD/arks3
 
 usage() {
     echo "usage: $0 [--dry-run] [--push] <X.Y.Z | X.Y.Z-rc.N>" >&2
@@ -55,7 +56,7 @@ if current=$(go env GOPRIVATE) && [[ -n $current ]]; then
     goprivate+=",$current"
 fi
 
-tags=("v$version" "arkdocker/v$version" "cmd/ark/v$version")
+tags=("v$version" "arkdocker/v$version" "arks3/v$version" "cmd/ark/v$version")
 resume="$0 $version"
 if (( push )); then
     resume="$0 --push $version"
@@ -135,7 +136,10 @@ run git checkout -q --detach
 bump arkdocker "chore(arkdocker): require ark v$version" "$ROOT_MOD"
 tag "arkdocker/v$version" "arkdocker v$version"
 
-bump cmd/ark "chore(cmd/ark): require ark and arkdocker v$version" "$ROOT_MOD" "$DOCKER_MOD"
+bump arks3 "chore(arks3): require ark v$version" "$ROOT_MOD"
+tag "arks3/v$version" "arks3 v$version"
+
+bump cmd/ark "chore(cmd/ark): require ark, arkdocker and arks3 v$version" "$ROOT_MOD" "$DOCKER_MOD" "$S3_MOD"
 tag "cmd/ark/v$version" "cmd/ark v$version"
 
 run git checkout -q main

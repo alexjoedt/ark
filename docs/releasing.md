@@ -1,7 +1,7 @@
 # Releasing
 
-ark ships three modules under one version number: `github.com/alexjoedt/ark` (the library),
-`arkdocker` and `cmd/ark`. A release is three tags, the root one on the tip of `main`, plus the CLI
+ark ships four modules under one version number: `github.com/alexjoedt/ark` (the library),
+`arkdocker`, `arks3` and `cmd/ark`. A release is four tags, the root one on the tip of `main`, plus the CLI
 archives built from the `cmd/ark` tag.
 
 ## Versioning
@@ -26,11 +26,12 @@ For the maintainer:
 
 | Order | Tag | Why here |
 |---|---|---|
-| 1 | `vX.Y.Z` | The library requires nothing from the other two. |
+| 1 | `vX.Y.Z` | The library requires nothing from the other three. |
 | 2 | `arkdocker/vX.Y.Z` | Requires the root at `vX.Y.Z`; its tidy fetches that tag from the remote. |
-| 3 | `cmd/ark/vX.Y.Z` | Requires both. The CLI archives are built from it. |
+| 3 | `arks3/vX.Y.Z` | Requires the root at `vX.Y.Z`, the same way. |
+| 4 | `cmd/ark/vX.Y.Z` | Requires all three. The CLI archives are built from it. |
 
-Every bump is its own commit, so the three tags sit on three different commits. `main` is
+Every bump is its own commit, so the three nested tags sit on three different commits. `main` is
 protected (pull requests and status checks, admins may bypass), so the bump commits never land on
 it: they sit on a detached HEAD, kept alive by the tags. The requires on `main` stay at the
 previous release until a normal PR bumps them (`go mod edit -require` plus `task tidy`), which the
@@ -43,7 +44,7 @@ package must keep `cmd/ark` at the same commit building. `arkdocker` is imported
 which may pick a newer root, so it imports no internal package of the root.
 
 `scripts/release.sh` does all of it: tag the root, detach, bump and tidy `arkdocker` outside the
-workspace, commit, tag, then the same for `cmd/ark`, and return to `main`. Each tidy resolves the
+workspace, commit, tag, then the same for `arks3` and `cmd/ark`, and return to `main`. Each tidy resolves the
 previous tag from the remote, so a real run needs `--push`: it pushes each tag before the next
 step, never `main`. Existing tags are skipped, so after a failure you fix the cause and rerun the
 same command.
@@ -58,7 +59,7 @@ git tag -a vX.Y.Z -m "ark vX.Y.Z" && git push origin vX.Y.Z
 
 The `release` workflow (`.github/workflows/release.yml`) takes it from there. It checks that the tag
 is the tip of `main`, waits for a green Go run on the tagged commit, runs
-`scripts/release.sh --push X.Y.Z` for the two nested tags, then builds and publishes the archives
+`scripts/release.sh --push X.Y.Z` for the three nested tags, then builds and publishes the archives
 from the `cmd/ark` tag. If a step fails, fix the cause and re-run the job: tags that exist are
 skipped.
 
@@ -67,7 +68,7 @@ push run on the commit with every job green lets the release go on, and a re-run
 counts. The push of the release tag starts a Go run of its own, so for the first 3 min a red or
 missing run does not fail the job. After that, when every run has finished red, the job fails naming
 the runs, and when none is listed it says so; a run that is still going or red after 20 min fails it
-too. No tag for `arkdocker` or `cmd/ark` is made then. Fix the cause or re-run the failed Go jobs,
+too. No tag for `arkdocker`, `arks3` or `cmd/ark` is made then. Fix the cause or re-run the failed Go jobs,
 then re-run the `release` job. A failed `gh` call is retried at the next poll.
 
 Majors from 2 on are refused, since the module paths carry no `/vN` suffix.

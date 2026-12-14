@@ -26,7 +26,7 @@ Outside the promise are:
   `--json` and the exit code instead.
 
 The API promise covers the exported API of `ark`, `arkdocker`, `arkfind`, `arkfs`, `arkglob`,
-`arklocal`, `arkmem`, `arkprofile`, `arksftp`, `arktest` and `arkuri`. Packages under `internal/`,
+`arklocal`, `arkmem`, `arkprofile`, `arks3`, `arksftp`, `arktest` and `arkuri`. Packages under `internal/`,
 `cmd/`, `examples/` and `scripts/` aren't importable or aren't part of the library, and aren't
 covered.
 
@@ -92,16 +92,17 @@ archive that `v0.5.0` or a later release exported.
 
 ## Modules
 
-ark ships three modules under one version number:
+ark ships four modules under one version number:
 
 | Module | Holds |
 |---|---|
 | `github.com/alexjoedt/ark` | the library |
 | `github.com/alexjoedt/ark/arkdocker` | Docker volumes |
+| `github.com/alexjoedt/ark/arks3` | S3 object storage |
 | `github.com/alexjoedt/ark/cmd/ark` | the `ark` command |
 
-A release tags all three with the same version. Use the same version of the library and of
-`arkdocker` in one program.
+A release tags all four with the same version. Use the same version of the library and of
+`arkdocker` or `arks3` in one program.
 
 How a release is cut is described in
 [releasing.md](https://github.com/alexjoedt/ark/blob/main/docs/releasing.md) in the repository.
