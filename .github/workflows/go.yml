@@ -48,7 +48,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -eu
-          for dir in . arkdocker cmd/ark; do
+          for dir in . arkdocker arks3 cmd/ark; do
             (cd "$dir" && golangci-lint run)
           done
 
@@ -70,7 +70,7 @@ jobs:
       - name: Check that go.sum holds every required version
         run: |
           set -eu
-          for dir in . arkdocker cmd/ark examples; do
+          for dir in . arkdocker arks3 cmd/ark examples; do
             (cd "$dir" && GOWORK=off go mod download)
           done
           git diff --exit-code -- '*.sum'
@@ -187,6 +187,6 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -eu
-          for dir in . arkdocker cmd/ark examples; do
+          for dir in . arkdocker arks3 cmd/ark examples; do
             go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -C "$dir" ./...
           done
