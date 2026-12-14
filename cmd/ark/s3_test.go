@@ -56,15 +56,29 @@ func TestS3Lifecycle(t *testing.T) {
 		t.Errorf("second init: exit %d, stderr %q, want 1 and not empty", code, stderr)
 	}
 
+	src := t.TempDir()
+	writeTree(t, src, map[string]string{"p.txt": "through a profile", "sub/q.bin": randomBytes(t, 1<<20)})
 	prof := filepath.Join(t.TempDir(), "s3.yaml")
-	if err := os.WriteFile(prof, []byte("repo: "+repo+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(prof, []byte("repo: "+repo+"\nbackup:\n  path: "+src+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runBin(t, bin, "-f", prof, "--json", "snapshots")
-	var list []json.RawMessage
-	if code != 0 || json.Unmarshal([]byte(stdout), &list) != nil || len(list) != 1 {
-		t.Errorf("snapshots through a profile: exit %d, %d snapshots, stderr %q", code, len(list), stderr)
+	code, stdout, stderr := runBin(t, bin, "-f", prof, "--json", "profile", "backup")
+	var snap struct {
+		ID string `json:"id"`
 	}
+	if code != 0 || json.Unmarshal([]byte(stdout), &snap) != nil || snap.ID == "" {
+		t.Fatalf("profile backup: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	code, stdout, stderr = runBin(t, bin, "-r", repo, "--json", "snapshots")
+	var list []json.RawMessage
+	if code != 0 || json.Unmarshal([]byte(stdout), &list) != nil || len(list) != 2 {
+		t.Errorf("snapshots after a profile backup: exit %d, %d snapshots, stderr %q", code, len(list), stderr)
+	}
+	dest := filepath.Join(t.TempDir(), "out")
+	if code, _, stderr := runBin(t, bin, "-f", prof, "restore", snap.ID, dest); code != 0 {
+		t.Fatalf("restore through a profile: exit %d, stderr %q", code, stderr)
+	}
+	compareTrees(t, "profile snapshot "+snap.ID, readTree(t, src), readTree(t, dest))
 }
 
 // TestS3MissingBucket checks that backup names a missing bucket and leaves it
