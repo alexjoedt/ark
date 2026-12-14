@@ -1,9 +1,9 @@
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
-github.com/alexjoedt/ark v1.1.0 h1:HeAL8EJ1C0rM6qMfBdV51O1gpqN62DDPoCJkuevf85w=
-github.com/alexjoedt/ark v1.1.0/go.mod h1:nlZ+ZYJoiHcV1+oiXNOMSbRNzEp2El8UZrQASGlzNU4=
-github.com/alexjoedt/ark/arkdocker v1.1.0 h1:jPkBc4Jkkg99iZqabHGAKb8PIVOHHn3sewwFat82/B8=
-github.com/alexjoedt/ark/arkdocker v1.1.0/go.mod h1:ETIrQgo7gjkPUhnxK3QyBwoqijCK1oBSWXjpYNwZOYM=
+github.com/alexjoedt/ark v1.2.0 h1:x+mttijbLwvozL5Sk1TWaNt3xMmkBo7mNItdvZooWTE=
+github.com/alexjoedt/ark v1.2.0/go.mod h1:nlZ+ZYJoiHcV1+oiXNOMSbRNzEp2El8UZrQASGlzNU4=
+github.com/alexjoedt/ark/arkdocker v1.2.0 h1:Ad+zgl8BQrIM6zQpIIMU5HqrpFtxzgrE2h5yAG0uC1k=
+github.com/alexjoedt/ark/arkdocker v1.2.0/go.mod h1:mVef/lxE5NsWxAOEjGdsWbK7mAhoZlp/YJNJC9QfLS4=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=
