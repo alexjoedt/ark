@@ -36,6 +36,7 @@ const envCLIChild = "ARK_TEST_CLI_CHILD"
 // not a terminal, so no test ever prompts. A CLI child inherits the
 // variables from the test that starts it, which may clear them.
 func TestMain(m *testing.M) {
+	registerSchemes()
 	if os.Getenv(envCLIChild) != "" {
 		os.Exit(run(os.Args))
 	}
