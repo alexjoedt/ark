@@ -22,7 +22,8 @@ retries no backend error. The user decided on 2026-12-14.
   instance role, ECS task role, web identity). An anonymous result is an error.
 - `New` sends no request to the store: it does not check the bucket and never creates it.
   `ark init` creates a missing bucket through `(*arks3.Backend).CreateBucket(ctx)`, which it finds
-  by a type assertion as it finds `Empty`. `AccessDenied` on the existence check counts as found. Any other command
+  by a type assertion as it finds `Empty`. `AccessDenied` on the existence check counts as found when
+  a listing of one key under the prefix succeeds, so a wrong key is reported. Any other command
   reports a missing bucket from its first request.
 - Retries are minio-go's own; the context reaches every call. No retry wrapper, in `arks3` or in
   the root package.

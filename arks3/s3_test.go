@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/alexjoedt/ark/arks3"
 )
@@ -138,9 +139,26 @@ func TestDoneContext(t *testing.T) {
 	}
 }
 
-// bucketServer answers the bucket check with status and every other request
-// with 200, and records the methods it saw.
-func bucketServer(t *testing.T, status int) (arks3.Config, func() []string) {
+// reply is a status and an XML body; a zero status means 200.
+type reply struct {
+	status int
+	body   string
+}
+
+const (
+	emptyListing = `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
+		`<Name>bucket</Name><IsTruncated>false</IsTruncated></ListBucketResult>`
+	signatureError = `<Error><Code>SignatureDoesNotMatch</Code><Message>bad signature</Message></Error>`
+	accessError    = `<Error><Code>AccessDenied</Code><Message>denied</Message></Error>`
+)
+
+func s3Error(code string) string {
+	return "<Error><Code>" + code + "</Code><Message>" + code + "</Message></Error>"
+}
+
+// bucketServer answers each request with the reply for its method and records
+// the requests it saw.
+func bucketServer(t *testing.T, replies map[string]reply) (arks3.Config, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var seen []string
@@ -148,14 +166,18 @@ func bucketServer(t *testing.T, status int) (arks3.Config, func() []string) {
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		mu.Unlock()
-		if r.Method == http.MethodHead {
-			w.WriteHeader(status)
+		rep := replies[r.Method]
+		w.Header().Set("Content-Type", "application/xml")
+		if rep.status != 0 {
+			w.WriteHeader(rep.status)
 		}
+		_, _ = w.Write([]byte(rep.body))
 	}))
 	t.Cleanup(srv.Close)
 	cfg := staticConfig()
 	cfg.Endpoint = strings.TrimPrefix(srv.URL, "http://")
 	cfg.Region = "us-east-1"
+	cfg.Prefix = "repo"
 	return cfg, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -165,19 +187,56 @@ func bucketServer(t *testing.T, status int) (arks3.Config, func() []string) {
 
 func TestCreateBucket(t *testing.T) {
 	t.Parallel()
+	denied := reply{status: http.StatusForbidden}
+	missing := reply{status: http.StatusNotFound}
 	tests := []struct {
-		name   string
-		status int
-		want   []string
+		name    string
+		replies map[string]reply
+		want    []string
+		wantErr string
 	}{
-		{"missing", http.StatusNotFound, []string{"HEAD /bucket/", "PUT /bucket/"}},
-		{"found", http.StatusOK, []string{"HEAD /bucket/"}},
-		{"access denied counts as found", http.StatusForbidden, []string{"HEAD /bucket/"}},
+		{"missing", map[string]reply{"HEAD": missing}, []string{"HEAD /bucket/", "PUT /bucket/"}, ""},
+		{"found", map[string]reply{}, []string{"HEAD /bucket/"}, ""},
+		{
+			"access denied with a listing counts as found",
+			map[string]reply{"HEAD": denied, "GET": {body: emptyListing}},
+			[]string{"HEAD /bucket/", "GET /bucket/"}, "",
+		},
+		{
+			"access denied with a refused listing",
+			map[string]reply{"HEAD": denied, "GET": {status: http.StatusForbidden, body: signatureError}},
+			[]string{"HEAD /bucket/", "GET /bucket/"}, "bad signature",
+		},
+		{
+			"created meanwhile by the owner",
+			map[string]reply{
+				"HEAD": missing,
+				"PUT":  {status: http.StatusConflict, body: s3Error("BucketAlreadyOwnedByYou")},
+			},
+			[]string{"HEAD /bucket/", "PUT /bucket/"},
+			"",
+		},
+		{
+			"created meanwhile on MinIO",
+			map[string]reply{
+				"HEAD": missing, "PUT": {status: http.StatusConflict, body: s3Error("BucketAlreadyExists")},
+				"GET": {body: emptyListing},
+			},
+			[]string{"HEAD /bucket/", "PUT /bucket/", "GET /bucket/"}, "",
+		},
+		{
+			"owned by another account",
+			map[string]reply{
+				"HEAD": missing, "PUT": {status: http.StatusConflict, body: s3Error("BucketAlreadyExists")},
+				"GET": {status: http.StatusForbidden, body: accessError},
+			},
+			[]string{"HEAD /bucket/", "PUT /bucket/", "GET /bucket/"}, "BucketAlreadyExists",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg, seen := bucketServer(t, tc.status)
+			cfg, seen := bucketServer(t, tc.replies)
 			b, err := arks3.New(t.Context(), cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -186,11 +245,44 @@ func TestCreateBucket(t *testing.T) {
 			if got := seen(); len(got) != 0 {
 				t.Fatalf("New sent %v", got)
 			}
-			if err := b.CreateBucket(t.Context()); err != nil {
+			err = b.CreateBucket(t.Context())
+			switch {
+			case tc.wantErr == "" && err != nil:
 				t.Fatal(err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("got %v, want an error naming %s", err, tc.wantErr)
 			}
 			if got := seen(); !slices.Equal(got, tc.want) {
 				t.Fatalf("requests %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCredentialLookupIsBounded checks that an IAM endpoint that never answers,
+// or the default one off EC2, does not stall New.
+func TestCredentialLookupIsBounded(t *testing.T) {
+	const bound = 15 * time.Second
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(hang.Close)
+	for _, tc := range []struct{ name, uri string }{
+		{"hanging endpoint", hang.URL + "/credentials"},
+		{"default endpoint", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			noCredentials(t)
+			t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", tc.uri)
+			cfg := staticConfig()
+			cfg.AccessKeyID, cfg.SecretAccessKey = "", ""
+			start := time.Now()
+			b, err := arks3.New(t.Context(), cfg)
+			if err == nil {
+				_ = b.Close()
+			}
+			if d := time.Since(start); d > bound {
+				t.Fatalf("New took %v, %v", d, err)
 			}
 		})
 	}

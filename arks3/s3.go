@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -150,6 +151,9 @@ func checkSegments(prefix string) error {
 	return nil
 }
 
+// iamTimeout bounds each request of the IAM credential provider.
+const iamTimeout = 5 * time.Second
+
 // resolveCredentials returns the static key pair of cfg, or else the first
 // non-anonymous result of the AWS environment, the shared credentials file and
 // IAM. An anonymous result is an error.
@@ -160,7 +164,9 @@ func resolveCredentials(ctx context.Context, cfg Config, rt http.RoundTripper) (
 	creds := credentials.NewChainCredentials([]credentials.Provider{
 		&credentials.EnvAWS{},
 		&credentials.FileAWSCredentials{},
-		&credentials.IAM{},
+		// The instance metadata endpoint may drop packets off EC2; the timeout
+		// keeps the chain from stalling there.
+		&credentials.IAM{Client: &http.Client{Transport: rt, Timeout: iamTimeout}},
 	})
 	v, err := creds.GetWithContext(&credentials.CredContext{Client: &http.Client{Transport: rt}, Context: ctx})
 	// The chain drops the errors of its providers, so a context that ended
@@ -180,12 +186,16 @@ func resolveCredentials(ctx context.Context, cfg Config, rt http.RoundTripper) (
 
 // CreateBucket creates the bucket when it is missing, in the configured
 // region, and returns nil when it exists. A key that may not check the bucket
-// gets AccessDenied, which counts as found: such a key usually may not create
-// one either. ark init calls it; no other call creates a bucket.
+// gets AccessDenied, which counts as found once the key may list the prefix:
+// such a key usually may not create a bucket either. ark init calls it; no
+// other call creates a bucket.
 func (b *Backend) CreateBucket(ctx context.Context) error {
 	found, err := b.client.BucketExists(ctx, b.bucket)
 	if err != nil && minio.ToErrorResponse(err).Code == minio.AccessDenied {
-		return nil
+		// A HEAD answer has no body, so a wrong key gets the same 403 as a
+		// restricted one; a listing names the cause.
+		err = b.listOne(ctx)
+		found = err == nil
 	}
 	if err != nil {
 		return fmt.Errorf("arks3: check bucket %q: %w", b.bucket, err)
@@ -193,10 +203,35 @@ func (b *Backend) CreateBucket(ctx context.Context) error {
 	if found {
 		return nil
 	}
-	if err := b.client.MakeBucket(ctx, b.bucket, minio.MakeBucketOptions{Region: b.region}); err != nil {
-		return fmt.Errorf("arks3: create bucket %q: %w", b.bucket, err)
+	err = b.client.MakeBucket(ctx, b.bucket, minio.MakeBucketOptions{Region: b.region})
+	if err == nil {
+		return nil
 	}
-	return nil
+	// Another creator may have won the race since the check.
+	switch minio.ToErrorResponse(err).Code {
+	case minio.BucketAlreadyOwnedByYou:
+		return nil
+	case minio.BucketAlreadyExists:
+		// MinIO answers its owner so too; on AWS the bucket is another
+		// account's, and the listing fails.
+		if b.listOne(ctx) == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("arks3: create bucket %q: %w", b.bucket, err)
+}
+
+// listOne lists at most one key under the prefix, which needs the permission
+// List needs.
+func (b *Backend) listOne(ctx context.Context) error {
+	prefix := b.prefix
+	if prefix != "" {
+		prefix += "/"
+	}
+	for obj := range b.client.ListObjectsIter(ctx, b.bucket, minio.ListObjectsOptions{Prefix: prefix, MaxKeys: 1}) {
+		return obj.Err
+	}
+	return ctx.Err()
 }
 
 // Put is not implemented yet.
