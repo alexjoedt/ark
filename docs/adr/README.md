@@ -78,3 +78,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0061 | [A missing object is no missing snapshot](0061-a-missing-object-is-no-missing-snapshot.md) | accepted | 2026-12-13 |
 | 0062 | [Close stops the calls in progress](0062-close-stops-the-calls-in-progress.md) | accepted | 2026-12-13 |
 | 0063 | [arks3 takes AWS credentials and creates a bucket only on init](0063-arks3-takes-aws-credentials-and-creates-a-bucket-only-on-init.md) | accepted | 2026-12-14 |
+| 0064 | [arks3 buffers an object and uploads it with one PUT](0064-arks3-buffers-an-object-and-uploads-it-with-one-put.md) | accepted | 2026-12-14 |
