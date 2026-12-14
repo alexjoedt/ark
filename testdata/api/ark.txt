@@ -118,6 +118,7 @@ func StoredString(string) string
 func UnixMode(os.FileMode) uint32
 func ValidateBackupOptions(...BackupOption) error
 func ValidateLabels(map[string]string) error
+func WithBackupDryRun() BackupOption
 func WithBackupProgress(ProgressFunc) BackupOption
 func WithBackupScan() BackupOption
 func WithCheckReadPacks() CheckOption

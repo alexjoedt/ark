@@ -147,6 +147,7 @@ type backupOptions struct {
 	timeSet  bool
 	progress ProgressFunc
 	scan     bool
+	dryRun   bool
 }
 
 // checkTime refuses a WithTime that is the zero time, lies in the future or
@@ -245,6 +246,17 @@ func WithBackupProgress(fn ProgressFunc) BackupOption {
 // stored is cancelled; neither changes the backup, so totals are best effort.
 func WithBackupScan() BackupOption {
 	return func(o *backupOptions) { o.scan = true }
+}
+
+// WithBackupDryRun runs the backup and stores nothing but its lock, as
+// restic's backup --dry-run does. It reads, chunks, compresses and seals the
+// source against the parent and the index as a backup does and returns the
+// Snapshot that backup would store, with an empty ID: its Stats say what the
+// backup would add, ChunksNew, NewChunksRawSize and StoredSize. It takes the
+// shared lock with read access, as the dry runs of Forget and Prune do, so it
+// runs beside backups and on a repository this build may not write to.
+func WithBackupDryRun() BackupOption {
+	return func(o *backupOptions) { o.dryRun = true }
 }
 
 // restoreOptions collects the RestoreOption values of one Restore call.

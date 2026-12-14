@@ -50,6 +50,8 @@ func NewSnapshot(s *ark.Snapshot) Snapshot {
 type Backup struct {
 	Snapshot
 	Warnings []string `json:"warnings"`
+	// DryRun is set by backup --dry-run, whose snapshot has an empty ID.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // NewBackup maps the snapshot a backup returned.
@@ -58,7 +60,7 @@ func NewBackup(s *ark.Snapshot) Backup {
 	for _, err := range s.Warnings {
 		w = append(w, err.Error())
 	}
-	return Backup{Snapshot: NewSnapshot(s), Warnings: w}
+	return Backup{Snapshot: NewSnapshot(s), Warnings: w, DryRun: s.ID == ""}
 }
 
 func orEmpty(s []string) []string {
@@ -138,10 +140,14 @@ func BackupRows(snap *ark.Snapshot) []Row {
 	if len(notes) > 0 {
 		files += "  (" + strings.Join(notes, ", ") + ")"
 	}
+	id, added := ShortID(snap.ID), "new"
+	if snap.ID == "" {
+		id, added = "none, dry run", "would add"
+	}
 	return []Row{
-		R("snapshot", "%s", ShortID(snap.ID)),
+		R("snapshot", "%s", id),
 		R("files", "%s", files),
 		R("size", "%s", Bytes(st.TotalSize)),
-		R("new", "%s, stored as %s", Bytes(st.NewChunksRawSize), Bytes(st.StoredSize)),
+		R(added, "%s, stored as %s", Bytes(st.NewChunksRawSize), Bytes(st.StoredSize)),
 	}
 }

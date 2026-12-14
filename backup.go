@@ -361,7 +361,10 @@ func (r *Repository) runBackup(
 
 	m.Stats = storedStats(stats)
 
-	if err := r.saveManifest(ctx, m); err != nil {
+	if opts.dryRun {
+		m.ID = ""
+		m.CreatedAt, m.Writer = m.CreatedAt.UTC(), writer
+	} else if err := r.saveManifest(ctx, m); err != nil {
 		return nil, nil, err
 	}
 	opts.progress(ProgressEvent{

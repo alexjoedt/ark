@@ -83,9 +83,23 @@ moved target. A symlink whose target does not exist fails with an error that say
 | `--exclude PATTERN`, `-e` | leave out paths that match PATTERN; repeatable |
 | `--exclude-file FILE` | read exclude patterns from FILE; repeatable; `-` names a file called `-`, not stdin |
 | `--exclude-cloud-files` | leave out files that exist only in the cloud |
+| `--dry-run`, `-n` | show what the backup would add, store nothing; see [Dry run](#dry-run) |
 
 The parent is the newest snapshot of the same [series](../series.md): the same source type, source
 name, and host. `--parent` overrides it.
+
+### Dry run
+
+`--dry-run` runs the backup as a real one does and stores nothing but its lock, as restic's
+`backup --dry-run` does. It reads every changed file, chunks, compresses, and encrypts it, and
+looks it up against the parent and the index, so it takes about as long as the backup.
+
+- The summary shows `none, dry run` for the snapshot and `would add` for the data new after
+  deduplication. Nothing goes to stdout. `--verbose` lists every path as a backup does.
+- `--json` prints the [backup object](json.md#ark-backup) with an empty `id` and `"dry_run": true`.
+- Warnings and exit 7 are those of the backup.
+- It takes the shared lock, so it runs beside other backups.
+- The hooks of a profile don't run.
 
 ### Backdated snapshots
 

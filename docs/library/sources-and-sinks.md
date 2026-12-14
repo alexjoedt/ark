@@ -120,6 +120,7 @@ _, err = repo.Restore(ctx, snap.ID, ark.NewStreamSink(os.Stdout))
 | `ark.WithTime` | the time of the snapshot instead of now |
 | `ark.WithBackupScan` | count files and bytes in a second walk while the backup runs, so progress events carry totals |
 | `ark.WithBackupProgress` | a progress function for this call |
+| `ark.WithBackupDryRun` | run the backup and store nothing but the lock; the returned snapshot has an empty ID and its stats say what the backup would add |
 
 ## Write your own source
 

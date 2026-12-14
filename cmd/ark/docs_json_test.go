@@ -311,6 +311,7 @@ func TestJSONReferenceMatchesOutput(t *testing.T) {
 		unprovoked["Snapshot: stats.warnings"] = "root reads every file, so nothing is left out"
 	}
 	second := id(one("ark backup", backupCode, "-r", repo, "backup", src))
+	one("ark backup", backupCode, "-r", repo, "backup", "--dry-run", src)
 
 	one("ark snapshots", 0, "-r", repo, "snapshots")
 	one("ark inspect", 0, "-r", repo, "inspect", second)
