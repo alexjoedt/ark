@@ -243,7 +243,7 @@ func TestDecodeRejects(t *testing.T) {
 		{
 			"unknown repo scheme",
 			"repo: ftp://host/srv/ark\n",
-			`line 1: repo: arkuri: unsupported scheme "ftp", write /path, local:///path or sftp://[user@]host[:port]/path`,
+			`line 1: repo: arkuri: unsupported scheme "ftp", write /path, local:///path or sftp://[user@]host[:port]/path, or start with s3:`,
 		},
 		{
 			"keep count not a number",

@@ -155,6 +155,7 @@ func TestOpenRejects(t *testing.T) {
 		want string
 	}{
 		{"unknown scheme", "s3://bucket/prefix", `unsupported scheme "s3"`},
+		{"unregistered s3", "s3:https://host/bucket/prefix", `unsupported scheme "s3"`},
 		{"password in uri", "sftp://ark:hunter2@host/srv/ark", arksftp.EnvPassword},
 		{"empty location", "", "empty repository location"},
 		{"local with host", "local://host/srv/ark", "takes no host"},
