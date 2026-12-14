@@ -158,32 +158,51 @@ const iamTimeout = 5 * time.Second
 
 // resolveCredentials returns the static key pair of cfg, or else the first
 // non-anonymous result of the AWS environment, the shared credentials file and
-// IAM. An anonymous result is an error.
+// IAM. An anonymous result is an error, at open and at every later refresh.
 func resolveCredentials(ctx context.Context, cfg Config, rt http.RoundTripper) (*credentials.Credentials, error) {
 	if cfg.AccessKeyID != "" {
 		return credentials.NewStaticV4(cfg.AccessKeyID, cfg.SecretAccessKey, cfg.SessionToken), nil
 	}
-	creds := credentials.NewChainCredentials([]credentials.Provider{
+	creds := credentials.New(signedChain{&credentials.Chain{Providers: []credentials.Provider{
 		&credentials.EnvAWS{},
 		&credentials.FileAWSCredentials{},
 		// The instance metadata endpoint may drop packets off EC2; the timeout
 		// keeps the chain from stalling there.
 		&credentials.IAM{Client: &http.Client{Transport: rt, Timeout: iamTimeout}},
-	})
-	v, err := creds.GetWithContext(&credentials.CredContext{Client: &http.Client{Transport: rt}, Context: ctx})
+	}}})
+	_, err := creds.GetWithContext(&credentials.CredContext{Client: &http.Client{Transport: rt}, Context: ctx})
 	// The chain drops the errors of its providers, so a context that ended
 	// during an IAM request looks like no credentials at all.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("arks3: credentials: %w", ctxErr)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("arks3: credentials: %w", err)
-	}
-	if v.SignerType == credentials.SignatureAnonymous {
-		return nil, errors.New("arks3: no credentials found: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, " +
-			"an AWS credentials file or an IAM role; anonymous access is not supported")
+		return nil, err
 	}
 	return creds, nil
+}
+
+var errNoCredentials = errors.New("arks3: no credentials found: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, " +
+	"an AWS credentials file or an IAM role; anonymous access is not supported")
+
+// signedChain refuses the anonymous value the minio-go chain falls back to
+// when every provider fails. minio-go refreshes expired credentials through
+// it and would otherwise send the following requests unsigned.
+type signedChain struct{ *credentials.Chain }
+
+func (c signedChain) RetrieveWithCredContext(cc *credentials.CredContext) (credentials.Value, error) {
+	return refuseAnonymous(c.Chain.RetrieveWithCredContext(cc))
+}
+
+func (c signedChain) Retrieve() (credentials.Value, error) {
+	return refuseAnonymous(c.Chain.Retrieve())
+}
+
+func refuseAnonymous(v credentials.Value, err error) (credentials.Value, error) {
+	if err == nil && v.SignerType == credentials.SignatureAnonymous {
+		return credentials.Value{}, errNoCredentials
+	}
+	return v, err
 }
 
 // CreateBucket creates the bucket when it is missing, in the configured

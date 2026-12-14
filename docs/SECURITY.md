@@ -203,6 +203,8 @@ every key, size, and byte range read, with its time. The secret key stays with t
   don't vouch for fails the call before a request is sent: `TestHTTPSRefusesAnUntrustedCertificate`.
 - `arks3` never sends an anonymous request: without a key pair from the environment, the AWS
   credentials file, or IAM, opening the repository fails: `TestNewRefusesAnonymousCredentials`.
+  When expired credentials find no replacement, the next call fails instead of going out
+  unsigned: `TestSignedChainRefusesAnAnonymousRefresh`.
 - No command takes a password as a flag, so it never lands in argv; the inputs are `ARK_PASSWORD`,
   `--password-file` or `ARK_PASSWORD_FILE`, `--password-command` or `ARK_PASSWORD_COMMAND`, a
   profile's `password-file` or `password-env`, and the prompt; `ark key passwd` takes the new one

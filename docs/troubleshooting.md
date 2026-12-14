@@ -82,7 +82,8 @@ describes where ark takes the credentials and the region from.
 ark found no key pair in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, in the AWS credentials
 file, or from IAM, and it never sends anonymous requests. Set the two variables, or check that
 `AWS_PROFILE` names a profile of `~/.aws/credentials`. A cron job or a systemd unit doesn't see the
-variables of your shell: give it an `--env-file`.
+variables of your shell: give it an `--env-file`. In the middle of a run, the error means that
+expired IAM credentials found no replacement, usually because the metadata endpoint didn't answer.
 
 A key that the store doesn't know, or a wrong secret, fails later, at the first request, with the
 store's message, such as `The request signature we calculated does not match the signature you
