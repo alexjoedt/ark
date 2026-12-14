@@ -3,6 +3,7 @@ package arks3_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -157,8 +158,8 @@ func s3Error(code string) string {
 	return "<Error><Code>" + code + "</Code><Message>" + code + "</Message></Error>"
 }
 
-// bucketServer answers each request with the reply for its method and records
-// the requests it saw.
+// bucketServer answers each request with the reply for its method and path,
+// else for its method, and records the requests it saw.
 func bucketServer(t *testing.T, replies map[string]reply) (arks3.Config, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
@@ -167,7 +168,10 @@ func bucketServer(t *testing.T, replies map[string]reply) (arks3.Config, func() 
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		mu.Unlock()
-		rep := replies[r.Method]
+		rep, ok := replies[r.Method+" "+r.URL.Path]
+		if !ok {
+			rep = replies[r.Method]
+		}
 		w.Header().Set("Content-Type", "application/xml")
 		if rep.status != 0 {
 			w.WriteHeader(rep.status)
@@ -329,5 +333,59 @@ func TestStatOfAMissingKeyChecksTheBucketOnce(t *testing.T) {
 		}
 		_ = b.Close()
 		srv.Close()
+	}
+}
+
+// TestMissingKeyWithADeniedBucketCheck serves a key that may list the prefix
+// but not check the bucket, as a policy with an s3:prefix condition does.
+func TestMissingKeyWithADeniedBucketCheck(t *testing.T) {
+	t.Parallel()
+	cfg, seen := bucketServer(t, map[string]reply{
+		"HEAD /bucket/": {status: http.StatusForbidden},
+		"HEAD":          {status: http.StatusNotFound},
+		"GET":           {body: emptyListing},
+	})
+	b, err := arks3.New(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	h := ark.Handle{Type: ark.KeyFile, Name: "k"}
+	if _, err := b.Stat(t.Context(), h); !errors.Is(err, ark.ErrObjectNotFound) {
+		t.Fatalf("Stat = %v, want ErrObjectNotFound", err)
+	}
+	if ok, err := b.Exists(t.Context(), h); ok || err != nil {
+		t.Fatalf("Exists = %v, %v", ok, err)
+	}
+	want := []string{"HEAD /bucket/repo/keys/k", "HEAD /bucket/", "GET /bucket/", "HEAD /bucket/repo/keys/k"}
+	if got := seen(); !slices.Equal(got, want) {
+		t.Fatalf("requests %q, want %q", got, want)
+	}
+}
+
+// TestGetRangeCutShort serves a 206 whose body ends before its Content-Length,
+// as a dropped connection does; that is no range past the end.
+func TestGetRangeCutShort(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "8")
+		w.Header().Set("Content-Range", "bytes 0-7/16")
+		w.Header().Set("Last-Modified", "Mon, 14 Dec 2026 10:00:00 GMT")
+		w.Header().Set("ETag", `"e"`)
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("abcd"))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := staticConfig()
+	cfg.Endpoint = strings.TrimPrefix(srv.URL, "http://")
+	cfg.Region = "us-east-1"
+	b, err := arks3.New(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	_, err = b.GetRange(t.Context(), ark.Handle{Type: ark.DataPackFile, Name: "p"}, 0, 8)
+	if err == nil || errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("GetRange = %v, want an error that is not io.ErrUnexpectedEOF", err)
 	}
 }

@@ -192,13 +192,7 @@ func resolveCredentials(ctx context.Context, cfg Config, rt http.RoundTripper) (
 // such a key usually may not create a bucket either. ark init calls it; no
 // other call creates a bucket.
 func (b *Backend) CreateBucket(ctx context.Context) error {
-	found, err := b.client.BucketExists(ctx, b.bucket)
-	if err != nil && minio.ToErrorResponse(err).Code == minio.AccessDenied {
-		// A HEAD answer has no body, so a wrong key gets the same 403 as a
-		// restricted one; a listing names the cause.
-		err = b.listOne(ctx)
-		found = err == nil
-	}
+	found, err := b.bucketExists(ctx)
 	if err != nil {
 		return fmt.Errorf("arks3: check bucket %q: %w", b.bucket, err)
 	}
@@ -221,6 +215,19 @@ func (b *Backend) CreateBucket(ctx context.Context) error {
 		}
 	}
 	return fmt.Errorf("arks3: create bucket %q: %w", b.bucket, err)
+}
+
+// bucketExists reports whether the bucket exists. AccessDenied counts as found
+// once the key may list the prefix.
+func (b *Backend) bucketExists(ctx context.Context) (bool, error) {
+	found, err := b.client.BucketExists(ctx, b.bucket)
+	if err != nil && minio.ToErrorResponse(err).Code == minio.AccessDenied {
+		// A HEAD answer has no body, so a wrong key gets the same 403 as a
+		// restricted one; a listing names the cause.
+		err = b.listOne(ctx)
+		found = err == nil
+	}
+	return found, err
 }
 
 // listOne lists at most one key under the prefix, which needs the permission
@@ -293,7 +300,7 @@ func (b *Backend) missing(ctx context.Context, op, key string, err error) error 
 		return b.wrap(ctx, op, key, err)
 	}
 	if !b.bucketFound.Load() {
-		found, bErr := b.client.BucketExists(ctx, b.bucket)
+		found, bErr := b.bucketExists(ctx)
 		switch {
 		case bErr != nil:
 			return b.wrap(ctx, op, key, bErr)
@@ -399,7 +406,12 @@ func (b *Backend) GetRange(ctx context.Context, h ark.Handle, offset, length int
 		return nil, fmt.Errorf("arks3: get range %s: store sent %d bytes for a range of %d", key, info.Size, length)
 	}
 	buf := make([]byte, length)
-	if _, err := io.ReadFull(rc, buf); err != nil {
+	if n, err := io.ReadFull(rc, buf); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			// The store promised length bytes, so a short body is a cut
+			// connection, not a range past the end.
+			err = fmt.Errorf("body ended after %d of %d bytes", n, length)
+		}
 		return nil, b.wrap(ctx, "get range", key, err)
 	}
 	return buf, nil
