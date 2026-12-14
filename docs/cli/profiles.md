@@ -30,6 +30,26 @@ forget:
 
 A profile never holds the password itself, only where to find it.
 
+### A profile for an S3 bucket
+
+The `repo` key takes an `s3:` location like `--repo` does:
+
+```yaml
+# ~/.config/ark/profiles/web.yaml
+repo: s3:https://s3.example.com/backups/web1
+password-file: ~/.config/ark/web.pw
+backup:
+  path: /srv/www
+```
+
+A profile holds no AWS key either. ark takes it from the environment, the AWS credentials file, or
+IAM, as [S3 options](index.md#s3-options) describes. For a scheduled job, put the variables into
+an env file that only you can read and pass it with `--env-file`:
+
+```bash
+ark --env-file ~/.config/ark/web.env profile backup web
+```
+
 ## Use a profile
 
 ```bash
@@ -305,7 +325,8 @@ A hook is a shell command that runs around `backup` or `forget`. Each section ta
   `ARK_PASSWORD_FILE`, `ARK_PASSWORD_COMMAND`, or `-P $ARK_PROFILE` of a profile with
   `password-file`, which carry no secret. The SFTP password and key passphrase have no file or
   command form: such a hook reaches an `sftp://` repository through ssh-agent (`SSH_AUTH_SOCK`
-  stays) or a key without a passphrase.
+  stays) or a key without a passphrase. The AWS variables stay, so a hook that runs `ark` reaches
+  an `s3:` repository.
 - The hooks of `backup` and `forget` don't run with `--dry-run`.
 - A backup that stored its snapshot with warnings (exit 7) is a success for the hooks: `run-after`
   runs. When a hook fails as well, the command exits 1.

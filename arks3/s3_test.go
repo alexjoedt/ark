@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -387,5 +388,83 @@ func TestGetRangeCutShort(t *testing.T) {
 	_, err = b.GetRange(t.Context(), ark.Handle{Type: ark.DataPackFile, Name: "p"}, 0, 8)
 	if err == nil || errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("GetRange = %v, want an error that is not io.ErrUnexpectedEOF", err)
+	}
+}
+
+// TestHTTPSRefusesAnUntrustedCertificate serves TLS with a certificate no
+// system root signs: the call fails before a request reaches the store.
+func TestHTTPSRefusesAnUntrustedCertificate(t *testing.T) {
+	t.Parallel()
+	var reached sync.Mutex
+	hits := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Lock()
+		hits++
+		reached.Unlock()
+	}))
+	srv.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	srv.StartTLS()
+	defer srv.Close()
+	cfg := staticConfig()
+	cfg.Endpoint = strings.TrimPrefix(srv.URL, "https://")
+	cfg.Insecure = false
+	cfg.Region = "us-east-1"
+	b, err := arks3.New(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err = b.Stat(ctx, ark.Handle{Type: ark.KeyFile, Name: "k"})
+	if err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("Stat = %v, want a certificate error", err)
+	}
+	reached.Lock()
+	defer reached.Unlock()
+	if hits != 0 {
+		t.Fatalf("%d requests reached the store", hits)
+	}
+}
+
+// TestPlainHTTPSendsTheKeyIDButNeverTheSecret opens an s3:http:// location and
+// records what crosses the wire: the access key ID and the session token do,
+// the secret key does not, since every request is signed with it.
+func TestPlainHTTPSendsTheKeyIDButNeverTheSecret(t *testing.T) {
+	noCredentials(t)
+	const keyID, secret, token = "arkkeyid", "arksecretvalue", "arksessiontoken"
+	t.Setenv("AWS_ACCESS_KEY_ID", keyID)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+	t.Setenv("AWS_SESSION_TOKEN", token)
+	t.Setenv("AWS_REGION", "us-east-1")
+	var mu sync.Mutex
+	var wire []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		wire = append(wire, r.URL.String(), string(body))
+		for name, values := range r.Header {
+			wire = append(wire, name+": "+strings.Join(values, ","))
+		}
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	b, err := arks3.Open(t.Context(), "s3:"+srv.URL+"/bucket/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	h := ark.Handle{Type: ark.KeyFile, Name: "k"}
+	if err := b.Put(t.Context(), h, strings.NewReader("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	all := strings.Join(wire, "\n")
+	if !strings.Contains(all, "Credential="+keyID+"/") || !strings.Contains(all, token) {
+		t.Errorf("no request carried the access key ID and the session token:\n%s", all)
+	}
+	if strings.Contains(all, secret) {
+		t.Errorf("the secret key crossed the wire:\n%s", all)
 	}
 }

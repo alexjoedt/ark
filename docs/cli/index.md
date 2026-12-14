@@ -44,6 +44,8 @@ password. `ark docker volumes` opens a repository only when one is configured.
 | `sftp://host/srv/ark` | a directory over SFTP; user and port from `~/.ssh/config` or the defaults |
 | `sftp://user@host/srv/ark` | the same as `user` |
 | `sftp://user@host:2222/srv/ark` | user and port in the URI |
+| `s3:https://host/bucket/prefix` | the keys under `prefix` in an S3 bucket, over HTTPS; see [S3 options](#s3-options) |
+| `s3:http://host:9000/bucket` | the root of an S3 bucket, over plain HTTP |
 
 - The path after the host is absolute on the server. `sftp://host/srv/ark` is `/srv/ark`, not a
   path below the login directory.
@@ -56,6 +58,37 @@ password. `ark docker volumes` opens a repository only when one is configured.
   parameter given twice and a query with a `;` exit 2 as well.
 - A colon before the first `/` makes a location remote. A local path that contains a colon needs
   a slash in front of it: `./host:path` or `/srv/a:b`.
+
+### S3 options
+
+An `s3:` location is `s3:https://host[:port]/bucket[/prefix]`, or `s3:http://` for plain HTTP.
+`ark init` creates a missing bucket; every other command fails on one.
+
+- The prefix is taken literally. One trailing `/` is dropped; an empty segment, as in `a//b`, and
+  a segment that starts with a dot, such as `..`, exit 2.
+- An `s3:` location takes no user, password, query, or fragment, and `s3://host/bucket` and
+  `s3:host/bucket` exit 2.
+- `s3:http://` sends every request in plain text. Use it only on a network you trust, such as a
+  store on the same host.
+
+Credentials come from the first of these that holds a key pair:
+
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with an optional `AWS_SESSION_TOKEN`
+2. the AWS shared credentials file, `~/.aws/credentials` or `AWS_SHARED_CREDENTIALS_FILE`, under
+   the profile `AWS_PROFILE` or `default`
+3. IAM: an EC2 instance role, an ECS task role, or a web identity token
+
+Without credentials, a command exits 1; ark never sends anonymous requests. The region comes from
+`AWS_REGION`, then `AWS_DEFAULT_REGION`; with neither, ark asks the store. `ark init` creates a
+missing bucket in that region, or in `us-east-1` when none is set.
+
+```bash
+export AWS_ACCESS_KEY_ID=backup-web1
+export AWS_SECRET_ACCESS_KEY=...
+ark init -r s3:https://s3.example.com/backups/web1
+```
+
+[S3](../library/backends.md#s3) lists the tested stores and what the backend leaves out.
 
 ### SFTP options
 
@@ -210,6 +243,9 @@ minutes after `--lock-wait`.
 | `ARK_NEW_PASSWORD` | the new password for `ark key passwd` |
 | `ARK_SFTP_PASSWORD` | the SSH password of an `sftp://` repository |
 | `ARK_SFTP_KEY_PASSPHRASE` | the passphrase of an encrypted SSH key file |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | the key pair of an `s3:` repository; see [S3 options](#s3-options) |
+| `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE` | the AWS credentials file and the profile in it |
+| `AWS_REGION`, `AWS_DEFAULT_REGION` | the region of an `s3:` repository's bucket |
 | `DOCKER_HOST` | the Docker daemon of `ark docker`, as `--docker-host` |
 | `XDG_CONFIG_HOME` | the base of the profile directory; else `~/.config` |
 | `TZ` | the time zone `ark forget` counts days, weeks, months, and years in |

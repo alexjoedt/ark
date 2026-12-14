@@ -83,6 +83,8 @@ out of the program that runs every day.
 `Init` writes into a directory that holds other files, and only fails for one that holds a
 repository. At setup, call `Empty` on the backend first and stop when it returns false, as
 `ark init` does. `arksftp.Backend.Empty` reports true for a missing or empty directory.
+`arks3.Backend.Empty` reports true for a prefix that holds no object, and returns an error for a
+missing bucket; `arks3.Backend.CreateBucket` creates it.
 `arklocal.Backend.Empty` reports true for an empty directory, and returns an error when the path
 no longer names the directory `New` opened, for example after the volume was unmounted. A backend
 wrapped by `ark.Instrument` forwards the call, or returns an error wrapping
@@ -317,8 +319,9 @@ no matter how large the snapshot is.
 | **Backends** | |
 | [`arklocal`](https://pkg.go.dev/github.com/alexjoedt/ark/arklocal) | a local directory |
 | [`arksftp`](https://pkg.go.dev/github.com/alexjoedt/ark/arksftp) | a directory over SFTP |
+| [`arks3`](https://pkg.go.dev/github.com/alexjoedt/ark/arks3) | a bucket over the S3 protocol, in its own module |
 | [`arkmem`](https://pkg.go.dev/github.com/alexjoedt/ark/arkmem) | memory, for tests |
-| [`arkuri`](https://pkg.go.dev/github.com/alexjoedt/ark/arkuri) | opens one of the above from a string |
+| [`arkuri`](https://pkg.go.dev/github.com/alexjoedt/ark/arkuri) | opens one of the above from a string; `s3:` once registered |
 | **Sources and sinks** | |
 | [`arkfs`](https://pkg.go.dev/github.com/alexjoedt/ark/arkfs) | a local directory, with hardlinks, xattrs, and excludes |
 | [`arkdocker`](https://pkg.go.dev/github.com/alexjoedt/ark/arkdocker) | a Docker volume, and an `Engine` that stops and restarts the containers that use it |

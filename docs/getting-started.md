@@ -45,6 +45,15 @@ where the repository is. The examples on this page use an environment variable:
 export ARK_REPOSITORY=/srv/ark                  # or sftp://backup@nas/srv/ark
 ```
 
+For a bucket on an S3 store, name it with `s3:` and give ark an access key through the AWS
+variables:
+
+```bash
+export ARK_REPOSITORY=s3:https://s3.example.com/backups/ark
+export AWS_ACCESS_KEY_ID=backup-ark
+export AWS_SECRET_ACCESS_KEY=...
+```
+
 Every repository is encrypted with a password. On a terminal, ark asks for it. That gets tedious
 quickly, so put the password into a file that only you can read and point ark at it:
 
@@ -70,7 +79,8 @@ ark init
 repository initialized at /srv/ark
 ```
 
-`ark init` fails if the directory exists and isn't empty, so it never overwrites anything.
+`ark init` fails if the directory exists and isn't empty, so it never overwrites anything. For an
+S3 repository, it creates a missing bucket and fails if the prefix holds any object.
 
 ## Back up a directory
 

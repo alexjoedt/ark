@@ -2,7 +2,7 @@
 
 A backend is where a repository lives. It stores opaque, encrypted objects and knows nothing about
 snapshots or files. This page shows the backends that come with ark and how to write one for
-storage that ark doesn't cover, such as S3 or the API of a NAS.
+storage that ark doesn't cover, such as the API of a NAS.
 
 ## Built-in backends
 
@@ -17,6 +17,8 @@ b, err := arklocal.New("/srv/ark")
 
 b, err := arksftp.New(ctx, arksftp.Config{Host: "nas", User: "backup", Path: "/srv/ark"})
 
+b, err := arks3.New(ctx, arks3.Config{Endpoint: "s3.example.com", Bucket: "backups", Prefix: "ark"})
+
 b := arkmem.New()
 ```
 
@@ -24,6 +26,7 @@ b := arkmem.New()
 |---|---|---|
 | `arklocal` | an existing local directory | writes through a temporary file and a rename, so no reader sees a partial object |
 | `arksftp` | a directory over SFTP | checks the host key against `known_hosts` by default |
+| `arks3` | a bucket over the S3 protocol | its own module, `github.com/alexjoedt/ark/arks3`; see [S3](#s3) |
 | `arkmem` | memory | for tests; its objects are gone on `Close` |
 
 ## Open a backend from a string
@@ -39,6 +42,15 @@ b, err := arkuri.Open(ctx, "sftp://backup@nas/srv/ark") // or "/srv/ark", "local
   server.
 - Options that aren't secret are query parameters: `known_hosts`, `identity`, and `insecure`.
 - The scp form `sftp:host:/path` is rejected.
+
+`arkuri` sits in the core module and doesn't know `arks3`. Register the `s3` scheme once, before
+the first `arkuri.Open`, and `s3:` locations open as they do in the CLI:
+
+```go
+arkuri.Register("s3", arkuri.Scheme{Check: arks3.CheckLocation, Open: arks3.Open})
+
+b, err := arkuri.Open(ctx, "s3:https://s3.example.com/backups/ark")
+```
 
 [Locations](../cli/index.md#locations) lists the forms.
 
@@ -89,6 +101,89 @@ a row with a ping unanswered and nothing else arriving from the server. A ping t
 the connection is gone closes it at once. Every call fails from then on with an error that says
 the connection is lost and why. `Close` then returns no error. `arksftp` does not reconnect: call
 `arksftp.New` again.
+
+## S3
+
+`arks3` stores a repository in a bucket of any store that speaks the S3 protocol, through the
+minio-go client. It lives in its own module, so the core module doesn't pull in the S3 client:
+
+```bash
+go get github.com/alexjoedt/ark/arks3
+```
+
+`arks3.New` takes an `arks3.Config`:
+
+| Field | Meaning |
+|---|---|
+| `Endpoint` | host and optional port of the store, without a scheme, such as `s3.example.com` or `127.0.0.1:9000` |
+| `Bucket` | the bucket that holds the repository |
+| `Prefix` | the key prefix of the repository inside the bucket, such as `ark` or `hosts/web1`; empty puts it at the bucket root |
+| `Region` | the region of the bucket; empty lets the client ask the store |
+| `Insecure` | plain HTTP instead of HTTPS |
+| `AccessKeyID`, `SecretAccessKey`, `SessionToken` | a static key pair; empty takes the credential chain below |
+
+The repository's objects sit under `<prefix>/<namespace>/<name>`, such as `ark/keys/<name>`.
+A prefix segment that is empty, starts with a dot, or holds a `\` is refused.
+
+`arks3.New` resolves the credentials and sends no request, so a missing bucket shows up at the first
+call. `CreateBucket` on the returned `*arks3.Backend` creates it, in `Region` or else `us-east-1`,
+and does nothing when it exists. `ark init` calls it; no other call creates a bucket.
+
+`Put` reads the whole object into memory and uploads it with one request that carries its length
+and checksum. The store commits all of it or nothing, so `arks3` leaves no partial object and
+doesn't implement `ark.Leftovers`. Failed requests are retried by minio-go.
+
+### S3 credentials
+
+Credentials never go into a location. With no static key pair in `arks3.Config`, `arks3` takes the
+first of these that holds one:
+
+1. the environment: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with an optional
+   `AWS_SESSION_TOKEN`
+2. the AWS shared credentials file, `~/.aws/credentials` or `AWS_SHARED_CREDENTIALS_FILE`, under the
+   profile `AWS_PROFILE` or `default`
+3. IAM: an EC2 instance role, an ECS task role, or a web identity token
+
+Anonymous access is refused: without credentials, `arks3.New` and `arks3.Open` fail.
+
+### S3 region and bucket lookup
+
+`arks3.Open` takes the region from `AWS_REGION`, then `AWS_DEFAULT_REGION`. With neither set, the
+client asks the store for the bucket's region. A region set to the wrong value fails every request
+on a store that checks it, such as AWS S3.
+
+The client addresses the bucket in the host name, `backups.s3.amazonaws.com`, for AWS S3, Google
+Cloud Storage, and Aliyun OSS, and in the path, `s3.example.com/backups`, for every other host and
+for a bucket name with a dot over HTTPS. There's no setting to change this.
+
+### S3 consistency
+
+The lock protocol of ark relies on the store listing an object as soon as its upload returned. A
+store that shows a new object in a listing only later, an eventually consistent store, isn't
+supported: two processes can then both take an exclusive lock. AWS S3 and the tested stores below
+list a new object at once.
+
+### Tested S3 stores
+
+CI runs the backend conformance suite and the CLI tests against these stores on every push:
+
+| Store | Version |
+|---|---|
+| Silo (`pgsty/silo`) | `RELEASE.2026-12-07T07-00-00Z` |
+| RustFS (`rustfs/rustfs`) | `1.0.7` |
+
+Other stores that speak the S3 protocol, AWS S3 included, aren't tested. A store that lists a new
+object at once and answers ranged reads as S3 does works the same way.
+
+These are out of scope for `arks3`:
+
+- Other cloud APIs: Google Cloud Storage, Azure Blob Storage, and Backblaze B2 are reached through
+  their S3 endpoint, where they have one, not through their own API.
+- Object lock, append-only mode, versioning, storage classes, and Glacier restore: `arks3` sets no
+  option for any of them. A bucket that has versioning on keeps the old versions of what ark
+  deletes, and they cost space until a lifecycle rule removes them.
+- A local cache of the index and the trees to save requests.
+- Eventually consistent stores, see [S3 consistency](#s3-consistency).
 
 ## Write your own backend
 
@@ -230,7 +325,7 @@ type Leftovers interface {
 `arklocal` and `arksftp` implement it, and `arksftp` also removes the empty `.ark-tmp-`
 directories a cut-off directory creation leaves. `ark.Instrument` passes both calls through, and
 does nothing for a backend without them. A backend
-that writes in one step, such as an object store, leaves nothing behind and doesn't implement it.
+that writes in one step, such as `arks3`, leaves nothing behind and doesn't implement it.
 
 ### Test it
 

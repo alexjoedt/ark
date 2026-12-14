@@ -39,12 +39,19 @@ In scope are three attackers, alone or together:
 - A passive reader of the backend: reads every object, listing, name and size, as often as they like.
 - An active writer on the backend: modifies, truncates, swaps, moves, deletes and puts back old
   objects, and copies objects in from another repository, also one opened with the same password.
-- A network attacker between the client and an sftp server.
+- A network attacker between the client and an sftp server or an S3 store.
 
 The guarantees hold for a repository created with a password. Data sent over sftp is already
 sealed, so a network attacker on that path gains no more than an attacker on the backend: with the
 host key verified, a passive reader of the traffic; with `insecure=1`, or as the server, an active
 writer, every accepted risk included.
+
+For an `s3:` repository, the backend is the bucket. Whoever holds the bucket, which is the store's
+operator, its administrators, and every access key with a policy on the bucket or the prefix, is
+the passive reader with read access and the active writer with write access. The same holds for a
+network attacker on `s3:http://`, and on `s3:https://` for one with a certificate the client
+trusts. The store also sees what ark asks of it: the access key ID, the client's address, and
+every key, size, and byte range read, with its time. The secret key stays with the client.
 
 ## Format
 
@@ -189,6 +196,13 @@ writer, every accepted risk included.
 - `insecure=1` accepts any host key and logs a warning once: `TestHostKeysInsecureWarnsOnce`.
 - A password never travels in a URI: arkuri rejects `user:pass@` with an error naming
   `ARK_SFTP_PASSWORD`, and no parse error echoes the URI: `TestOpenRejects`, `TestOpenNeverEchoesAPassword`.
+- An `s3:` location takes no credential: `arks3.CheckLocation`, which checks `--repo` and a
+  profile's `repo` alike, refuses a user or password, and its error doesn't echo the location:
+  `TestParseLocation`.
+- `s3:https://` checks the store's certificate against the system's roots, and a certificate they
+  don't vouch for fails the call before a request is sent: `TestHTTPSRefusesAnUntrustedCertificate`.
+- `arks3` never sends an anonymous request: without a key pair from the environment, the AWS
+  credentials file, or IAM, opening the repository fails: `TestNewRefusesAnonymousCredentials`.
 - No command takes a password as a flag, so it never lands in argv; the inputs are `ARK_PASSWORD`,
   `--password-file` or `ARK_PASSWORD_FILE`, `--password-command` or `ARK_PASSWORD_COMMAND`, a
   profile's `password-file` or `password-env`, and the prompt; `ark key passwd` takes the new one
@@ -259,6 +273,11 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - Lock names carry the millisecond they were created: `TestLockNamesCarryTheirTime`.
 - `ARK_PASSWORD` and `ARK_NEW_PASSWORD` are visible to every process of the same user;
   `--password-file` and `--new-password-file` are the safer inputs: `TestNoPasswordFlag`.
+- `s3:http://` talks plain HTTP to any host, as the location says, with no extra switch. A
+  listener on the path sees the access key ID, the bucket, every key and size, and the sealed
+  bodies, and can answer as the store. The secret key itself never crosses the wire, since each
+  request is only signed with it, and a session token travels in plain text:
+  `TestPlainHTTPSendsTheKeyIDButNeverTheSecret`.
 
 ## Out of scope
 
@@ -273,7 +292,10 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
 - Repositories created with `NoPassword` or `--insecure-no-password`: the master key is stored
   unprotected, so anyone who reads the backend can read and forge them.
 - Metadata the storage host keeps on its own, such as modification times: they show when each pack
-  and index object was written, and with it when backups ran and how long they took.
+  and index object was written, and with it when backups ran and how long they took. An S3 store
+  also keeps request logs and, with versioning on, the old versions of what ark deleted.
+- What an access key may do on the store: ark uses the key it finds and doesn't check its policy.
+  A key that may delete can remove the repository; ark sets no object lock.
 
 ## Supported versions
 

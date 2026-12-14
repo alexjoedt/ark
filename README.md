@@ -7,8 +7,8 @@
 
 # ark
 
-Deduplicated, compressed and encrypted backups of directories and Docker volumes in a local or SFTP
-repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
+Deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP or
+S3 repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
 
 **Documentation: <https://alexjoedt.github.io/ark/>**
 
@@ -26,6 +26,8 @@ an API export. Content is split with FastCDC, stored once, compressed with zstd 
   and the conformance suites in `arktest`.
 - `github.com/alexjoedt/ark/arkdocker` adds Docker volumes, in its own module so the Docker SDK stays
   out of the core.
+- `github.com/alexjoedt/ark/arks3` is the S3 backend, in its own module so the S3 client stays out
+  of the core.
 - `github.com/alexjoedt/ark/cmd/ark` is the `ark` binary, a restic-style CLI.
 
 ## Install
@@ -54,7 +56,7 @@ go get github.com/alexjoedt/ark
 CLI:
 
 ```bash
-export ARK_REPOSITORY=/srv/ark        # or sftp://backup@nas/srv/ark
+export ARK_REPOSITORY=/srv/ark        # or sftp://backup@nas/srv/ark, s3:https://host/bucket/ark
 export ARK_PASSWORD_FILE=/etc/ark/password
 
 ark init
