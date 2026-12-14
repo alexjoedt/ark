@@ -93,6 +93,10 @@ func TestRegisterPanics(t *testing.T) {
 		s      Scheme
 	}{
 		{"empty name", "", Scheme{check, open}},
+		{"slash", "./data", Scheme{check, open}},
+		{"colon", "a:b", Scheme{check, open}},
+		{"leading digit", "3s", Scheme{check, open}},
+		{"space", "s 3", Scheme{check, open}},
 		{"local", SchemeLocal, Scheme{check, open}},
 		{"sftp", SchemeSFTP, Scheme{check, open}},
 		{"no check", "nocheck", Scheme{Open: open}},

@@ -72,13 +72,14 @@ var (
 )
 
 // Register makes the locations that start with name and a colon open through
-// s. It panics on an empty name, a nil Check or Open, a name registered
-// before, and the built-in names local and sftp. Call it before the first
+// s. It panics on a name that is not a URI scheme (a letter, then letters,
+// digits, +, - or .), a nil Check or Open, a name registered before, and the
+// built-in names local and sftp. Call it before the first
 // [Open], [Check] or [LocalPath], typically from main.
 func Register(name string, s Scheme) {
 	switch {
-	case name == "":
-		panic("arkuri: Register with an empty scheme name")
+	case !validScheme(name):
+		panic("arkuri: Register with the invalid scheme name " + strconv.Quote(name))
 	case name == SchemeLocal || name == SchemeSFTP:
 		panic("arkuri: Register of the built-in scheme " + name)
 	case s.Check == nil || s.Open == nil:
@@ -90,6 +91,20 @@ func Register(name string, s Scheme) {
 		panic("arkuri: Register called twice for scheme " + name)
 	}
 	registry[name] = s
+}
+
+// validScheme reports whether name is a URI scheme per RFC 3986: a letter,
+// then letters, digits, +, - or .; so it holds no colon or slash.
+func validScheme(name string) bool {
+	for i, c := range name {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		case i > 0 && ('0' <= c && c <= '9' || c == '+' || c == '-' || c == '.'):
+		default:
+			return false
+		}
+	}
+	return name != ""
 }
 
 // registered returns the scheme s starts with, if it is registered.

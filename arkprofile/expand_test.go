@@ -14,15 +14,10 @@ import (
 )
 
 // TestMain registers a stand-in for arks3, which lives in another module: it
-// accepts s3:https:// locations and opens nothing.
+// accepts every s3: location and opens nothing.
 func TestMain(m *testing.M) {
 	arkuri.Register("s3", arkuri.Scheme{
-		Check: func(location string) error {
-			if !strings.HasPrefix(location, "s3:https://") {
-				return errors.New("not an s3:https:// location")
-			}
-			return nil
-		},
+		Check: func(string) error { return nil },
 		Open: func(context.Context, string) (ark.Backend, error) {
 			return nil, errors.New("the test s3 scheme opens nothing")
 		},
@@ -153,6 +148,18 @@ func TestDecodeExpandsAndResolves(t *testing.T) {
 			"repo: s3:https://host/bucket/prefix\n",
 			func(p *arkprofile.Profile) any { return p.Repo },
 			"s3:https://host/bucket/prefix",
+		},
+		{
+			"repo of a registered scheme without slashes untouched",
+			"repo: s3:bucket/prefix\n",
+			func(p *arkprofile.Profile) any { return p.Repo },
+			"s3:bucket/prefix",
+		},
+		{
+			"repo local URI untouched",
+			"repo: local:///srv/ark\n",
+			func(p *arkprofile.Profile) any { return p.Repo },
+			"local:///srv/ark",
 		},
 		{
 			"repo path resolves",
