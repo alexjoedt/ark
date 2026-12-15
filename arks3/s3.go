@@ -163,13 +163,14 @@ func resolveCredentials(ctx context.Context, cfg Config, rt http.RoundTripper) (
 	if cfg.AccessKeyID != "" {
 		return credentials.NewStaticV4(cfg.AccessKeyID, cfg.SecretAccessKey, cfg.SessionToken), nil
 	}
-	creds := credentials.New(signedChain{&credentials.Chain{Providers: []credentials.Provider{
+	chain := &credentials.Chain{Providers: []credentials.Provider{
 		&credentials.EnvAWS{},
 		&credentials.FileAWSCredentials{},
 		// The instance metadata endpoint may drop packets off EC2; the timeout
 		// keeps the chain from stalling there.
 		&credentials.IAM{Client: &http.Client{Transport: rt, Timeout: iamTimeout}},
-	}}})
+	}}
+	creds := credentials.New(&signedChain{Chain: chain, pause: refreshPause})
 	_, err := creds.GetWithContext(&credentials.CredContext{Client: &http.Client{Transport: rt}, Context: ctx})
 	// The chain drops the errors of its providers, so a context that ended
 	// during an IAM request looks like no credentials at all.
@@ -185,24 +186,62 @@ func resolveCredentials(ctx context.Context, cfg Config, rt http.RoundTripper) (
 var errNoCredentials = errors.New("arks3: no credentials found: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, " +
 	"an AWS credentials file or an IAM role; anonymous access is not supported")
 
+// refreshAttempts is how often a refresh asks the chain before it fails, and
+// refreshPause the wait between two of them.
+const (
+	refreshAttempts = 3
+	refreshPause    = 500 * time.Millisecond
+)
+
+var errRefresh = fmt.Errorf(
+	"arks3: credentials refresh failed: no provider gave credentials in %d tries", refreshAttempts)
+
 // signedChain refuses the anonymous value the minio-go chain falls back to
 // when every provider fails. minio-go refreshes expired credentials through
 // it and would otherwise send the following requests unsigned.
-type signedChain struct{ *credentials.Chain }
-
-func (c signedChain) RetrieveWithCredContext(cc *credentials.CredContext) (credentials.Value, error) {
-	return refuseAnonymous(c.Chain.RetrieveWithCredContext(cc))
+type signedChain struct {
+	*credentials.Chain
+	pause time.Duration
+	// found records that the chain gave credentials once, so a later
+	// anonymous value is a failed refresh. minio-go calls the chain under its
+	// own lock.
+	found bool
 }
 
-func (c signedChain) Retrieve() (credentials.Value, error) {
-	return refuseAnonymous(c.Chain.Retrieve())
+func (c *signedChain) RetrieveWithCredContext(cc *credentials.CredContext) (credentials.Value, error) {
+	return c.retrieve(func() (credentials.Value, error) { return c.Chain.RetrieveWithCredContext(cc) })
 }
 
-func refuseAnonymous(v credentials.Value, err error) (credentials.Value, error) {
-	if err == nil && v.SignerType == credentials.SignatureAnonymous {
-		return credentials.Value{}, errNoCredentials
+func (c *signedChain) Retrieve() (credentials.Value, error) {
+	return c.retrieve(c.Chain.Retrieve)
+}
+
+// retrieve asks the chain once at open and up to refreshAttempts times at a
+// refresh: the chain drops the errors of its providers, so one failed
+// metadata or STS request looks anonymous, and minio-go does not retry the
+// request that needed the credentials.
+func (c *signedChain) retrieve(get func() (credentials.Value, error)) (credentials.Value, error) {
+	attempts := 1
+	if c.found {
+		attempts = refreshAttempts
 	}
-	return v, err
+	for i := range attempts {
+		if i > 0 {
+			time.Sleep(c.pause)
+		}
+		v, err := get()
+		if err != nil {
+			return v, err
+		}
+		if v.SignerType != credentials.SignatureAnonymous {
+			c.found = true
+			return v, nil
+		}
+	}
+	if c.found {
+		return credentials.Value{}, errRefresh
+	}
+	return credentials.Value{}, errNoCredentials
 }
 
 // CreateBucket creates the bucket when it is missing, in the configured
