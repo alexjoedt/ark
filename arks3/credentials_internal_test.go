@@ -28,7 +28,7 @@ func (p *flakyProvider) Retrieve() (credentials.Value, error) {
 
 func (p *flakyProvider) IsExpired() bool { return true }
 
-func TestSignedChainRefresh(t *testing.T) {
+func TestSignedChainRefusesAnAnonymousRefresh(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
