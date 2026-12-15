@@ -1,0 +1,24 @@
+func (*Backend) Close() error
+func (*Backend) CreateBucket(context.Context) error
+func (*Backend) Delete(context.Context, ark.Handle) error
+func (*Backend) Empty(context.Context) (bool, error)
+func (*Backend) Exists(context.Context, ark.Handle) (bool, error)
+func (*Backend) Get(context.Context, ark.Handle) (io.ReadCloser, error)
+func (*Backend) GetRange(context.Context, ark.Handle, int64, int64) ([]byte, error)
+func (*Backend) List(context.Context, ark.HandleType, func(ark.BlobInfo) error) error
+func (*Backend) Put(context.Context, ark.Handle, io.Reader) error
+func (*Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error)
+func (*Backend) Sync(context.Context) error
+func CheckLocation(string) error
+func New(context.Context, Config) (*Backend, error)
+func Open(context.Context, string) (ark.Backend, error)
+type Backend struct
+type Config struct
+type Config struct, AccessKeyID string
+type Config struct, Bucket string
+type Config struct, Endpoint string
+type Config struct, Insecure bool
+type Config struct, Prefix string
+type Config struct, Region string
+type Config struct, SecretAccessKey string
+type Config struct, SessionToken string

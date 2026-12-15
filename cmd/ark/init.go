@@ -23,7 +23,8 @@ func initCommand() *cli.Command {
 
    Writes the repository config and a key file sealed with the password,
    asked twice at a prompt. Fails if the repository directory, local or
-   over sftp, exists and is not empty.
+   over sftp, or the s3 prefix exists and is not empty; creates a missing
+   s3 bucket.
    Chunker sizes are stored in the repository and cannot be changed later.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "chunk-min", Usage: "minimum chunk `SIZE`", Value: "256KiB"},
@@ -57,7 +58,17 @@ func initCommand() *cli.Command {
 			}
 			defer b.Close()
 
-			// arklocal and arksftp both have Empty; init never writes into a
+			// arks3 creates a missing bucket here and nowhere else, so Empty
+			// below lists an existing one.
+			if c, ok := b.(interface {
+				CreateBucket(ctx context.Context) error
+			}); ok {
+				if err := c.CreateBucket(ctx); err != nil {
+					return fmt.Errorf("create repository %s: %w", uri, err)
+				}
+			}
+
+			// arklocal, arksftp and arks3 have Empty; init never writes into a
 			// directory that holds anything. ErrUnsupported means the backend
 			// cannot tell, as without the method.
 			if e, ok := b.(interface {

@@ -41,7 +41,8 @@ import (
 // to dir, the profile's directory, so the profile means the same from any
 // working directory. An empty dir leaves relative paths alone. repo, tagged
 // `ark:"location"`, fails where [arkuri.Check] does and resolves the same way
-// unless it is a URI (holds "://"). concurrency, tagged `ark:"positive"`,
+// only when it is a plain local path, not a URI or a registered scheme's
+// location. concurrency, tagged `ark:"positive"`,
 // fails below 1 when written.
 func Decode(r io.Reader, v any, dir string) error {
 	rv := reflect.ValueOf(v)
@@ -135,7 +136,7 @@ func decodeStruct(n *yaml.Node, v reflect.Value, path, dir string) error {
 					return fieldErrorf(val.Line, p, "%v", err)
 				}
 			}
-			if f.path || f.location && !strings.Contains(f.v.String(), "://") {
+			if f.path || f.location && plainPath(f.v.String()) {
 				if err := resolvePaths(f.v, dir); err != nil {
 					return fieldErrorf(val.Line, p, "%v", err)
 				}
@@ -518,6 +519,13 @@ func validVar(s string) bool {
 }
 
 // resolvePaths resolves the string or list of strings v holds.
+// plainPath reports whether the location s is a local path written without a
+// URI, the one form that resolves against the profile's directory.
+func plainPath(s string) bool {
+	_, local := arkuri.LocalPath(s)
+	return local && !strings.Contains(s, "://")
+}
+
 func resolvePaths(v reflect.Value, dir string) error {
 	if v.Kind() == reflect.Slice {
 		for i := range v.Len() {

@@ -3,5 +3,9 @@ const SchemeSFTP = "sftp"
 func Check(string) error
 func LocalPath(string) (string, bool)
 func Open(context.Context, string, ...Option) (ark.Backend, error)
+func Register(string, Scheme)
 type Option func(*config)
+type Scheme struct
+type Scheme struct, Check func(location string) error
+type Scheme struct, Open func(ctx context.Context, location string) (ark.Backend, error)
 var ErrInvalidLocation = errors.New("arkuri: invalid repository location")

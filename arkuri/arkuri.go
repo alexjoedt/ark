@@ -1,15 +1,21 @@
 // Package arkuri opens an [ark.Backend] from a single configuration string.
 //
-// It is a plain scheme switch, not a registry: it imports every backend it
-// supports, so importing arkuri is what pulls those backends into a binary.
-// Callers who construct backends directly do not need this package.
+// It knows local directories and sftp itself, so importing arkuri pulls
+// [arklocal] and [arksftp] into a binary. Any other scheme reaches it through
+// [Register], which a program calls once before it opens a location, so a
+// backend in another module, such as arks3, needs no import here. Callers who
+// construct backends directly do not need this package.
 //
-// Supported forms:
+// Built-in forms:
 //
 //	/srv/ark                            a local directory
 //	local:///srv/ark                    the same, written as a URI
 //	sftp://host/srv/ark                 over SFTP
 //	sftp://user@host:2222/srv/ark       over SFTP with user and port
+//
+// A location that starts with a registered scheme name and a colon, such as
+// s3:https://host/bucket once "s3" is registered, goes whole to that scheme's
+// [Scheme] functions.
 //
 // A colon before the first slash makes a location remote, so the scp form
 // host:path is rejected; a local path with a colon writes it after a slash,
@@ -25,10 +31,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arklocal"
@@ -46,6 +54,70 @@ const (
 	SchemeLocal = "local"
 	SchemeSFTP  = "sftp"
 )
+
+// Scheme opens the locations of one registered scheme. Both functions get the
+// whole location, scheme name included.
+type Scheme struct {
+	// Check returns an error for a location Open cannot use, without opening
+	// anything. Its error must not echo the location, which may carry a
+	// secret.
+	Check func(location string) error
+	// Open returns the backend for a location Check accepts.
+	Open func(ctx context.Context, location string) (ark.Backend, error)
+}
+
+var (
+	registryMu sync.RWMutex
+	registry   = map[string]Scheme{}
+)
+
+// Register makes the locations that start with name and a colon open through
+// s. It panics on a name that is not a URI scheme (a letter, then letters,
+// digits, +, - or .), a nil Check or Open, a name registered before, and the
+// built-in names local and sftp. Call it before the first
+// [Open], [Check] or [LocalPath], typically from main.
+func Register(name string, s Scheme) {
+	switch {
+	case !validScheme(name):
+		panic("arkuri: Register with the invalid scheme name " + strconv.Quote(name))
+	case name == SchemeLocal || name == SchemeSFTP:
+		panic("arkuri: Register of the built-in scheme " + name)
+	case s.Check == nil || s.Open == nil:
+		panic("arkuri: Register of scheme " + name + " without Check or Open")
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if _, dup := registry[name]; dup {
+		panic("arkuri: Register called twice for scheme " + name)
+	}
+	registry[name] = s
+}
+
+// validScheme reports whether name is a URI scheme per RFC 3986: a letter,
+// then letters, digits, +, - or .; so it holds no colon or slash.
+func validScheme(name string) bool {
+	for i, c := range name {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		case i > 0 && ('0' <= c && c <= '9' || c == '+' || c == '-' || c == '.'):
+		default:
+			return false
+		}
+	}
+	return name != ""
+}
+
+// registered returns the scheme s starts with, if it is registered.
+func registered(s string) (string, Scheme, bool) {
+	name, _, ok := strings.Cut(s, ":")
+	if !ok {
+		return "", Scheme{}, false
+	}
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	sch, ok := registry[name]
+	return name, sch, ok
+}
 
 // Option configures Open. No option exists yet; the parameter is there so one
 // can be added without breaking a caller.
@@ -65,6 +137,9 @@ func Open(ctx context.Context, s string, opts ...Option) (ark.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
+	if loc.scheme != nil {
+		return loc.scheme.Open(ctx, s)
+	}
 	if loc.sftp != nil {
 		return arksftp.New(ctx, *loc.sftp)
 	}
@@ -75,7 +150,7 @@ func Open(ctx context.Context, s string, opts ...Option) (ark.Backend, error) {
 // location, and false for any other scheme or an invalid s.
 func LocalPath(s string) (string, bool) {
 	loc, err := resolve(s)
-	if err != nil || loc.sftp != nil {
+	if err != nil || loc.sftp != nil || loc.scheme != nil {
 		return "", false
 	}
 	return loc.dir, true
@@ -83,7 +158,8 @@ func LocalPath(s string) (string, bool) {
 
 // Check returns the error Open gives for a location it cannot use, such as
 // the scp form host:path or an unknown query parameter, without opening
-// anything. Every such error matches [ErrInvalidLocation]. It is the error
+// anything. Every such error matches [ErrInvalidLocation], including the
+// error of a registered scheme's Check. It is the error
 // Open gives for the location's form, not for a backend that fails to open:
 // an unreachable host or an unreadable directory is found only by Open.
 func Check(s string) error {
@@ -91,15 +167,22 @@ func Check(s string) error {
 	return err
 }
 
-// location is a parsed repository location: a local directory, or an sftp
-// configuration when sftp is set.
+// location is a parsed repository location: a local directory, an sftp
+// configuration when sftp is set, or a registered scheme when scheme is set.
 type location struct {
-	dir  string
-	sftp *arksftp.Config
+	dir    string
+	sftp   *arksftp.Config
+	scheme *Scheme
 }
 
 // resolve parses s into the backend it names without touching it.
 func resolve(s string) (location, error) {
+	if _, sch, ok := registered(s); ok {
+		if err := sch.Check(s); err != nil {
+			return location{}, &invalidError{err}
+		}
+		return location{scheme: &sch}, nil
+	}
 	scheme, u, err := parse(s)
 	if err != nil {
 		return location{}, err
@@ -277,5 +360,12 @@ func unsupportedScheme(scheme string) error {
 
 // supportedForms names the accepted spellings, for error messages.
 func supportedForms() string {
-	return "write /path, local:///path or sftp://[user@]host[:port]/path"
+	forms := "write /path, local:///path or sftp://[user@]host[:port]/path"
+	registryMu.RLock()
+	names := slices.Sorted(maps.Keys(registry))
+	registryMu.RUnlock()
+	if len(names) > 0 {
+		forms += ", or start with " + strings.Join(names, ":, ") + ":"
+	}
+	return forms
 }

@@ -37,7 +37,8 @@ local path that contains a colon needs a slash in front of it, such as `./backup
 ### `repository path ... exists and is not empty`
 
 `ark init` only creates a repository in an empty or missing directory. If a repository is already
-there, you don't need to initialize it again.
+there, you don't need to initialize it again. For an `s3:` repository, the message reads
+`repository ... exists and is not empty`: the prefix already holds an object.
 
 ### `unsupported repository format`
 
@@ -70,6 +71,45 @@ The password opened a key file, but the `config` object isn't the one the reposi
 with. The message says what ark saw: the config was changed or is damaged, it doesn't decode and
 may be cut short, or the key file belongs to another repository. Put `config` back from a copy of
 the repository. ark never rewrites it, so any copy made since `ark init` is right.
+
+## S3 repositories
+
+These are the usual reasons an `s3:` repository doesn't open. [S3 options](cli/index.md#s3-options)
+describes where ark takes the credentials and the region from.
+
+### `no credentials found`
+
+ark found no key pair in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, in the AWS credentials
+file, or from IAM, and it never sends anonymous requests. Set the two variables, or check that
+`AWS_PROFILE` names a profile of `~/.aws/credentials`. A cron job or a systemd unit doesn't see the
+variables of your shell: give it an `--env-file`. In the middle of a run, the error means that
+expired IAM credentials found no replacement, usually because the metadata endpoint didn't answer.
+
+A key that the store doesn't know, or a wrong secret, fails later, at the first request, with the
+store's message, such as `The request signature we calculated does not match the signature you
+provided`.
+
+### `the region is wrong`
+
+The full message is `The authorization header is malformed; the region is wrong; expecting
+'eu-central-1'`, or similar, with the region the store wants. `AWS_REGION` or `AWS_DEFAULT_REGION`
+names another region than the bucket's. Set the region the message names, or unset both variables
+so that ark asks the store.
+
+A store that answers only requests with the bucket in the host name, `backups.s3.example.com`, can
+refuse the request even with the right region, often with a message that the bucket doesn't exist.
+ark puts the bucket into the path for every host except AWS S3, Google Cloud Storage, and Aliyun
+OSS, and has no setting for it. Turn on path-style requests on the store, or reach it through an
+endpoint that takes them.
+
+### `The specified bucket does not exist`
+
+The bucket in the location doesn't exist on that store. Check the bucket name, the host, and the
+port in the location. Only `ark init` creates a missing bucket. Every other command fails, so a
+mistyped location never fills a new bucket.
+
+An existing bucket without a repository under the prefix fails with
+[`repository is not initialized`](#repository-is-not-initialized) instead.
 
 ## Passwords
 

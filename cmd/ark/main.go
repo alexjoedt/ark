@@ -22,6 +22,7 @@ import (
 
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/arks3"
 	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/config"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
@@ -30,7 +31,14 @@ import (
 )
 
 func main() {
+	registerSchemes()
 	os.Exit(run(os.Args))
+}
+
+// registerSchemes adds the location schemes of the backends outside arkuri.
+// It runs once per process: arkuri panics on a second registration.
+func registerSchemes() {
+	arkuri.Register("s3", arkuri.Scheme{Check: arks3.CheckLocation, Open: arks3.Open})
 }
 
 // quitSignals stop a run as Ctrl-C does and, sent a second time, end the

@@ -21,6 +21,7 @@ tasks:
       - go fmt {{.PKGS}}
       - go mod tidy
       - cd arkdocker && go mod tidy
+      - cd arks3 && go mod tidy
       - cd cmd/ark && go mod tidy
       - cd examples && go mod tidy
       - go work sync
@@ -35,12 +36,13 @@ tasks:
     cmds:
       - golangci-lint run
       - cd arkdocker && golangci-lint run
+      - cd arks3 && golangci-lint run
       - cd cmd/ark && golangci-lint run
 
   vuln:
     desc: govulncheck over every module, fails on reachable findings (same command as the CI step)
     cmds:
-      - for dir in . arkdocker cmd/ark examples; do go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -C "$dir" ./... || exit 1; done
+      - for dir in . arkdocker arks3 cmd/ark examples; do go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -C "$dir" ./... || exit 1; done
 
   modules:
     desc: Build and tidy-check the root module outside go.work, as CI does

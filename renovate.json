@@ -2,6 +2,16 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
   "postUpdateOptions": ["gomodTidy"],
+  "customManagers": [
+    {
+      "description": "The Silo and RustFS image tags in the Go workflow.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/go\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\n\\s+\\w+: (?<currentValue>\\S+)"
+      ]
+    }
+  ],
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "automerge": true

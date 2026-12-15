@@ -1,6 +1,7 @@
 package arkprofile_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,7 +10,20 @@ import (
 
 	"github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/arkuri"
 )
+
+// TestMain registers a stand-in for arks3, which lives in another module: it
+// accepts every s3: location and opens nothing.
+func TestMain(m *testing.M) {
+	arkuri.Register("s3", arkuri.Scheme{
+		Check: func(string) error { return nil },
+		Open: func(context.Context, string) (ark.Backend, error) {
+			return nil, errors.New("the test s3 scheme opens nothing")
+		},
+	})
+	os.Exit(m.Run())
+}
 
 func TestDecodeExpandsAndResolves(t *testing.T) {
 	t.Setenv("BACKUP_ROOT", "/data")
@@ -128,6 +142,24 @@ func TestDecodeExpandsAndResolves(t *testing.T) {
 			"repo: sftp://nas/rel/path\n",
 			func(p *arkprofile.Profile) any { return p.Repo },
 			"sftp://nas/rel/path",
+		},
+		{
+			"repo of a registered scheme untouched",
+			"repo: s3:https://host/bucket/prefix\n",
+			func(p *arkprofile.Profile) any { return p.Repo },
+			"s3:https://host/bucket/prefix",
+		},
+		{
+			"repo of a registered scheme without slashes untouched",
+			"repo: s3:bucket/prefix\n",
+			func(p *arkprofile.Profile) any { return p.Repo },
+			"s3:bucket/prefix",
+		},
+		{
+			"repo local URI untouched",
+			"repo: local:///srv/ark\n",
+			func(p *arkprofile.Profile) any { return p.Repo },
+			"local:///srv/ark",
 		},
 		{
 			"repo path resolves",

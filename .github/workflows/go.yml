@@ -9,6 +9,11 @@ on:
 
 jobs:
   build:
+    env:
+      # renovate: datasource=docker depName=pgsty/silo versioning=regex:^RELEASE\.(?<major>\d+)-(?<minor>\d+)-(?<patch>\d+)T(?<build>\d+)-\d+-\d+Z$
+      ARK_SILO_TAG: RELEASE.2026-12-07T07-00-00Z
+      # renovate: datasource=docker depName=rustfs/rustfs
+      ARK_RUSTFS_TAG: 1.0.7
     # The source and sink suite covers hardlinks and xattrs, where linux and
     # darwin differ, so both run it.
     strategy:
@@ -48,7 +53,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -eu
-          for dir in . arkdocker cmd/ark; do
+          for dir in . arkdocker arks3 cmd/ark; do
             (cd "$dir" && golangci-lint run)
           done
 
@@ -70,7 +75,7 @@ jobs:
       - name: Check that go.sum holds every required version
         run: |
           set -eu
-          for dir in . arkdocker cmd/ark examples; do
+          for dir in . arkdocker arks3 cmd/ark examples; do
             (cd "$dir" && GOWORK=off go mod download)
           done
           git diff --exit-code -- '*.sum'
@@ -101,6 +106,32 @@ jobs:
             exit 1
           fi
           echo "ARK_SFTP_TEST_URI=sftp://ark@127.0.0.1:2222/repo?identity=$dir/id_ed25519&known_hosts=$dir/known_hosts" >> "$GITHUB_ENV"
+
+      # The arks3 conformance run needs a real store, and the two it must pass
+      # are Silo and RustFS. Each runs as a container on its own host port; the
+      # test factory creates the bucket. A passing health path says nothing of
+      # the data path, so the arks3 steps below are the real readiness check.
+      - name: Start Silo and RustFS
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          docker run -d --name ark-silo -p 127.0.0.1:19000:9000 \
+            -e MINIO_ROOT_USER=arktestkey -e MINIO_ROOT_PASSWORD=arktestsecret \
+            "pgsty/silo:$ARK_SILO_TAG" server /data
+          docker run -d --name ark-rustfs -p 127.0.0.1:19001:9000 \
+            -e RUSTFS_ACCESS_KEY=arktestkey -e RUSTFS_SECRET_KEY=arktestsecret \
+            "rustfs/rustfs:$ARK_RUSTFS_TAG"
+          wait_for() {
+            for _ in $(seq 60); do
+              if curl -fsS -o /dev/null "$2"; then return 0; fi
+              sleep 1
+            done
+            docker logs "$1"
+            echo "$1 did not come up" >&2
+            return 1
+          }
+          wait_for ark-silo http://127.0.0.1:19000/minio/health/ready
+          wait_for ark-rustfs http://127.0.0.1:19001/health/ready
 
       # The arkdocker tests run against the runner's daemon and skip where
       # there is none, which keeps the macOS leg green. Pulling the helper
@@ -141,6 +172,71 @@ jobs:
       - name: Test with the race detector
         if: matrix.os == 'ubuntu-latest'
         run: go test -race -short github.com/alexjoedt/ark/...
+
+      # The arks3 conformance suite against each store, under the race detector.
+      # ARK_S3_TEST_URI un-skips it, so a skip with the variable set means the
+      # run proved nothing and fails the step.
+      - name: Test arks3 on Silo
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          go test -race -count=1 -v github.com/alexjoedt/ark/arks3 > "$RUNNER_TEMP/arks3-silo.log" 2>&1 \
+            || { tail -n 60 "$RUNNER_TEMP/arks3-silo.log"; docker logs --tail 60 ark-silo; exit 1; }
+          if grep -e '--- SKIP' "$RUNNER_TEMP/arks3-silo.log"; then
+            echo "arks3 tests skipped against Silo" >&2
+            exit 1
+          fi
+        env:
+          ARK_S3_TEST_URI: s3:http://127.0.0.1:19000/ark-test
+          AWS_ACCESS_KEY_ID: arktestkey
+          AWS_SECRET_ACCESS_KEY: arktestsecret
+
+      - name: Test arks3 on RustFS
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          go test -race -count=1 -v github.com/alexjoedt/ark/arks3 > "$RUNNER_TEMP/arks3-rustfs.log" 2>&1 \
+            || { tail -n 60 "$RUNNER_TEMP/arks3-rustfs.log"; docker logs --tail 60 ark-rustfs; exit 1; }
+          if grep -e '--- SKIP' "$RUNNER_TEMP/arks3-rustfs.log"; then
+            echo "arks3 tests skipped against RustFS" >&2
+            exit 1
+          fi
+        env:
+          ARK_S3_TEST_URI: s3:http://127.0.0.1:19001/ark-test
+          AWS_ACCESS_KEY_ID: arktestkey
+          AWS_SECRET_ACCESS_KEY: arktestsecret
+
+      # The CLI lifecycle (init, backup, restore, forget, prune, check, and a
+      # profile backup) against each store; a skip fails the step as above.
+      - name: Test the CLI on Silo
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          go test -count=1 -v -run S3 github.com/alexjoedt/ark/cmd/ark > "$RUNNER_TEMP/cli-silo.log" 2>&1 \
+            || { tail -n 60 "$RUNNER_TEMP/cli-silo.log"; docker logs --tail 60 ark-silo; exit 1; }
+          if grep -e '--- SKIP' "$RUNNER_TEMP/cli-silo.log"; then
+            echo "CLI tests skipped against Silo" >&2
+            exit 1
+          fi
+        env:
+          ARK_S3_TEST_URI: s3:http://127.0.0.1:19000/ark-test
+          AWS_ACCESS_KEY_ID: arktestkey
+          AWS_SECRET_ACCESS_KEY: arktestsecret
+
+      - name: Test the CLI on RustFS
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -eu
+          go test -count=1 -v -run S3 github.com/alexjoedt/ark/cmd/ark > "$RUNNER_TEMP/cli-rustfs.log" 2>&1 \
+            || { tail -n 60 "$RUNNER_TEMP/cli-rustfs.log"; docker logs --tail 60 ark-rustfs; exit 1; }
+          if grep -e '--- SKIP' "$RUNNER_TEMP/cli-rustfs.log"; then
+            echo "CLI tests skipped against RustFS" >&2
+            exit 1
+          fi
+        env:
+          ARK_S3_TEST_URI: s3:http://127.0.0.1:19001/ark-test
+          AWS_ACCESS_KEY_ID: arktestkey
+          AWS_SECRET_ACCESS_KEY: arktestsecret
 
       # The packages that define the format as a 32-bit build, where int has
       # 32 bits: a stored number must read there as it does here. The kernel
@@ -187,6 +283,6 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -eu
-          for dir in . arkdocker cmd/ark examples; do
+          for dir in . arkdocker arks3 cmd/ark examples; do
             go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -C "$dir" ./...
           done
