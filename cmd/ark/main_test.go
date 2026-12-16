@@ -33,7 +33,8 @@ import (
 const envCLIChild = "ARK_TEST_CLI_CHILD"
 
 // lockSettleDelay is the root package's pause between the two listings of the
-// lock protocol, which every command that takes a lock waits out.
+// lock protocol, which every command that takes a lock waits out. A linkname to
+// a name that is gone still builds and reads zero, so TestMain checks it.
 //
 //go:linkname lockSettleDelay github.com/alexjoedt/ark.lockSettleDelay
 var lockSettleDelay time.Duration
@@ -43,6 +44,9 @@ var lockSettleDelay time.Duration
 // not a terminal, so no test ever prompts. A CLI child inherits the
 // variables from the test that starts it, which may clear them.
 func TestMain(m *testing.M) {
+	if lockSettleDelay == 0 {
+		panic("ark.lockSettleDelay is gone or renamed, update the go:linkname in main_test.go")
+	}
 	lockSettleDelay = time.Millisecond // as in the root package's TestMain
 	registerSchemes()
 	if os.Getenv(envCLIChild) != "" {
