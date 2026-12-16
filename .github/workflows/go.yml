@@ -112,7 +112,8 @@ jobs:
           command -v fusermount3 > /dev/null ||
             { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends fuse3; }
 
-      # The kill harness runs in this step too: ARK_KILL_RUNS fixes its count,
+      # The kill harness runs in this step too: ARK_KILL_RUNS fixes its count
+      # (the first run of each operation is never killed, so 2 often kill nothing),
       # the ubuntu leg adds the arksftp variant through ARK_SFTP_TEST_URI (about
       # 11 s per run, 2 min for both variants locally). The concurrent-writers
       # test runs here too (skipped under -short), once per leg unless
@@ -127,7 +128,7 @@ jobs:
       - name: Test
         run: go test github.com/alexjoedt/ark/...
         env:
-          ARK_KILL_RUNS: ${{ github.event_name == 'pull_request' && '2' || '10' }}
+          ARK_KILL_RUNS: ${{ github.event_name == 'pull_request' && '5' || '10' }}
           ARK_FORGET_RUNS: "10000"
 
       # The race detector over the short suite: the long tests (kill harness,
