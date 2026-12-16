@@ -3,11 +3,11 @@ module github.com/alexjoedt/ark/cmd/ark
 go 1.27.5
 
 require (
-	github.com/alexjoedt/ark v1.1.0
+	github.com/alexjoedt/ark v1.2.0
 	github.com/alexjoedt/ark/arkdocker v1.1.0
 	github.com/alexjoedt/ark/arks3 v0.0.0-20261215094522-fabb11bb3987
 	github.com/hanwen/go-fuse/v2 v2.12.1
-	github.com/minio/minio-go/v7 v7.3.0
+	github.com/minio/minio-go/v7 v7.4.1
 	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
 	github.com/urfave/cli/v3 v3.14.0
