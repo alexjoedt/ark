@@ -1,11 +1,21 @@
 name: Go
 
-# Every push runs, on any branch, so the kill harness sees a branch before it
-# has a PR.
+# A pull request runs a shorter suite: no race detector, 32-bit build or fuzzing,
+# and fewer kill harness runs. main and release tags run everything. A push run
+# must stay a full run: scripts/wait-for-go-run.sh releases a commit on any green
+# one. A branch without a pull request does not run.
 on:
   push:
+    branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+
+# A new commit cancels the older run of its pull request. Push runs get a group
+# of their own each, so none is cancelled.
+concurrency:
+  group: go-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -166,13 +176,13 @@ jobs:
       - name: Test
         run: go test github.com/alexjoedt/ark/...
         env:
-          ARK_KILL_RUNS: "10"
+          ARK_KILL_RUNS: ${{ github.event_name == 'pull_request' && '2' || '10' }}
           ARK_FORGET_RUNS: "10000"
 
       # The race detector over the short suite: the long tests (kill harness,
       # concurrent writers) already ran in Test. About 5 min on the root module.
       - name: Test with the race detector
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && github.event_name != 'pull_request'
         run: go test -race -short github.com/alexjoedt/ark/...
 
       # The arks3 conformance suite against each store, under the race detector.
@@ -244,7 +254,7 @@ jobs:
       # 32 bits: a stored number must read there as it does here. The kernel
       # of the amd64 runner executes the 386 test binaries. About 1 min.
       - name: Test as a 32-bit build
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && github.event_name != 'pull_request'
         run: GOARCH=386 go test . ./internal/chunker
 
       # Every fuzz target for a fixed 20 s: go test takes one -fuzz target per
@@ -252,7 +262,7 @@ jobs:
       # a crasher a run finds is committed to testdata/fuzz. A step that finds
       # no target fails.
       - name: Fuzz
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           found=0
