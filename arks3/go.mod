@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/alexjoedt/ark v1.1.0
-	github.com/minio/minio-go/v7 v7.3.0
+	github.com/minio/minio-go/v7 v7.4.1
 )
 
 require (
