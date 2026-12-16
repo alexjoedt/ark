@@ -1,5 +1,5 @@
-github.com/alexjoedt/ark v1.1.0 h1:HeAL8EJ1C0rM6qMfBdV51O1gpqN62DDPoCJkuevf85w=
-github.com/alexjoedt/ark v1.1.0/go.mod h1:nlZ+ZYJoiHcV1+oiXNOMSbRNzEp2El8UZrQASGlzNU4=
+github.com/alexjoedt/ark v1.2.0 h1:x+mttijbLwvozL5Sk1TWaNt3xMmkBo7mNItdvZooWTE=
+github.com/alexjoedt/ark v1.2.0/go.mod h1:nlZ+ZYJoiHcV1+oiXNOMSbRNzEp2El8UZrQASGlzNU4=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
