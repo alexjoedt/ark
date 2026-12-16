@@ -71,14 +71,16 @@ jobs:
 
       # go mod download adds a go.sum line a go.mod requires and the file lacks,
       # so a bump that left one out shows up as a diff. Renovate cannot tidy
-      # cmd/ark and arkdocker, whose root requirement needs a tag.
+      # cmd/ark and arkdocker, whose root requirement needs a tag. go.work.sum is
+      # left out: the workspace steps above rewrite it on a bump, and Renovate
+      # does not update it.
       - name: Check that go.sum holds every required version
         run: |
           set -eu
           for dir in . arkdocker arks3 cmd/ark examples; do
             (cd "$dir" && GOWORK=off go mod download)
           done
-          git diff --exit-code -- '*.sum'
+          git diff --exit-code -- '*go.sum'
 
       # The sftp conformance run needs a real server. The authorized key has to
       # exist before sshd starts, which a services: block cannot arrange, so the
