@@ -85,3 +85,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0068 | [The REST protocol trusts only marked answers](0068-the-rest-protocol-trusts-only-marked-answers.md) | accepted | 2026-12-16 |
 | 0069 | [The arkrest client buffers objects and uses the caller's HTTP client](0069-the-arkrest-client-buffers-and-uses-the-callers-http-client.md) | accepted | 2026-12-16 |
 | 0070 | [A rest location is rest: and an HTTP URL](0070-a-rest-location-is-rest-and-an-http-url.md) | accepted | 2026-12-17 |
+| 0071 | [The arkrest client repeats temporary failures with fixed numbers](0071-the-arkrest-client-repeats-temporary-failures.md) | accepted | 2026-12-17 |

@@ -50,12 +50,14 @@ var served = map[string]func(t *testing.T) ark.Backend{
 	},
 }
 
+// newClient returns a client that hardly waits before it repeats a request.
 func newClient(t *testing.T, cfg arkrest.Config) *arkrest.Backend {
 	t.Helper()
 	b, err := arkrest.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	arkrest.SetFirstWait(b, time.Microsecond)
 	t.Cleanup(func() { _ = b.Close() })
 	return b
 }
@@ -258,8 +260,9 @@ func TestClientSyncWaitsForTheServedBackend(t *testing.T) {
 	for _, want := range []error{nil, errors.New("disk is gone")} {
 		t.Run(fmt.Sprint(want), func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once // a failed Sync is repeated
 			b := newClient(t, arkrest.Config{BaseURL: serve(t, arkrest.Handler(syncBackend{sync: func() error {
-				close(entered)
+				once.Do(func() { close(entered) })
 				<-release
 				return want
 			}}))})
@@ -279,19 +282,29 @@ func TestClientSyncWaitsForTheServedBackend(t *testing.T) {
 	}
 }
 
-// calls runs every method of b that sends a request.
-func calls(ctx context.Context, b ark.Backend) map[string]error {
+// methods returns a call of every method that sends a request.
+func methods(b ark.Backend) map[string]func(context.Context) error {
 	h := ark.Handle{Type: ark.KeyFile, Name: "a"}
-	errs := map[string]error{
-		"Put":    b.Put(ctx, h, strings.NewReader("content")),
-		"Delete": b.Delete(ctx, h),
-		"Sync":   b.Sync(ctx),
-		"List":   b.List(ctx, h.Type, func(ark.BlobInfo) error { return nil }),
+	return map[string]func(context.Context) error{
+		"Put":    func(ctx context.Context) error { return b.Put(ctx, h, strings.NewReader("content")) },
+		"Delete": func(ctx context.Context) error { return b.Delete(ctx, h) },
+		"Sync":   b.Sync,
+		"List": func(ctx context.Context) error {
+			return b.List(ctx, h.Type, func(ark.BlobInfo) error { return nil })
+		},
+		"Get":      func(ctx context.Context) error { _, err := b.Get(ctx, h); return err },
+		"GetRange": func(ctx context.Context) error { _, err := b.GetRange(ctx, h, 0, 1); return err },
+		"Exists":   func(ctx context.Context) error { _, err := b.Exists(ctx, h); return err },
+		"Stat":     func(ctx context.Context) error { _, err := b.Stat(ctx, h); return err },
 	}
-	_, errs["Get"] = b.Get(ctx, h)
-	_, errs["GetRange"] = b.GetRange(ctx, h, 0, 1)
-	_, errs["Exists"] = b.Exists(ctx, h)
-	_, errs["Stat"] = b.Stat(ctx, h)
+}
+
+// calls runs the methods of b and returns their errors.
+func calls(ctx context.Context, b ark.Backend) map[string]error {
+	errs := map[string]error{}
+	for name, call := range methods(b) {
+		errs[name] = call(ctx)
+	}
 	return errs
 }
 
@@ -686,18 +699,22 @@ func TestClientRepeatsOnAClosedPooledConnection(t *testing.T) {
 		}
 		h.ServeHTTP(w, r)
 	}))})
+	// net/http repeats these on its own, without the pause of a failed attempt.
+	arkrest.SetFirstWait(b, time.Hour)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	obj := ark.Handle{Type: ark.DataPackFile, Name: "ab"}
 	for range 2 {
-		if err := b.Put(t.Context(), obj, strings.NewReader("content")); err != nil {
+		if err := b.Put(ctx, obj, strings.NewReader("content")); err != nil {
 			t.Error(err)
 		}
-		if err := b.Sync(t.Context()); err != nil {
+		if err := b.Sync(ctx); err != nil {
 			t.Error(err)
 		}
 		if got, err := read(b, obj); err != nil || got != "content" {
 			t.Errorf("Get = %q, %v", got, err)
 		}
-		if err := b.Delete(t.Context(), obj); err != nil {
+		if err := b.Delete(ctx, obj); err != nil {
 			t.Error(err)
 		}
 	}

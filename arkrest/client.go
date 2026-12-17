@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexjoedt/ark"
@@ -39,7 +41,8 @@ type Config struct {
 	// Client sends the requests, for a client certificate or a proxy of the
 	// caller's choice. The backend works on a copy that follows no redirect,
 	// so a CheckRedirect has no effect; everything else is the caller's, such
-	// as a Timeout, which a Sync may exceed. A core with a high concurrency
+	// as a Timeout, which a Sync may exceed. It ends one request, which then
+	// counts as failed and is sent again. A core with a high concurrency
 	// needs a transport with as many idle connections per host. Nil takes a
 	// client of the backend's own.
 	Client *http.Client
@@ -50,6 +53,12 @@ type Config struct {
 
 // Backend implements [ark.Backend] with requests to a [Handler]. All methods
 // are safe for concurrent use.
+//
+// A request that meets a broken connection, an answer that was cut off, a 429
+// or a 5xx other than 501 is sent again, up to ten times in all with about 75
+// seconds of waiting, so that a server can restart meanwhile. Until the server
+// has answered once it is five times and about 8 seconds, so that a wrong
+// address fails soon. The context of the call ends the waiting.
 type Backend struct {
 	client *http.Client
 	// own is the transport New made, nil when the client is the caller's.
@@ -57,6 +66,10 @@ type Backend struct {
 	host  string
 	base  string
 	token string
+	// firstWait is the pause before the second attempt; each later one doubles.
+	firstWait time.Duration
+	// answered is set by the first answer with the mark of the handler.
+	answered atomic.Bool
 }
 
 // New returns a Backend for the handler at cfg.BaseURL. It sends no request,
@@ -81,8 +94,9 @@ func New(cfg Config) (*Backend, error) {
 	}
 
 	b := &Backend{
-		client: &http.Client{},
-		host:   u.Host,
+		client:    &http.Client{},
+		host:      u.Host,
+		firstWait: 500 * time.Millisecond,
 		// URL.String escapes the zone of an IPv6 address again.
 		base:  (&url.URL{Scheme: u.Scheme, Host: u.Host}).String() + strings.TrimSuffix(u.EscapedPath(), "/"),
 		token: cfg.Token,
@@ -103,6 +117,8 @@ func New(cfg Config) (*Backend, error) {
 	return b, nil
 }
 
+var errInvalidTarget = errors.New("redirect to an invalid address, which is not followed")
+
 // checkLocation fails a redirect whose target is no valid URL. net/http parses
 // the target before it asks CheckRedirect, and its error quotes all of it,
 // which may hold a password or a session.
@@ -115,8 +131,8 @@ func (c checkLocation) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if _, err := req.URL.Parse(resp.Header.Get("Location")); err != nil {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("answer %d %s is a redirect to an invalid address, which is not followed",
-			resp.StatusCode, http.StatusText(resp.StatusCode))
+		return nil, fmt.Errorf("answer %d %s is a %w",
+			resp.StatusCode, http.StatusText(resp.StatusCode), errInvalidTarget)
 	}
 	return resp, nil
 }
@@ -155,6 +171,9 @@ type request struct {
 	body   []byte
 	status int   // the one status that means success
 	limit  int64 // the most bytes the body of the answer may have
+	// complete returns an error for an answer that was cut off although the
+	// connection did not show it. Nil takes every answer.
+	complete func(answer) error
 }
 
 // answer is a successful answer, read to its end. size is its Content-Length,
@@ -181,23 +200,61 @@ func objectRequest(ctx context.Context, op, method string, h ark.Handle, status 
 	}, nil
 }
 
-// do sends r and reads the answer to its end.
+const (
+	maxAttempts = 10
+	// firstAttempts is the most attempts for a server that never answered.
+	firstAttempts = 5
+	maxWait       = 15 * time.Second
+)
+
+// temporaryError marks a failure of one attempt that the next one may not meet.
+type temporaryError struct{ error }
+
+func (e temporaryError) Unwrap() error { return e.error }
+
+// do sends r and reads the answer to its end, again after a temporary failure.
 func (b *Backend) do(ctx context.Context, r request) (answer, error) {
-	a, err := b.send(ctx, r)
-	if err == nil {
-		return a, nil
+	for attempt := 1; ; attempt++ {
+		a, err := b.send(ctx, r)
+		if err == nil {
+			return a, nil
+		}
+		attempts := maxAttempts
+		if !b.answered.Load() {
+			attempts = firstAttempts
+		}
+		if _, ok := errors.AsType[temporaryError](err); ok && attempt < attempts && b.pause(ctx, attempt) {
+			continue
+		}
+		if attempt > 1 {
+			err = fmt.Errorf("%w (attempt %d)", err, attempt)
+		}
+		// net/http may report the cause of a cancelled context in place of its error.
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			err = fmt.Errorf("%w: %w", ctxErr, err)
+		}
+		return answer{}, b.wrap(r, err)
 	}
-	// net/http may report the cause of a cancelled context in place of its error.
-	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
-		err = fmt.Errorf("%w: %w", ctxErr, err)
+}
+
+// pause waits after the given failed attempt and reports false once ctx is
+// done. Up to a tenth is taken off at random, so that clients that lost the
+// same server do not all return at the same moment.
+func (b *Backend) pause(ctx context.Context, attempt int) bool {
+	wait := min(b.firstWait<<(attempt-1), maxWait)
+	wait -= rand.N(wait/10 + 1) //nolint:gosec // no secret
+	select {
+	case <-ctx.Done():
+	case <-time.After(wait):
 	}
-	return answer{}, b.wrap(r, err)
+	return ctx.Err() == nil
 }
 
 func (b *Backend) wrap(r request, err error) error {
 	return fmt.Errorf("arkrest: %s at %s: %w", r.op, b.host, err)
 }
 
+// send is one attempt of r.
 func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 	if r.method == http.MethodPut || r.method == http.MethodDelete {
 		var cancel context.CancelFunc
@@ -227,13 +284,22 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err // the operation and the host are named by wrap
 		}
-		return answer{}, cut(err)
+		if errors.Is(err, errInvalidTarget) {
+			return answer{}, err
+		}
+		return answer{}, temporaryError{cut(err)}
 	}
 	defer resp.Body.Close()
+	if resp.Header.Get(headerVersion) == protocol {
+		b.answered.Store(true)
+	}
 
 	if err := check(resp, r.status); err != nil {
 		// A short rest is read, so that the connection can be used again.
 		_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
+		if s := resp.StatusCode; s == http.StatusTooManyRequests || s >= 500 && s != http.StatusNotImplemented {
+			err = temporaryError{err}
+		}
 		return answer{}, err
 	}
 	if r.method == http.MethodHead {
@@ -245,12 +311,18 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 	var body bytes.Buffer
 	body.Grow(int(min(max(resp.ContentLength, 0), maxGrow)) + bytes.MinRead)
 	if _, err := body.ReadFrom(io.LimitReader(resp.Body, r.limit+1)); err != nil {
-		return answer{}, cut(fmt.Errorf("the answer broke off after %d bytes: %w", body.Len(), err))
+		return answer{}, temporaryError{cut(fmt.Errorf("the answer broke off after %d bytes: %w", body.Len(), err))}
 	}
 	if int64(body.Len()) > r.limit {
 		return answer{}, fmt.Errorf("the answer has more than the %d bytes that are read", r.limit)
 	}
-	return answer{body: body.Bytes(), size: resp.ContentLength}, nil
+	a := answer{body: body.Bytes(), size: resp.ContentLength}
+	if r.complete != nil {
+		if err := r.complete(a); err != nil {
+			return answer{}, temporaryError{err}
+		}
+	}
+	return a, nil
 }
 
 // cancelGrace is how long a Put or Delete waits for its answer once its
@@ -405,14 +477,14 @@ func (b *Backend) GetRange(ctx context.Context, h ark.Handle, offset, length int
 	}
 	req.limit = length
 	req.rng = fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)
+	req.complete = func(a answer) error {
+		if int64(len(a.body)) != length {
+			return fmt.Errorf("got %d bytes for a range of %d", len(a.body), length)
+		}
+		return nil
+	}
 	a, err := b.do(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(a.body)) != length {
-		return nil, b.wrap(req, fmt.Errorf("got %d bytes for a range of %d", len(a.body), length))
-	}
-	return a.body, nil
+	return a.body, err
 }
 
 // Exists reports whether an object is stored under h.
@@ -451,13 +523,9 @@ func (b *Backend) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobIn
 	if t == ark.KeyFile {
 		req.limit = maxKeyListing
 	}
-	a, err := b.do(ctx, req)
+	entries, err := b.listing(ctx, req)
 	if err != nil {
 		return err
-	}
-	entries, err := parseListing(a.body)
-	if err != nil {
-		return b.wrap(req, err)
 	}
 	for _, e := range entries {
 		if ark.CheckName(e.Name) != nil {
@@ -479,17 +547,17 @@ func (b *Backend) RemoveTemp(ctx context.Context) error {
 	req := request{
 		op: "remove temp", method: http.MethodDelete, path: pathTemp, status: http.StatusOK, limit: 1 << 20,
 	}
-	a, err := b.do(ctx, req)
+	req.complete = func(a answer) error {
+		if _, err := parseListing(a.body); err != nil {
+			return errors.New("the answer has no end line, the log of the server may say why")
+		}
+		return nil
+	}
+	_, err := b.do(ctx, req)
 	if errors.Is(err, errors.ErrUnsupported) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if _, err := parseListing(a.body); err != nil {
-		return b.wrap(req, errors.New("the answer has no end line, the log of the server may say why"))
-	}
-	return nil
+	return err
 }
 
 // asidePath matches <namespace>/.ark-old-<name>, with a shard dir in between or
@@ -509,16 +577,12 @@ func (b *Backend) ListAside(ctx context.Context, fn func(path string) error) err
 	req := request{
 		op: "list aside", method: http.MethodGet, path: pathAside, status: http.StatusOK, limit: unlimited,
 	}
-	a, err := b.do(ctx, req)
+	entries, err := b.listing(ctx, req)
 	if errors.Is(err, errors.ErrUnsupported) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	entries, err := parseListing(a.body)
-	if err != nil {
-		return b.wrap(req, err)
 	}
 	refused := 0
 	for _, e := range entries {
@@ -552,6 +616,17 @@ func (b *Backend) Empty(ctx context.Context) (bool, error) {
 		return false, b.wrap(req, errors.New("the answer does not say whether the repository is empty"))
 	}
 	return *got.Empty, nil
+}
+
+// listing sends r and returns the lines of the answer.
+func (b *Backend) listing(ctx context.Context, r request) ([]entry, error) {
+	var entries []entry
+	r.complete = func(a answer) (err error) {
+		entries, err = parseListing(a.body)
+		return err
+	}
+	_, err := b.do(ctx, r)
+	return entries, err
 }
 
 // parseListing returns the lines of a listing, or an error when its end line
