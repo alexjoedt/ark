@@ -60,20 +60,25 @@ has used it. `scripts/release.sh` derives it from the tags, with no file and no 
   tree, not by ancestry: the tags hang off bump commits, not off `main`.
 - Unchanged: no `arkrest` tag, and `cmd/ark` requires the last one.
 - Changed: the tag `arkrest/v0.(Y+1).0`, the first one `arkrest/v0.1.0`. A root `X.Y.Z-rc.N` gives the
-  same version with `-rc.N`; the final release then tags it without.
-- Existing tags are skipped, so a rerun after a failure finds the tag it made and keeps it.
+  same version with `-rc.N`, or the next free number when that tag exists with other code, such as
+  from an abandoned root version; the final release then tags it without.
+- Existing tags are skipped, so a rerun after a failure finds the tag it made, keeps it and pushes it.
 
 While the epic branch of `arkrest` is open, `cmd/ark/go.mod` on it requires an `arkrest` commit
-(a pseudo-version). The release refuses a pin whose commit is not on `main` or is older than the
-last change under `arkrest/` on `main`. After the squash merge of that branch, re-pin the require to a
-commit on `main` (`go get github.com/alexjoedt/ark/arkrest@<commit>`, then `task tidy`) before the
-next release.
+(a pseudo-version). After the squash merge of that branch, re-pin the require to a commit on `main`
+(`go get github.com/alexjoedt/ark/arkrest@<commit>`, then `task tidy`) before the next release.
+`scripts/release.sh`, also with `--dry-run`, refuses a pin whose commit is not on `main` or is older
+than the last change under `arkrest/` on `main`, as long as the root tag does not exist. Once it does,
+the script only warns: a re-pin would move `main` away from the tag, and the release writes its own
+require into `cmd/ark`.
 
 ## Cutting a release
 
-Run `task test` and `task modules` on `main`, then tag the tip of `main` with the root tag and push it:
+Run `task test` and `task modules` on `main`, then the dry run, which stops on a stale `arkrest` pin
+(see [arkrest](#arkrest)). Only then tag the tip of `main` with the root tag and push it:
 
 ```bash
+scripts/release.sh --dry-run X.Y.Z
 git tag -a vX.Y.Z -m "ark vX.Y.Z" && git push origin vX.Y.Z
 ```
 
