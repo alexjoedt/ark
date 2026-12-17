@@ -94,6 +94,10 @@ calls of the storage that have failed so far. A server reads it before it makes 
 no `Sync` succeed before the failure of an earlier one is counted. When the number on a successful
 `Sync` differs from the one on a change it should cover, the client treats the `Sync` as failed.
 
+The number may start at 0 again when the server restarts, as it does in the handler. A client whose
+last change came before the failure then does not learn of it. After a failed `Sync` in the log of
+the server, stop the running operations before you restart the server, and start them over.
+
 A server may forget old keys. The handler remembers the last 1024; a client repeats a call within
 minutes.
 

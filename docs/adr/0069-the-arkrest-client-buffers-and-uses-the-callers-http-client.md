@@ -29,8 +29,10 @@ uses client certificates. The user decided on 2026-12-16.
 - A `Put` or `Delete` whose context ends waits up to 10 s more for its answer. The server may
   finish a request that was cut off, and a lock refresh that lands after the delete of the lock
   would leave the repository locked.
-- Every request is marked as idempotent for `net/http`, which then sends it again when it met a
-  pooled connection the server had just closed.
+- `net/http` sends a read again on its own when it met a pooled connection the server had just
+  closed, and a `Sync` because its `Idempotency-Key` marks it as idempotent. A `Put` or `Delete` has
+  no such mark, so that only the client repeats it
+  ([0071](0071-the-arkrest-client-repeats-temporary-failures.md)).
 - `io.ErrUnexpectedEOF` from `GetRange` comes from the code `short_object` or from a size, never
   from a connection that was cut. The core takes it for a damaged pack.
 

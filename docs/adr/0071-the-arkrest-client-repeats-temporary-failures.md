@@ -72,6 +72,11 @@ Rejected options:
 - A handler that is restarted between a failed `Sync` and the repeat for its lost answer no longer
   knows of the failure. A proxy that reconnects to a restarted server without a failed request hides
   the restart from the client.
+- The count of the failed `Sync` calls starts at 0 again with the handler. A client that changed
+  nothing between a failure and a restart takes its next `Sync` for a success, although the failed
+  one may have lost its data: the HEAD requests compare sizes only. Once a `Sync` has failed, a
+  restart can also fail the `Sync` of a client that lost nothing. An ID of the process beside the
+  count would close the gap, but every restart would then fail the running operations.
 - A program that always holds a lock, through an open `Reader` or backups that overlap without a
   gap, never reaches the point where the changes are forgotten. It has to open a new
   `arkrest.Backend` after such a failure.

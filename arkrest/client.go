@@ -73,7 +73,8 @@ type Config struct {
 // they were, until the Backend deletes the last lock it stored: every operation
 // that could rely on them is over then. The same holds once a Sync of any client
 // failed on the server after a change of this one, since the storage may report
-// a lost write to one Sync only.
+// a lost write to one Sync only. The server forgets such a failure when it
+// restarts: a Backend that changed nothing in between does not learn of it.
 type Backend struct {
 	client *http.Client
 	// own is the transport New made, nil when the client is the caller's.
