@@ -99,8 +99,23 @@ cancelled `Delete` may still remove its object and a cancelled `Put` may leave a
 The backend pings the server every 15 seconds. It closes the connection after three intervals in
 a row with a ping unanswered and nothing else arriving from the server. A ping that fails because
 the connection is gone closes it at once. Every call fails from then on with an error that says
-the connection is lost and why. `Close` then returns no error. `arksftp` does not reconnect: call
-`arksftp.New` again.
+the connection is lost and why; `errors.Is(err, arksftp.ErrConnectionLost)` recognises it. A call
+that fails in the moment the connection breaks, before the backend gives it up, can carry the plain
+transport error instead. A cancelled context, a missing object and a refused name never match.
+`Close` then returns no error. `arksftp` does not reconnect: call `arksftp.New` again.
+
+`(*arksftp.Backend).Lost()` returns a channel that is closed once the backend gave its connection
+up, also while no call runs, and stays open after a plain `Close`. A program that keeps a backend
+open for weeks, or serves it through `arkrest.Handler` and so never sees the error of a call,
+waits on it and opens a new backend:
+
+```go
+select {
+case <-b.Lost():
+    b, err = arksftp.New(ctx, cfg)
+case <-ctx.Done():
+}
+```
 
 ## S3
 
