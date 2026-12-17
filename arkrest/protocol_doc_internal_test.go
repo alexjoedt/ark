@@ -206,6 +206,9 @@ func TestProtocolPageErrorsAreTheHandlersErrors(t *testing.T) {
 			t.Errorf("the page does not name the header %s", name)
 		}
 	}
+	if !strings.Contains(string(data), "remembers the last "+strconv.Itoa(maxSyncs)+";") {
+		t.Errorf("the page does not say that the handler remembers %d Syncs", maxSyncs)
+	}
 	if !strings.Contains(string(data), listingEnd[:len(listingEnd)-1]) {
 		t.Errorf("the page does not show the end line %s", listingEnd)
 	}

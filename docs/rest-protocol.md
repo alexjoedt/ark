@@ -67,13 +67,29 @@ works, so that a proxy does not give up on a long walk. The `/v1/leftovers/aside
 path in `name`, in the form `<namespace>/[<shard>/].ark-old-<name>`, and `size` 0.
 
 `DELETE /v1/leftovers/temp` answers like a listing without entries. The files are removed only when
-its end line is there.
+its end line is there. Two kinds of files stay:
+
+- Every file in the `locks` namespace. Other processes write their locks while a prune runs, and
+  without its temporary file such a write fails.
+- Every aside file (`.ark-old-<name>`), in any namespace. It may hold the only copy of an object.
+
+A file the server may not remove, such as another user's, is kept and is no error.
 
 ### Sync
 
-`POST /v1/sync` may carry an `Idempotency-Key`, the same for every attempt of one call. After such a
-`Sync` failed, each repeat with its key is answered 409 `permanent`, so a client that lost the answer
-never takes a lost write for a success.
+`POST /v1/sync` may carry an `Idempotency-Key`, the same for every attempt of one call. A storage may
+report a lost write to one `Sync` only, and the next one succeeds. So that a client that lost the
+answer never takes a lost write for a success, a server keeps these rules for attempts with the same
+key:
+
+- They run one at a time. A repeat waits until the running attempt is done, also when the connection
+  of that one is gone.
+- After an attempt failed, each repeat is answered 409 `permanent` and syncs nothing.
+- An attempt that ended only because its request was cancelled or timed out is not remembered as
+  failed. The next repeat syncs again, as it does after a success.
+
+A server may forget old keys. The handler remembers the last 1024; a client repeats a call within
+minutes.
 
 ### Empty
 
@@ -84,7 +100,7 @@ never takes a lost write for a success.
 | Header | On | Meaning |
 |---|---|---|
 | `Ark-Rest` | every answer of the handler | The protocol version, `1`. |
-| `Ark-Rest-Error` | every error answer | The [error code](#errors). A `HEAD` answer has no body, so the code is not there. |
+| `Ark-Rest-Error` | every error answer | The [error code](#errors). A server must send it on a `HEAD` answer too, which has no body: a client takes a 404 without `not_found` for a failure, not for a missing object. |
 | `Idempotency-Key` | request of `POST /v1/sync` | Names a `Sync`, see [Sync](#sync). |
 | `Range` | request of `GET` | See [Objects](#objects). |
 | `Content-Range` | 206 answer | `bytes <first>-<last>/*`. |
