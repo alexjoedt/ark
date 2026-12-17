@@ -18,7 +18,10 @@ import (
 )
 
 // Compile-time check that *Backend satisfies ark.Backend.
-var _ ark.Backend = (*Backend)(nil)
+var (
+	_ ark.Backend   = (*Backend)(nil)
+	_ ark.Leftovers = (*Backend)(nil)
+)
 
 // ErrRefused is the error of every method when the server answers 401 or 403:
 // it does not take the token or the client certificate, or does not allow the
@@ -333,6 +336,7 @@ func check(resp *http.Response, want int) error {
 		failNotFound:    ark.ErrObjectNotFound,
 		failInvalidName: ark.ErrInvalidName,
 		failShortObject: io.ErrUnexpectedEOF,
+		failUnsupported: errors.ErrUnsupported,
 	} {
 		if resp.StatusCode == f.status && code == f.code {
 			return fmt.Errorf("%s: %w", f.text, err)
@@ -450,22 +454,87 @@ func (b *Backend) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobIn
 	if err != nil {
 		return err
 	}
-	infos, err := parseListing(a.body)
+	entries, err := parseListing(a.body)
 	if err != nil {
 		return b.wrap(req, err)
 	}
-	for _, info := range infos {
-		if err := fn(info); err != nil {
+	for _, e := range entries {
+		if ark.CheckName(e.Name) != nil {
+			continue
+		}
+		if err := fn(ark.BlobInfo(e)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// parseListing returns the objects of a listing, or an error when its end line
+// RemoveTemp asks the served backend to delete its temporary files. A server
+// whose backend has none has nothing to remove, and it is no error.
+func (b *Backend) RemoveTemp(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("arkrest: remove temp: %w", err)
+	}
+	_, err := b.do(ctx, request{
+		op: "remove temp", method: http.MethodDelete, path: pathTemp, status: http.StatusNoContent,
+	})
+	if errors.Is(err, errors.ErrUnsupported) {
+		return nil
+	}
+	return err
+}
+
+// ListAside reads the whole list of the aside files of the served backend
+// before it calls fn for the first time, so fn never sees a part of one that
+// was cut. A server whose backend has none lists none.
+func (b *Backend) ListAside(ctx context.Context, fn func(path string) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("arkrest: list aside: %w", err)
+	}
+	req := request{
+		op: "list aside", method: http.MethodGet, path: pathAside, status: http.StatusOK, limit: unlimited,
+	}
+	a, err := b.do(ctx, req)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	entries, err := parseListing(a.body)
+	if err != nil {
+		return b.wrap(req, err)
+	}
+	for _, e := range entries {
+		if err := fn(e.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Empty reports whether the served backend holds nothing. A server whose
+// backend cannot tell answers with an error that wraps [errors.ErrUnsupported].
+func (b *Backend) Empty(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("arkrest: empty: %w", err)
+	}
+	req := request{op: "empty", method: http.MethodGet, path: pathEmpty, status: http.StatusOK, limit: 1 << 10}
+	a, err := b.do(ctx, req)
+	if err != nil {
+		return false, err
+	}
+	var got emptyAnswer
+	if err := json.Unmarshal(a.body, &got); err != nil || got.Empty == nil {
+		return false, b.wrap(req, errors.New("the answer does not say whether the repository is empty"))
+	}
+	return *got.Empty, nil
+}
+
+// parseListing returns the lines of a listing, or an error when its end line
 // is missing.
-func parseListing(body []byte) ([]ark.BlobInfo, error) {
-	var infos []ark.BlobInfo
+func parseListing(body []byte) ([]entry, error) {
+	var infos []entry
 	for dec := json.NewDecoder(bytes.NewReader(body)); ; {
 		var line struct {
 			entry
@@ -478,9 +547,7 @@ func parseListing(body []byte) ([]ark.BlobInfo, error) {
 		if line.End {
 			return infos, nil
 		}
-		if ark.CheckName(line.Name) == nil {
-			infos = append(infos, ark.BlobInfo(line.entry))
-		}
+		infos = append(infos, line.entry)
 	}
 }
 

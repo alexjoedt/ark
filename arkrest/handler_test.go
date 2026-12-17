@@ -92,6 +92,12 @@ func TestHandlerRoutes(t *testing.T) {
 		{method: "DELETE", path: object, status: 204},
 		{method: "DELETE", path: "/v1/objects/keys/gone", status: 204},
 		{method: "POST", path: "/v1/sync", status: 204},
+		{method: "DELETE", path: "/v1/leftovers/temp", status: 501, code: "unsupported"},
+		{method: "GET", path: "/v1/leftovers/aside", status: 501, code: "unsupported"},
+		{method: "GET", path: "/v1/empty", status: 501, code: "unsupported"},
+		{method: "POST", path: "/v1/empty", status: 405, code: "bad_method"},
+		{method: "GET", path: "/v1/leftovers/temp", status: 405, code: "bad_method"},
+		{method: "POST", path: "/v1/leftovers/aside", status: 405, code: "bad_method"},
 		{method: "GET", path: "/v1/objects/treepacks", status: 200, want: endLine},
 		{
 			method: "GET", path: "/v1/objects/snapshots", status: 200,

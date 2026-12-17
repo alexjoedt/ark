@@ -39,6 +39,9 @@ const (
 
 	pathObjects = "/v1/objects/"
 	pathSync    = "/v1/sync"
+	pathEmpty   = "/v1/empty"
+	pathTemp    = "/v1/leftovers/temp"
+	pathAside   = "/v1/leftovers/aside"
 
 	// minPiece and maxPiece bound the buffer between the body of a Get and the
 	// client. A remote backend answers each read with a round trip, and an
@@ -64,6 +67,9 @@ var (
 	failBadMethod    = failure{http.StatusMethodNotAllowed, "bad_method", "the route does not take this method"}
 	failShortObject  = failure{
 		http.StatusRequestedRangeNotSatisfiable, "short_object", "the range ends past the object",
+	}
+	failUnsupported = failure{
+		http.StatusNotImplemented, "unsupported", "the served backend does not have this operation",
 	}
 	failInternal = failure{
 		http.StatusInternalServerError, "internal", "the request failed, the log of the server says why",
@@ -129,9 +135,25 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	path := r.URL.EscapedPath()
-	if path == pathSync {
+	switch path {
+	case pathSync:
 		if allow(w, r, http.MethodPost) {
 			h.done(w, r, h.backend.Sync(r.Context()))
+		}
+		return
+	case pathEmpty:
+		if allow(w, r, http.MethodGet) {
+			h.empty(w, r)
+		}
+		return
+	case pathTemp:
+		if allow(w, r, http.MethodDelete) {
+			h.removeTemp(w, r)
+		}
+		return
+	case pathAside:
+		if allow(w, r, http.MethodGet) {
+			h.listAside(w, r)
 		}
 		return
 	}
@@ -315,15 +337,74 @@ func parseRange(s string) (offset, length int64, ok bool) {
 	return int64(first), int64(last - first + 1), true
 }
 
-// list writes one JSON object per line and the end line behind the last one.
+// emptyAnswer is the body of the answer to /v1/empty.
+type emptyAnswer struct {
+	Empty *bool `json:"empty"`
+}
+
+// empty answers whether the served backend holds nothing, or 501 for a backend
+// that cannot tell.
+func (h *handler) empty(w http.ResponseWriter, r *http.Request) {
+	e, ok := h.backend.(interface {
+		Empty(ctx context.Context) (bool, error)
+	})
+	if !ok {
+		refuse(w, failUnsupported)
+		return
+	}
+	empty, err := e.Empty(r.Context())
+	if errors.Is(err, errors.ErrUnsupported) {
+		refuse(w, failUnsupported)
+		return
+	}
+	if err != nil {
+		h.done(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(emptyAnswer{&empty}); err != nil {
+		h.log(r, err, true)
+	}
+}
+
+func (h *handler) removeTemp(w http.ResponseWriter, r *http.Request) {
+	l, ok := h.backend.(ark.Leftovers)
+	if !ok {
+		refuse(w, failUnsupported)
+		return
+	}
+	h.done(w, r, l.RemoveTemp(r.Context()))
+}
+
+// listAside lists the paths of the aside files, each as the name of a line.
+func (h *handler) listAside(w http.ResponseWriter, r *http.Request) {
+	l, ok := h.backend.(ark.Leftovers)
+	if !ok {
+		refuse(w, failUnsupported)
+		return
+	}
+	h.stream(w, r, func(emit func(entry) error) error {
+		return l.ListAside(r.Context(), func(path string) error { return emit(entry{Name: path}) })
+	})
+}
+
 func (h *handler) list(w http.ResponseWriter, r *http.Request, t ark.HandleType) {
+	h.stream(w, r, func(emit func(entry) error) error {
+		return h.backend.List(r.Context(), t, func(info ark.BlobInfo) error {
+			return emit(entry{Name: info.Name, Size: info.Size})
+		})
+	})
+}
+
+// stream writes one JSON object per line and the end line behind the last one.
+func (h *handler) stream(w http.ResponseWriter, r *http.Request, each func(emit func(entry) error) error) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	started := false
 	var werr error
 	enc := json.NewEncoder(w)
-	err := h.backend.List(r.Context(), t, func(info ark.BlobInfo) error {
+	err := each(func(e entry) error {
 		started = true
-		werr = enc.Encode(entry{Name: info.Name, Size: info.Size})
+		werr = enc.Encode(e)
 		return werr
 	})
 	switch {
