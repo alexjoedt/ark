@@ -185,7 +185,6 @@ func TestRunExitCodes(t *testing.T) {
 	}{
 		{"no repo", []string{"snapshots"}, 2, "usage", nil},
 		{"unknown flag", []string{"--bogus", "snapshots"}, 2, "usage", nil},
-		{"serve is gone", []string{"serve"}, 2, "usage", nil},
 		{"unknown subcommand flag", []string{"-r", repo, "snapshots", "--bogus"}, 2, "usage", nil},
 		{"backup --name is gone", []string{"-r", repo, "backup", "--name", "x", "."}, 2, "usage", nil},
 		{"snapshots --name is gone", []string{"-r", repo, "snapshots", "--name", "x"}, 2, "usage", nil},

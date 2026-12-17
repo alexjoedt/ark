@@ -34,7 +34,7 @@ A command takes the repository from the first of these that is set. There is no 
 3. `ARK_REPOSITORY`
 
 `ark profile list`, `ark profile show`, and `ark version` need neither a repository nor a
-password. `ark docker volumes` opens a repository only when one is configured.
+password. `ark serve` needs a local directory and no password. `ark docker volumes` opens a repository only when one is configured.
 
 ### Locations
 
@@ -243,7 +243,7 @@ minutes after `--lock-wait`.
 | `ARK_NEW_PASSWORD` | the new password for `ark key passwd` |
 | `ARK_SFTP_PASSWORD` | the SSH password of an `sftp://` repository |
 | `ARK_SFTP_KEY_PASSPHRASE` | the passphrase of an encrypted SSH key file |
-| `ARK_REST_TOKEN` | the bearer token of a `rest:` repository |
+| `ARK_REST_TOKEN` | the bearer token of a `rest:` repository, and the one [`ark serve`](commands.md#serve) asks for |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | the key pair of an `s3:` repository; see [S3 options](#s3-options) |
 | `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE` | the AWS credentials file and the profile in it |
 | `AWS_REGION`, `AWS_DEFAULT_REGION` | the region of an `s3:` repository's bucket |

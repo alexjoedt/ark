@@ -8,8 +8,9 @@ Conventions on this page:
 
 - `<id>` is a snapshot ID or a unique prefix of one.
 - Every command needs a repository and a password, see [CLI overview](index.md). The exceptions
-  are `ark profile list`, `ark profile show`, `ark version`, and `ark docker volumes`, which
-  opens a repository only when one is configured.
+  are `ark profile list`, `ark profile show`, `ark version`, `ark serve`, which needs a
+  repository location but no password, and `ark docker volumes`, which opens a repository only when
+  one is configured.
 
 | Command | Purpose |
 |---|---|
@@ -31,6 +32,7 @@ Conventions on this page:
 | [`export`](#export) | write a snapshot as a tar archive |
 | [`import`](#import) | read a tar archive written by `export` as a new snapshot |
 | [`unlock`](#unlock) | remove stale repository locks |
+| [`serve`](#serve) | serve a local repository directory over HTTP |
 | [`docker`](#docker) | list, back up, and restore Docker volumes |
 | [`key passwd`](#key-passwd) | change the repository password |
 | [`profile`](#profile) | list profiles, show their values, and run their backup |
@@ -677,6 +679,41 @@ ark unlock [--force]
 
 Removes stale locks. `--force` removes every lock, stale or not. Make sure that no ark process is
 running before you use it.
+
+## serve
+
+```
+ark serve [--listen ADDR] [--tls-cert FILE --tls-key FILE] [--token-file FILE | --insecure-no-auth]
+```
+
+Serves the local directory at `--repo` over HTTP until Ctrl-C, so that another ark reaches it as
+`rest:http://host:8000`, or as `rest:https://host:8000` with a certificate.
+
+```bash
+# on the server
+ARK_REST_TOKEN=... ark serve -r /srv/ark --tls-cert cert.pem --tls-key key.pem
+# on the client
+ARK_REST_TOKEN=... ark init -r rest:https://backup.example.com:8000
+```
+
+| Flag | Meaning |
+|---|---|
+| `--listen ADDR` | the address to listen on, `host:port` or `:port`; default `:8000` |
+| `--tls-cert FILE`, `--tls-key FILE` | serve HTTPS, TLS 1.2 or later, with this PEM certificate chain and private key; one without the other exits 2 |
+| `--token-file FILE` | read the token from FILE; wins over `ARK_REST_TOKEN` |
+| `--insecure-no-auth` | serve without a token; with one, exit 2 |
+
+- The directory must exist, and it may be empty. `ark serve` never creates it. An `sftp://`, `s3:`,
+  or `rest:` location exits 2.
+- The server needs no repository password and never asks for one. The client needs it as always.
+- A client sends the token in `ARK_REST_TOKEN`. Without a token, `ark serve` exits 2 unless
+  `--insecure-no-auth` is set. The token is visible ASCII without spaces; a token file loses one
+  trailing line break, and one that group or others can read gets a warning.
+- Whoever has the token can read, replace, and delete every object. Over plain HTTP, anyone on the
+  network path can read it; `ark serve` warns about that when it listens beyond loopback.
+- stderr gets one line at the start, with the directory and the address, and one line per failed
+  request. A refused token shows as `request without the right token refused` with the client's
+  address. There is no access log.
 
 ## docker
 

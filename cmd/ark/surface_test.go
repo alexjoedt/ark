@@ -71,6 +71,7 @@ func TestCommandSurface(t *testing.T) {
 		"export":         {},
 		"import":         {},
 		"unlock":         {"force"},
+		"serve":          {"listen", "tls-cert", "tls-key", "token-file", "insecure-no-auth"},
 		"docker":         {"docker-host"},
 		"docker volumes": {},
 		"docker backup":  {"tag", "comment", "time", "no-stop", "stop-timeout"},

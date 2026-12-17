@@ -319,6 +319,7 @@ func newApp() *cli.Command {
 			exportCommand(),
 			importCommand(),
 			unlockCommand(),
+			serveCommand(),
 			dockerCommand(),
 			keyCommand(),
 			profileCommand(),
