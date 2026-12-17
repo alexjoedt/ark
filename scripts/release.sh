@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# release.sh - Tag ark, arkdocker, arks3 and cmd/ark in lockstep
+# release.sh - Tag ark, arkdocker, arks3, arkrest and cmd/ark
 # Usage: ./scripts/release.sh [--dry-run] [--push] <X.Y.Z | X.Y.Z-rc.N>
 #
 # Order: tag vX.Y.Z at the tip of main, bump arkdocker's require, tidy, commit, tag
-# arkdocker/vX.Y.Z, the same for arks3, then cmd/ark with all three requires. Each tidy
+# arkdocker/vX.Y.Z, the same for arks3, then arkrest at its own v0 version, then cmd/ark
+# with all four requires. arkrest is tagged only when something under arkrest/ (go.mod and
+# go.sum aside) differs from its last final tag, as arkrest/v0.(Y+1).0, the first one
+# v0.1.0, with the -rc.N of a root rc; otherwise cmd/ark requires the last tag. Each tidy
 # resolves the previous tag from the remote, so a real run pushes each tag before the next step. main is
 # protected (pull requests only), so the bump commits sit on a detached HEAD next to
 # main and only the tags reach the remote; main's requires follow in a normal PR.
@@ -14,6 +17,9 @@ set -Eeuo pipefail
 readonly ROOT_MOD=github.com/alexjoedt/ark
 readonly DOCKER_MOD=$ROOT_MOD/arkdocker
 readonly S3_MOD=$ROOT_MOD/arks3
+readonly REST_MOD=$ROOT_MOD/arkrest
+# Pathspec for "arkrest changed": its go.mod and go.sum follow every release.
+readonly REST_CODE=(arkrest ':(exclude)arkrest/go.mod' ':(exclude)arkrest/go.sum')
 
 usage() {
     echo "usage: $0 [--dry-run] [--push] <X.Y.Z | X.Y.Z-rc.N>" >&2
@@ -56,7 +62,40 @@ if current=$(go env GOPRIVATE) && [[ -n $current ]]; then
     goprivate+=",$current"
 fi
 
-tags=("v$version" "arkdocker/v$version" "arks3/v$version" "cmd/ark/v$version")
+# arkrest keeps a version of its own. The tags hang off bump commits, not off main, so
+# the tree is compared, not the ancestry.
+rest_last=$(git tag --list 'arkrest/v0.*' | grep -E '^arkrest/v0\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+rest_tag=
+if [[ -z $rest_last ]]; then
+    rest_next=0.1.0
+elif ! git diff --quiet "$rest_last" HEAD -- "${REST_CODE[@]}"; then
+    rest_minor=${rest_last#arkrest/v0.}
+    rest_next=0.$(( ${rest_minor%%.*} + 1 )).0
+fi
+if [[ -n ${rest_next:-} ]]; then
+    [[ $version == *-rc.* ]] && rest_next+=-${version#*-}
+    rest_tag=arkrest/v$rest_next
+    rest_version=v$rest_next
+else
+    rest_version=${rest_last#arkrest/}
+fi
+
+# The arkrest require in cmd/ark/go.mod on main may name a commit (the pin of a feature
+# branch); one that is not on main, or that is behind arkrest/ on main, was never built
+# from this tree. The release writes its own require, but a stale pin means the re-pin
+# after the squash merge is missing (docs/releasing.md).
+rest_pin=$(awk -v m="$REST_MOD" '{ for (i = 1; i < NF; i++) if ($i == m) print $(i + 1) }' cmd/ark/go.mod)
+if [[ $rest_pin =~ -[0-9]{14}-([0-9a-f]{12})$ ]]; then
+    pin_commit=$(git rev-parse -q --verify "${BASH_REMATCH[1]}^{commit}" || true)
+    [[ -n $pin_commit ]] && git merge-base --is-ancestor "$pin_commit" HEAD ||
+        die "cmd/ark requires arkrest $rest_pin, a commit that is not on main: re-pin it after the squash merge"
+    git diff --quiet "$pin_commit" HEAD -- "${REST_CODE[@]}" ||
+        die "cmd/ark requires arkrest $rest_pin, which is behind arkrest/ on main: re-pin it"
+fi
+
+tags=("v$version" "arkdocker/v$version" "arks3/v$version")
+[[ -z $rest_tag ]] || tags+=("$rest_tag")
+tags+=("cmd/ark/v$version")
 resume="$0 $version"
 if (( push )); then
     resume="$0 --push $version"
@@ -111,14 +150,14 @@ tag() {
     fi
 }
 
-# bump <dir> <commit message> <module>...: require each module at the release
-# version, tidy outside the workspace and commit when anything changed.
+# bump <dir> <commit message> <module@version>...: require each module, tidy outside
+# the workspace and commit when anything changed.
 bump() {
     local dir=$1 msg=$2 m
     shift 2
     local req=()
     for m in "$@"; do
-        req+=("-require=$m@v$version")
+        req+=("-require=$m")
     done
     run go -C "$dir" mod edit "${req[@]}"
     run env GOWORK=off GOPRIVATE="$goprivate" go -C "$dir" mod tidy
@@ -133,13 +172,19 @@ tag "v$version" "ark v$version"
 # The bump commits never land on main: tags keep them alive.
 run git checkout -q --detach
 
-bump arkdocker "chore(arkdocker): require ark v$version" "$ROOT_MOD"
+bump arkdocker "chore(arkdocker): require ark v$version" "$ROOT_MOD@v$version"
 tag "arkdocker/v$version" "arkdocker v$version"
 
-bump arks3 "chore(arks3): require ark v$version" "$ROOT_MOD"
+bump arks3 "chore(arks3): require ark v$version" "$ROOT_MOD@v$version"
 tag "arks3/v$version" "arks3 v$version"
 
-bump cmd/ark "chore(cmd/ark): require ark, arkdocker and arks3 v$version" "$ROOT_MOD" "$DOCKER_MOD" "$S3_MOD"
+if [[ -n $rest_tag ]]; then
+    bump arkrest "chore(arkrest): require ark v$version" "$ROOT_MOD@v$version"
+    tag "$rest_tag" "arkrest $rest_version"
+fi
+
+bump cmd/ark "chore(cmd/ark): require ark, arkdocker, arks3 $version and arkrest $rest_version" \
+    "$ROOT_MOD@v$version" "$DOCKER_MOD@v$version" "$S3_MOD@v$version" "$REST_MOD@$rest_version"
 tag "cmd/ark/v$version" "cmd/ark v$version"
 
 run git checkout -q main

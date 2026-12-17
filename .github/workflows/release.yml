@@ -3,7 +3,7 @@ name: release
 
 on:
   push:
-    # root tags only, arkdocker/v*, arks3/v* and cmd/ark/v* do not match
+    # root tags only, arkdocker/v*, arks3/v*, arkrest/v* and cmd/ark/v* do not match
     tags:
       - "v*"
 
@@ -45,7 +45,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # main is protected (pull requests only), so the script pushes tags only;
       # the bump commits hang off the tags, not off main.
-      - name: Tag arkdocker, arks3 and cmd/ark
+      - name: Tag arkdocker, arks3, arkrest and cmd/ark
         run: scripts/release.sh --push "${GITHUB_REF_NAME#v}"
       # Tags pushed with GITHUB_TOKEN start no workflow, so the build runs here,
       # from the cmd/ark tag. goreleaser OSS cannot strip the cmd/ark/ prefix and
