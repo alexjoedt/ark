@@ -6,7 +6,7 @@ require (
 	github.com/alexjoedt/ark v1.2.0
 	github.com/alexjoedt/ark/arkdocker v1.2.0
 	github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd
-	github.com/alexjoedt/ark/arks3 v0.0.0-20261217062325-9b6db6dd5d80
+	github.com/alexjoedt/ark/arks3 v0.0.0-20261217070101-246a32f97f0b
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/moby/moby/api v1.57.1

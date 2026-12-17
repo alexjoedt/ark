@@ -6,8 +6,8 @@ github.com/alexjoedt/ark/arkdocker v1.2.0 h1:Ad+zgl8BQrIM6zQpIIMU5HqrpFtxzgrE2h5
 github.com/alexjoedt/ark/arkdocker v1.2.0/go.mod h1:mVef/lxE5NsWxAOEjGdsWbK7mAhoZlp/YJNJC9QfLS4=
 github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd h1:1/UlPP3K+5YIba4VlNLaQZ9UKZeIw1NeQp8Y7769DZc=
 github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd/go.mod h1:INcIqLhev9PpyNa07p6/KFdtoO4mFtllIDnJmOJb1S4=
-github.com/alexjoedt/ark/arks3 v0.0.0-20261217062325-9b6db6dd5d80 h1:cD26mkamje3hY6ZssBrwcH0lH2FcIyoOsyZ5AyzUquo=
-github.com/alexjoedt/ark/arks3 v0.0.0-20261217062325-9b6db6dd5d80/go.mod h1:UyzkARZr9fW3mZdRgWY3nurlJT9RDV/HMY0Eb342BDo=
+github.com/alexjoedt/ark/arks3 v0.0.0-20261217070101-246a32f97f0b h1:Ye7hjeonp7xl3zzPFVt3US9nUoq9WQrvgTWndlWihh8=
+github.com/alexjoedt/ark/arks3 v0.0.0-20261217070101-246a32f97f0b/go.mod h1:u6qjG46LsqbY4HnCe5tH2/DSvDqofMdHjt8+KRZpVXQ=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=
