@@ -301,7 +301,7 @@ func TestDecodeRejects(t *testing.T) {
 			"backup: &b\n  path: /p\nforget:\n  <<: *b\n",
 			"line 2: forget.path: unknown field",
 		},
-		{"syntax", "repo: [\n", "line 1: did not find expected node content"},
+		{"syntax", "repo: [\n", "line 2: did not find expected node content"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

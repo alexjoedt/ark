@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/alexjoedt/ark/arkuri"
 )
@@ -123,10 +123,10 @@ func decodeStruct(n *yaml.Node, v reflect.Value, path, dir string) error {
 				val = decimal(val)
 			}
 			if err := val.Decode(f.v.Addr().Interface()); err != nil {
-				if _, ok := errors.AsType[*yaml.TypeError](err); ok {
-					return fieldErrorf(val.Line, p, "want %s", describe(f.v.Type()))
+				if reason := decodeReason(err); reason != "" {
+					return fieldErrorf(val.Line, p, "%s", reason)
 				}
-				return fieldErrorf(val.Line, p, "%s", strings.TrimPrefix(err.Error(), "yaml: "))
+				return fieldErrorf(val.Line, p, "want %s", describe(f.v.Type()))
 			}
 			if f.positive && f.v.Int() <= 0 {
 				return fieldErrorf(val.Line, p, "%d: want 1 or more", f.v.Int())
@@ -297,7 +297,7 @@ func structFields(v reflect.Value) (map[string]field, error) {
 
 // collectFields maps the yaml keys of v's fields to the fields, with the
 // fields of inline structs at v's level. A key used by two fields fails, as
-// it does in yaml.v3.
+// it does in yaml.
 func collectFields(v reflect.Value, out map[string]field) error {
 	t := v.Type()
 	for i := range t.NumField() {
@@ -382,6 +382,25 @@ func decimal(n *yaml.Node) *yaml.Node {
 	return &c
 }
 
+// decodeReason returns what err, from decoding a node, says beyond a value of
+// the wrong kind, or "" when it says only that. yaml collects the errors of an
+// UnmarshalText or UnmarshalYAML next to its own, which only their text tells
+// apart.
+func decodeReason(err error) string {
+	if errs, ok := errors.AsType[*yaml.LoadErrors](err); ok {
+		for _, e := range errs.Errors {
+			if !strings.HasPrefix(e.Message, "cannot construct ") {
+				return e.Message
+			}
+		}
+		return ""
+	}
+	if e, ok := errors.AsType[*yaml.LoadError](err); ok {
+		return e.Message
+	}
+	return err.Error()
+}
+
 func describe(t reflect.Type) string {
 	if t == durationType {
 		return "a duration such as 30s or 5m"
@@ -431,10 +450,7 @@ func expandNode(n *yaml.Node, path string) (*yaml.Node, error) {
 		if out != n.Value {
 			c.Value = out
 			if n.Style&(yaml.TaggedStyle|yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
-				c.Tag = ""
-				if c.ShortTag() == "!!null" {
-					c.Tag = "!!str"
-				}
+				c.Tag = plainTag(out)
 			}
 		}
 	case yaml.SequenceNode, yaml.MappingNode:
@@ -452,6 +468,27 @@ func expandNode(n *yaml.Node, path string) (*yaml.Node, error) {
 		}
 	}
 	return &c, nil
+}
+
+// plainTag returns the tag of the plain scalar s, with !!str for a null.
+// [yaml.Node.ShortTag] does not look at the value of an untagged scalar.
+func plainTag(s string) string {
+	n := yaml.Node{Kind: yaml.ScalarNode, Value: s}
+	var v any
+	if err := n.Decode(&v); err != nil {
+		return "!!str"
+	}
+	switch v.(type) {
+	case bool:
+		return "!!bool"
+	case int, int64, uint64:
+		return "!!int"
+	case float64:
+		return "!!float"
+	case time.Time:
+		return "!!timestamp"
+	}
+	return "!!str"
 }
 
 // expandString replaces $NAME and ${NAME} with the variable's value and $$
