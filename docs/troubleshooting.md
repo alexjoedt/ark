@@ -5,7 +5,7 @@ case by the message `ark` printed or by its exit code. Every error message start
 
 | Exit code | Meaning | Section |
 |---|---|---|
-| 1 | a failure that has no code of its own | depends on the message |
+| 1 | a failure that has no code of its own | depends on the message, for storage errors [S3](#s3-repositories) and [REST](#rest-repositories) |
 | 2 | wrong usage, or a missing password or confirmation | [Setup](#setup-errors), [Scripts](#cron-and-scripts) |
 | 3 | the repository is locked | [Locked repository](#locked-repository) |
 | 4 | snapshot not found | [Snapshot IDs](#snapshot-ids) |
@@ -37,8 +37,9 @@ local path that contains a colon needs a slash in front of it, such as `./backup
 ### `repository path ... exists and is not empty`
 
 `ark init` only creates a repository in an empty or missing directory. If a repository is already
-there, you don't need to initialize it again. For an `s3:` repository, the message reads
-`repository ... exists and is not empty`: the prefix already holds an object.
+there, you don't need to initialize it again. For an `s3:` or `rest:` repository, the message reads
+`repository ... exists and is not empty`: the prefix already holds an object, or the served
+directory a file.
 
 ### `unsupported repository format`
 
@@ -110,6 +111,70 @@ mistyped location never fills a new bucket.
 
 An existing bucket without a repository under the prefix fails with
 [`repository is not initialized`](#repository-is-not-initialized) instead.
+
+## REST repositories
+
+These are the usual reasons a `rest:` repository doesn't open. [REST options](cli/index.md#rest-options)
+describes the location and the token, and [`ark serve`](cli/commands.md#serve) the server.
+
+### `access refused: 401 Unauthorized`
+
+The full message ends with `access refused: 401 Unauthorized (check ARK_REST_TOKEN)`. The server got
+no token or another one than its own. ark doesn't repeat such a request.
+
+- Check that `ARK_REST_TOKEN` is set where ark runs. A cron job or a systemd unit doesn't see the
+  variables of your shell: give it an `--env-file`. A profile hook never sees the variable.
+- Compare it with the token of the server: the file of `--token-file`, or else the server's
+  `ARK_REST_TOKEN`. The server reads the token only when it starts, so restart it after a change.
+- `ark serve` logs `request without the right token refused` for each such request. If the line is
+  missing, something in front of the server refused the request, such as a proxy with a login of its
+  own. An answer 403 always comes from there.
+
+The token isn't the password of the repository. A wrong password gives
+[`wrong password or no key file matches`](#wrong-password-or-no-key-file-matches).
+
+### `is not from an arkrest handler`
+
+Something else answered, such as a proxy, a website, or another service on that port. The message
+starts with its answer:
+
+| Answer | Cause | Fix |
+|---|---|---|
+| `404 Not Found` | the host is right, but nothing is served at that path | write the path the proxy or the program uses, such as `rest:https://backup.example.com/web1` |
+| `400 Bad Request` | often plain HTTP sent to an HTTPS port | write `rest:https://` |
+| `413 Request Entity Too Large` | the proxy refuses a large upload; small requests still work, so only a backup fails | raise its limit, see [Behind a reverse proxy](cli/commands.md#behind-a-reverse-proxy) |
+| `502 Bad Gateway`, `504 Gateway Timeout` | the proxy can't reach the server, or didn't wait long enough for it | start the server, or raise the proxy's read timeout |
+
+Nothing was read as missing or empty, and `ark init` writes nothing at such an address.
+
+### `404 Not Found, code "unknown_route"`
+
+The server is right, but the location has more path than it is served at, such as
+`rest:https://backup.example.com/web1/sub`. Remove the extra part. `ark serve` is served at the root,
+so without a proxy the location has no path at all: `rest:http://backup.example.com:8000`.
+
+### `is a redirect to https://..., which is not followed`
+
+The location says `rest:http://`, and the server sends every plain HTTP request on to HTTPS. Write
+`rest:https://` with the host the message names. ark doesn't follow the redirect, but it already
+sent the token in plain text to get this answer. If someone could have listened, set a new token on
+the server.
+
+A redirect to another host, such as a login page, means that the location is wrong or that a login
+stands in front of the server.
+
+### `server gave HTTP response to HTTPS client`
+
+The location says `rest:https://`, and the server speaks plain HTTP on that port. Either write
+`rest:http://` and read [what that shows](cli/index.md#rest-options), or start `ark serve` with a
+certificate.
+
+### `failed to verify certificate`
+
+The server's certificate isn't signed by a CA this machine trusts, has expired, or belongs to
+another host name. The rest of the message says which. ark has no switch to skip the check. Add a
+private CA to the trust store of the system. If the CA is a public one, the server may send its own
+certificate without the chain.
 
 ## Passwords
 

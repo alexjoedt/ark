@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +19,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/alexjoedt/ark"
+	"github.com/alexjoedt/ark/arkrest"
 )
 
 // serveProc is a running ark serve child.
@@ -140,6 +144,55 @@ func TestServeLifecycle(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &checked); err != nil || code != 0 ||
 		checked.SnapshotsChecked != 1 || len(checked.Errors) != 0 {
 		t.Errorf("check of the directory: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// TestServeTokenAloneDeletesTheRepository reads, replaces and deletes every
+// object of a repository with the token and without the password. Without a
+// token, anyone who reaches the address can do the same.
+func TestServeTokenAloneDeletesTheRepository(t *testing.T) {
+	for name, token := range map[string]string{"token": restToken, "no auth": ""} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			t.Setenv("ARK_REST_TOKEN", token)
+			dir := t.TempDir()
+			args := []string{"--listen", "127.0.0.1:0"}
+			if token == "" {
+				args = append(args, "--insecure-no-auth")
+			}
+			url, _ := serveChild(t, dir, args...)
+			b, err := arkrest.New(arkrest.Config{BaseURL: url, Token: token})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			if err := ark.Init(ctx, b, ark.NewPassword("unknown to the attacker")); err != nil {
+				t.Fatal(err)
+			}
+
+			deleted := 0
+			for typ := ark.ConfigFile; typ <= ark.LostPackFile; typ++ {
+				err := b.List(ctx, typ, func(info ark.BlobInfo) error {
+					h := ark.Handle{Type: typ, Name: info.Name}
+					rc, err := b.Get(ctx, h)
+					if err != nil {
+						return err
+					}
+					rc.Close()
+					deleted++
+					return errors.Join(b.Put(ctx, h, strings.NewReader("replaced")), b.Delete(ctx, h))
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if deleted < 2 {
+				t.Errorf("%d objects deleted, want at least the config and a key file", deleted)
+			}
+			if err := ark.Init(ctx, b, ark.NewPassword("of the attacker")); err != nil {
+				t.Errorf("the directory still holds a repository: %v", err)
+			}
+		})
 	}
 }
 

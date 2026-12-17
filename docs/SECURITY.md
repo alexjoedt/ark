@@ -39,7 +39,7 @@ In scope are three attackers, alone or together:
 - A passive reader of the backend: reads every object, listing, name and size, as often as they like.
 - An active writer on the backend: modifies, truncates, swaps, moves, deletes and puts back old
   objects, and copies objects in from another repository, also one opened with the same password.
-- A network attacker between the client and an sftp server or an S3 store.
+- A network attacker between the client and an sftp server, an S3 store, or a `rest:` server.
 
 The guarantees hold for a repository created with a password. Data sent over sftp is already
 sealed, so a network attacker on that path gains no more than an attacker on the backend: with the
@@ -52,6 +52,18 @@ the passive reader with read access and the active writer with write access. The
 network attacker on `s3:http://`, and on `s3:https://` for one with a certificate the client
 trusts. The store also sees what ark asks of it: the access key ID, the client's address, and
 every key, size, and byte range read, with its time. The secret key stays with the client.
+
+For a `rest:` repository, the backend is the server and the storage behind it. Whoever runs either
+is the passive reader and the active writer. So is every holder of the token, since the token is the
+only thing `ark serve` asks for and it knows no read-only one, every accepted risk included; with
+`--insecure-no-auth`, so is everybody who reaches the address:
+`TestServeTokenAloneDeletesTheRepository`. The same holds for a network attacker on `rest:http://`,
+who reads the token there, and on `rest:https://` for one with a certificate the client trusts. The
+server also sees what ark asks of it: the token, the client's address, and every object name, size,
+and byte range read, with its time. The password stays with the client, and the server needs none,
+so it can't read a file name or any content: `TestPlainHTTPShowsTheTokenAndNoPlaintext`. A program
+that mounts `arkrest.Handler` brings its own authentication, and the holder of what that accepts
+takes the place of the token holder.
 
 ## Format
 
@@ -205,6 +217,19 @@ every key, size, and byte range read, with its time. The secret key stays with t
   credentials file, or IAM, opening the repository fails: `TestNewRefusesAnonymousCredentials`.
   When expired credentials find no replacement, the next call fails instead of going out
   unsigned: `TestSignedChainRefusesAnAnonymousRefresh`.
+- `ark serve` starts only with a token or with `--insecure-no-auth`: `TestServeRefusals`. With a
+  token, no request without it reaches the repository, whatever its method, and a client without it
+  can't hold a connection open by announcing a body: `TestRequireToken`,
+  `TestRequireTokenCutsABodyThatNeverComes`.
+- `rest:https://` checks the server's certificate against the system's roots, and one they don't
+  vouch for fails the call before the token or a request is sent:
+  `TestUntrustedServerCertificateGetsNoToken`.
+- `arkrest` sends the token to no other host than the one of the location, also when the server
+  redirects, and no error of the client names it: `TestClientToken`. The log of `ark serve` holds
+  neither its token nor a wrong one it was sent: `TestServeOutput`.
+- A `rest:` location takes no credential: a user or password in it is refused with an error that
+  doesn't echo the location: `TestParseLocation`.
+- Profile hooks don't see `ARK_REST_TOKEN`, like the passwords: `TestHooksDoNotSeeSecrets`.
 - No command takes a password as a flag, so it never lands in argv; the inputs are `ARK_PASSWORD`,
   `--password-file` or `ARK_PASSWORD_FILE`, `--password-command` or `ARK_PASSWORD_COMMAND`, a
   profile's `password-file` or `password-env`, and the prompt; `ark key passwd` takes the new one
@@ -280,11 +305,21 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
   bodies, and can answer as the store. The secret key itself never crosses the wire, since each
   request is only signed with it, and a session token travels in plain text:
   `TestPlainHTTPSendsTheKeyIDButNeverTheSecret`.
+- `rest:http://` sends the token in plain text with every request, and `ark serve` speaks plain HTTP
+  unless it has a certificate. A listener on the path sees the token, every object name and size, and
+  the sealed bodies, but neither the password nor any content:
+  `TestPlainHTTPShowsTheTokenAndNoPlaintext`. `ark serve` warns at the start when it would take a
+  token over plain HTTP beyond loopback: `TestServeWarnsAboutATokenOverPlainHTTP`.
+- The token alone is enough to delete the repository. Its holder needs no password to read, replace,
+  and delete every object, the config and the key files included, and to put a repository of their own in its
+  place: `TestServeTokenAloneDeletesTheRepository`.
 
 ## Out of scope
 
 - A compromised client holding the password: it can read, forge and delete everything. ark has
-  no append-only mode against it.
+  no append-only mode against it. The same goes for a client that holds only the token of a `rest:`
+  repository, which can delete everything: `ark serve` has one token with every right, no users, and
+  no quota. Keep a second copy of the repository where no client can write.
 - Side channels on the client host: memory, swap, core dumps and timing. Key material is not zeroed
   in memory and core dumps are not disabled.
 - A leaked master key: ChangePassword re-seals the same key, a leaked repository needs a new one.

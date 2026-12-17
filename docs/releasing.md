@@ -64,9 +64,10 @@ has used it. `scripts/release.sh` derives it from the tags, with no file and no 
   from an abandoned root version; the final release then tags it without.
 - Existing tags are skipped, so a rerun after a failure finds the tag it made, keeps it and pushes it.
 
-While the epic branch of `arkrest` is open, `cmd/ark/go.mod` on it requires an `arkrest` commit
-(a pseudo-version). After the squash merge of that branch, re-pin the require to a commit on `main`
-(`go get github.com/alexjoedt/ark/arkrest@<commit>`, then `task tidy`) before the next release.
+While the epic branch of `arkrest` is open, `cmd/ark/go.mod` and `examples/go.mod` on it require an
+`arkrest` commit (a pseudo-version). After the squash merge of that branch, re-pin both to a commit on
+`main` (`go get github.com/alexjoedt/ark/arkrest@<commit>`, then `task tidy`) before the next release.
+The script checks only the pin of `cmd/ark`.
 `scripts/release.sh`, also with `--dry-run`, refuses a pin whose commit is not on `main` or is older
 than the last change under `arkrest/` on `main`, as long as the root tag does not exist. Once it does,
 the script only warns: a re-pin would move `main` away from the tag, and the release writes its own

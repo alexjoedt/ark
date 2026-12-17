@@ -7,8 +7,8 @@
 
 # ark
 
-Deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP or
-S3 repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
+Deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP,
+S3 or REST repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
 
 **Documentation: <https://alexjoedt.github.io/ark/>**
 
@@ -28,7 +28,10 @@ an API export. Content is split with FastCDC, stored once, compressed with zstd 
   out of the core.
 - `github.com/alexjoedt/ark/arks3` is the S3 backend, in its own module so the S3 client stays out
   of the core.
-- `github.com/alexjoedt/ark/cmd/ark` is the `ark` binary, a restic-style CLI.
+- `github.com/alexjoedt/ark/arkrest` reaches a repository over HTTP: the client backend and an
+  `http.Handler` that serves any backend, in its own module at v0.
+- `github.com/alexjoedt/ark/cmd/ark` is the `ark` binary, a restic-style CLI. `ark serve` puts a local
+  repository behind HTTP.
 
 ## Install
 
@@ -56,7 +59,7 @@ go get github.com/alexjoedt/ark
 CLI:
 
 ```bash
-export ARK_REPOSITORY=/srv/ark        # or sftp://backup@nas/srv/ark, s3:https://host/bucket/ark
+export ARK_REPOSITORY=/srv/ark        # or sftp://backup@nas/srv/ark, s3:https://host/bucket/ark, rest:https://host/ark
 export ARK_PASSWORD_FILE=/etc/ark/password
 
 ark init
@@ -107,7 +110,8 @@ The same pages are in [docs/](docs/), along with [how a release is cut](docs/rel
 
 ## Development
 
-Four modules in one workspace: the root, `arkdocker/`, `cmd/ark/` and the untagged `examples/`.
+Six modules in one workspace: the root, `arkdocker/`, `arkrest/`, `arks3/`, `cmd/ark/` and the
+untagged `examples/`.
 
 ```bash
 task test    # go test across the workspace, then go mod verify

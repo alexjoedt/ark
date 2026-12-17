@@ -22,14 +22,19 @@ The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/alexjoedt/ark).
 ```bash
 go get github.com/alexjoedt/ark
 go get github.com/alexjoedt/ark/arkdocker   # only for Docker volumes
+go get github.com/alexjoedt/ark/arks3       # only for S3
+go get github.com/alexjoedt/ark/arkrest     # only for a repository over HTTP
 ```
 
-ark ships as three modules, so the Docker SDK stays out of programs that don't need it:
+ark ships as five modules, so the Docker SDK and the S3 client stay out of programs that don't need
+them:
 
 | Module | Holds |
 |---|---|
 | `github.com/alexjoedt/ark` | the core package `ark`, the backends, `arkfs`, `arkprofile`, `arkfind`, `arkglob`, and `arktest` |
 | `github.com/alexjoedt/ark/arkdocker` | Docker volumes |
+| `github.com/alexjoedt/ark/arks3` | the S3 backend |
+| `github.com/alexjoedt/ark/arkrest` | the HTTP client backend and the handler that serves one, at v0 |
 | `github.com/alexjoedt/ark/cmd/ark` | the `ark` binary, see [CLI](cli/index.md) |
 
 ## Back up and restore a directory
@@ -84,7 +89,7 @@ out of the program that runs every day.
 repository. At setup, call `Empty` on the backend first and stop when it returns false, as
 `ark init` does. `arksftp.Backend.Empty` reports true for a missing or empty directory.
 `arks3.Backend.Empty` reports true for a prefix that holds no object, and returns an error for a
-missing bucket; `arks3.Backend.CreateBucket` creates it.
+missing bucket; `arks3.Backend.CreateBucket` creates it. `arkrest.Backend.Empty` asks the server.
 `arklocal.Backend.Empty` reports true for an empty directory, and returns an error when the path
 no longer names the directory `New` opened, for example after the volume was unmounted. A backend
 wrapped by `ark.Instrument` forwards the call, or returns an error wrapping
@@ -320,8 +325,9 @@ no matter how large the snapshot is.
 | [`arklocal`](https://pkg.go.dev/github.com/alexjoedt/ark/arklocal) | a local directory |
 | [`arksftp`](https://pkg.go.dev/github.com/alexjoedt/ark/arksftp) | a directory over SFTP |
 | [`arks3`](https://pkg.go.dev/github.com/alexjoedt/ark/arks3) | a bucket over the S3 protocol, in its own module |
+| [`arkrest`](https://pkg.go.dev/github.com/alexjoedt/ark/arkrest) | a repository over HTTP, and the handler that serves one, in its own module |
 | [`arkmem`](https://pkg.go.dev/github.com/alexjoedt/ark/arkmem) | memory, for tests |
-| [`arkuri`](https://pkg.go.dev/github.com/alexjoedt/ark/arkuri) | opens one of the above from a string; `s3:` once registered |
+| [`arkuri`](https://pkg.go.dev/github.com/alexjoedt/ark/arkuri) | opens one of the above from a string; `s3:` and `rest:` once registered |
 | **Sources and sinks** | |
 | [`arkfs`](https://pkg.go.dev/github.com/alexjoedt/ark/arkfs) | a local directory, with hardlinks, xattrs, and excludes |
 | [`arkdocker`](https://pkg.go.dev/github.com/alexjoedt/ark/arkdocker) | a Docker volume, and an `Engine` that stops and restarts the containers that use it |
@@ -347,5 +353,6 @@ Each example is a `main` package in the
 | [`customsink`](https://github.com/alexjoedt/ark/tree/main/examples/customsink) | an `ark.Sink` that restores a snapshot into a zip archive |
 | [`restoreone`](https://github.com/alexjoedt/ark/tree/main/examples/restoreone) | a wrapper `ark.Sink` that restores one file to a path of your choice |
 | [`custombackend`](https://github.com/alexjoedt/ark/tree/main/examples/custombackend) | an `ark.Backend` over a key-value store, with its conformance test |
+| [`restproxy`](https://github.com/alexjoedt/ark/tree/main/examples/restproxy) | an `arkrest.Handler` per repository behind a token of its own, over SFTP with a new connection after a loss, and the client |
 | [`observe`](https://github.com/alexjoedt/ark/tree/main/examples/observe) | progress, lock events, and backend statistics logged through slog |
 | [`profile`](https://github.com/alexjoedt/ark/tree/main/examples/profile) | a backup and a forget from a profile built in code, and a scheduler's configuration that embeds a profile |

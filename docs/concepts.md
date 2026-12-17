@@ -6,8 +6,8 @@ it helps when you plan one.
 
 ## Repository
 
-A repository is a directory, on a local disk or on a server reached over SFTP, or a prefix in an
-S3 bucket. Everything ark
+A repository is a directory, on a local disk or on a server reached over SFTP or HTTP, or a prefix
+in an S3 bucket. Everything ark
 knows about your backups lives there. No database or state on the machine that runs the backup
 is involved, so any machine with the password can read the repository.
 
