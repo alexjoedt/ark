@@ -7,6 +7,7 @@
 package arkrest
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,12 @@ const (
 
 	pathObjects = "/v1/objects/"
 	pathSync    = "/v1/sync"
+
+	// minPiece and maxPiece bound the buffer between the body of a Get and the
+	// client. A remote backend answers each read with a round trip, and an
+	// object that fits is read whole before the answer starts.
+	minPiece = 32 << 10
+	maxPiece = 2 << 20
 )
 
 // failure is an error answer. The text goes to the client and never holds
@@ -207,9 +214,25 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request, obj ark.Handle) {
 	}
 	defer body.Close()
 
-	objectHeader(w, info.Size)
 	src := &source{r: body}
-	if err := send(w, src, info.Size); err != nil {
+	buf := bufio.NewReaderSize(src, int(max(min(info.Size, maxPiece-1)+1, minPiece)))
+	whole, err := buf.Peek(buf.Size())
+	if errors.Is(err, io.EOF) {
+		// What was read counts, not the Stat: a lock is replaced in place
+		// while its holder refreshes it, with another size.
+		objectHeader(w, int64(len(whole)))
+		if _, err := w.Write(whole); err != nil { //nolint:gosec // stored bytes, sent as application/octet-stream
+			h.log(r, err, true)
+		}
+		return
+	}
+	if err != nil {
+		h.failRead(w, r, err)
+		return
+	}
+
+	objectHeader(w, info.Size)
+	if err := send(w, buf, info.Size); err != nil {
 		h.log(r, err, src.err == nil && !errors.Is(err, errResized))
 		panic(http.ErrAbortHandler)
 	}
@@ -245,8 +268,14 @@ func (h *handler) getRange(w http.ResponseWriter, r *http.Request, obj ark.Handl
 	}
 	buf, err := h.backend.GetRange(r.Context(), obj, offset, length)
 	if errors.Is(err, io.ErrUnexpectedEOF) {
-		refuse(w, failShortObject)
-		return
+		// A connection to the store that was cut fails with the same error, and
+		// a client takes short_object for damage: only the size tells.
+		info, statErr := h.backend.Stat(r.Context(), obj)
+		if statErr == nil && length > info.Size-offset {
+			refuse(w, failShortObject)
+			return
+		}
+		err = errors.Join(err, statErr)
 	}
 	if err != nil {
 		h.failRead(w, r, err)

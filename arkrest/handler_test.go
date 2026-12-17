@@ -409,13 +409,13 @@ func (b failing) GetRange(context.Context, ark.Handle, int64, int64) ([]byte, er
 
 func (b failing) Stat(context.Context, ark.Handle) (ark.BlobInfo, error) {
 	if b.midway {
-		return ark.BlobInfo{Size: 1 << 20}, nil
+		return ark.BlobInfo{Size: 4 << 20}, nil
 	}
 	return ark.BlobInfo{}, b.err
 }
 
 func (b failing) Get(context.Context, ark.Handle) (io.ReadCloser, error) {
-	return io.NopCloser(io.MultiReader(strings.NewReader(strings.Repeat("x", 1<<19)), errReader{b.err})), nil
+	return io.NopCloser(io.MultiReader(strings.NewReader(strings.Repeat("x", 3<<20)), errReader{b.err})), nil
 }
 
 func (b failing) List(_ context.Context, _ ark.HandleType, fn func(ark.BlobInfo) error) error {
@@ -434,8 +434,7 @@ type errReader struct{ err error }
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 // TestHandlerKeepsTheBackendsErrorToItself also wraps a missing object, which
-// only a read of one object may report, and a short read of the store, which
-// only a range may.
+// only a read of one object may report, and a short read of the store.
 func TestHandlerKeepsTheBackendsErrorToItself(t *testing.T) {
 	plain := errors.New("sftp://backup@10.0.0.7/srv/vault: disk on fire")
 	requests := []struct {
@@ -448,7 +447,12 @@ func TestHandlerKeepsTheBackendsErrorToItself(t *testing.T) {
 		{"GET", "/v1/objects/keys", "", []error{plain, ark.ErrObjectNotFound, io.ErrUnexpectedEOF}},
 		{"GET", "/v1/objects/keys/a", "", []error{plain, io.ErrUnexpectedEOF}},
 		{"HEAD", "/v1/objects/keys/a", "", []error{plain, io.ErrUnexpectedEOF}},
-		{"GET", "/v1/objects/keys/a", "bytes=0-1", []error{plain, fs.ErrNotExist, context.Canceled}},
+		{
+			"GET",
+			"/v1/objects/keys/a",
+			"bytes=0-1",
+			[]error{plain, fs.ErrNotExist, context.Canceled, io.ErrUnexpectedEOF},
+		},
 	}
 	type key struct{}
 	for _, req := range requests {
@@ -505,6 +509,24 @@ func TestHandlerListingThatFailsMidwayHasNoEndLine(t *testing.T) {
 	}
 }
 
+// TestHandlerRangeOfACutAnswerIsNoShortObject fails a range inside the object
+// with the error of one past its end, as a store does whose answer was cut.
+func TestHandlerRangeOfACutAnswerIsNoShortObject(t *testing.T) {
+	var log bytes.Buffer
+	b := failing{err: fmt.Errorf("store: %w", io.ErrUnexpectedEOF), midway: true}
+	srv := httptest.NewServer(arkrest.Handler(b, arkrest.WithLogger(slog.New(slog.NewTextHandler(&log, nil)))))
+	inside := send(t, "GET", srv.URL+"/v1/objects/datapacks/a", "bytes=4194302-4194303", "")
+	logged := log.String()
+	past := send(t, "GET", srv.URL+"/v1/objects/datapacks/a", "bytes=4194303-4194304", "")
+	srv.Close()
+
+	checkAnswer(t, inside, 500, "internal")
+	if !strings.Contains(logged, "level=ERROR") {
+		t.Errorf("log: %s", logged)
+	}
+	checkAnswer(t, past, 416, "short_object")
+}
+
 // resized reports another size for an object than Get then yields.
 type resized struct {
 	ark.Backend
@@ -515,15 +537,33 @@ func (b resized) Stat(context.Context, ark.Handle) (ark.BlobInfo, error) {
 	return ark.BlobInfo{Size: b.size}, nil
 }
 
-// TestHandlerBreaksOffAnIncompleteObject covers a body that fails midway and
-// an object replaced between the read of its size and of its content.
-func TestHandlerBreaksOffAnIncompleteObject(t *testing.T) {
+// TestHandlerServesASmallObjectReplacedMeanwhile covers a lock its holder
+// refreshes between the read of its size and of its content.
+func TestHandlerServesASmallObjectReplacedMeanwhile(t *testing.T) {
 	mem := arkmem.New()
-	put(t, mem, ark.KeyFile, "a", "content")
+	put(t, mem, ark.LockFile, "a", "content")
+	for _, size := range []int64{0, 6, 7, 8, 1 << 20, 4 << 20} {
+		srv := httptest.NewServer(arkrest.Handler(resized{mem, size}))
+		got := send(t, "GET", srv.URL+"/v1/objects/locks/a", "", "")
+		srv.Close()
+		checkAnswer(t, got, 200, "")
+		if got.body != "content" || got.header.Get("Content-Length") != "7" {
+			t.Errorf("size %d: body %q, Content-Length %s", size, got.body, got.header.Get("Content-Length"))
+		}
+	}
+}
+
+// TestHandlerBreaksOffAnIncompleteObject covers a body that fails midway and
+// an object too large to hold that was replaced between the read of its size
+// and of its content.
+func TestHandlerBreaksOffAnIncompleteObject(t *testing.T) {
+	const size = 3 << 20
+	mem := arkmem.New()
+	put(t, mem, ark.KeyFile, "a", strings.Repeat("x", size))
 	backends := map[string]ark.Backend{
 		"fails midway": failing{err: errors.New("disk on fire"), midway: true},
-		"shorter":      resized{mem, 8},
-		"longer":       resized{mem, 6},
+		"shorter":      resized{mem, size + 1},
+		"longer":       resized{mem, size - 1},
 		"not empty":    resized{mem, 0},
 	}
 	for name, b := range backends {
@@ -543,6 +583,51 @@ func TestHandlerBreaksOffAnIncompleteObject(t *testing.T) {
 				t.Errorf("log: %s", log.String())
 			}
 		})
+	}
+}
+
+// counted counts the reads of the body of a Get, each a round trip on a
+// remote backend.
+type counted struct {
+	ark.Backend
+	reads *int
+}
+
+func (b counted) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
+	rc, err := b.Backend.Get(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{countedReader{rc, b.reads}, rc}, nil
+}
+
+type countedReader struct {
+	r     io.Reader
+	reads *int
+}
+
+func (r countedReader) Read(p []byte) (int, error) {
+	*r.reads++
+	return r.r.Read(p)
+}
+
+func TestHandlerReadsALargeObjectInLargePieces(t *testing.T) {
+	content := strings.Repeat("0123456789abcdef", 1<<20)
+	mem := arkmem.New()
+	put(t, mem, ark.TreePackFile, "ab", content)
+	reads := 0
+	srv := httptest.NewServer(arkrest.Handler(counted{mem, &reads}))
+	got := send(t, "GET", srv.URL+"/v1/objects/treepacks/ab", "", "")
+	srv.Close()
+	checkAnswer(t, got, 200, "")
+	if got.body != content {
+		t.Errorf("got %d other bytes, want %d", len(got.body), len(content))
+	}
+	if reads > 10 {
+		t.Errorf("%d reads for 16 MiB, want pieces of 2 MiB", reads)
 	}
 }
 

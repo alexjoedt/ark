@@ -23,11 +23,14 @@ whole. Each can end in deleted packs or a second `ark init`. The user decided on
 - The body of an error is one line of plain text for humans. It never holds the error text of the
   served backend, which goes to the log of the server.
 - A range is `Range: bytes=<first>-<last>` and nothing else. One that ends past the object is 416,
-  never a short 206.
+  never a short 206. The handler compares it with the size before it says so, because a store whose
+  answer was cut fails with the same error, and a client reads 416 as a damaged pack.
 - A listing is one JSON object per line with `name` and `size`, and `{"end":true}` as its last
   line. Without that line it was cut.
 - A GET of an object always has a `Content-Length`. The handler asks the served backend for the
-  size first and breaks the connection off when the content has another length.
+  size first and breaks the connection off when the content has another length. An object of less
+  than 2 MiB is read whole before the answer starts and gets the length that was read, because a
+  lock is replaced in place with another size.
 - The handler answers in no case with a redirect, and a client follows none.
 
 Rejected options:
@@ -48,5 +51,6 @@ Rejected options:
 - A GET of a whole object costs the served backend two calls. Packs are read by ranges, which
   cost one.
 - `TestHandlerRoutes`, `TestHandlerRefusesBeforeTheBackend`,
-  `TestHandlerKeepsTheBackendsErrorToItself`, `TestHandlerListingThatFailsMidwayHasNoEndLine` and
-  `TestHandlerBreaksOffAnIncompleteObject` pin the server side.
+  `TestHandlerKeepsTheBackendsErrorToItself`, `TestHandlerListingThatFailsMidwayHasNoEndLine`,
+  `TestHandlerRangeOfACutAnswerIsNoShortObject`, `TestHandlerServesASmallObjectReplacedMeanwhile`
+  and `TestHandlerBreaksOffAnIncompleteObject` pin the server side.
