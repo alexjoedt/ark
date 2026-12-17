@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,10 +19,33 @@ import (
 	"time"
 )
 
-// serveChild runs ark serve over dir in a process of its own, without any
-// repository password, and returns the URL of its start line and a func that
-// returns the stderr lines so far.
-func serveChild(t *testing.T, dir string, args ...string) (string, func() []string) {
+// serveProc is a running ark serve child.
+type serveProc struct {
+	url  string
+	cmd  *exec.Cmd
+	done <-chan struct{}
+	mu   *sync.Mutex
+	logs *[]string
+}
+
+// stderr returns the stderr lines so far.
+func (p serveProc) stderr() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), *p.logs...)
+}
+
+// exit waits for the child to end and returns its exit code, -1 for a signal.
+func (p serveProc) exit(t *testing.T) int {
+	t.Helper()
+	<-p.done
+	return exitCode(t, p.cmd)
+}
+
+// startServe runs ark serve over dir in a process of its own, without any
+// repository password, and waits for its start line. A stop timeout other than
+// the default is set through envServeStop in the environment of the caller.
+func startServe(t *testing.T, dir string, args ...string) serveProc {
 	t.Helper()
 	cmd := cliChild(t, append([]string{"-r", dir, "serve"}, args...)...)
 	cmd.Env = append(cmd.Env, "ARK_INSECURE_NO_PASSWORD=", "ARK_PASSWORD=")
@@ -52,20 +76,22 @@ func serveChild(t *testing.T, dir string, args ...string) (string, func() []stri
 		<-done
 		_ = cmd.Wait()
 	})
-	read := func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string(nil), lines...)
-	}
+	p := serveProc{cmd: cmd, done: done, mu: &mu, logs: &lines}
 	select {
-	case u := <-url:
-		return u, read
+	case p.url = <-url:
 	case <-done:
-		t.Fatalf("ark serve ended without a start line: %q", read())
+		t.Fatalf("ark serve ended without a start line: %q", p.stderr())
 	case <-time.After(10 * time.Second):
-		t.Fatalf("no start line within 10 s: %q", read())
+		t.Fatalf("no start line within 10 s: %q", p.stderr())
 	}
-	return "", nil
+	return p
+}
+
+// serveChild is startServe for a test that only needs the URL and the stderr lines.
+func serveChild(t *testing.T, dir string, args ...string) (string, func() []string) {
+	t.Helper()
+	p := startServe(t, dir, args...)
+	return p.url, p.stderr
 }
 
 // getStatus sends a GET with the Authorization header auth, none when empty.
@@ -362,5 +388,242 @@ func TestRequireToken(t *testing.T) {
 				t.Errorf("%s with %q: %d, reached %d times", method, tt.auth, w.Code, reached)
 			}
 		}
+	}
+}
+
+// openPut starts a PUT of keys/a whose body stays open until close is called,
+// and waits until the server holds a temp file for it. wait returns the status
+// of the answer, or the error of the request.
+func openPut(t *testing.T, url, dir string) (feed func(string), finish func(), wait func() (int, error)) {
+	t.Helper()
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { pw.Close() })
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, url+"/v1/objects/keys/a", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+restToken)
+	type result struct {
+		code int
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+		if err != nil {
+			res <- result{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		res <- result{code: resp.StatusCode}
+	}()
+	feed = func(s string) {
+		t.Helper()
+		if _, err := io.WriteString(pw, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed("first half, ")
+	for range 500 {
+		if len(tempFiles(t, dir)) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(tempFiles(t, dir)) == 0 {
+		t.Fatal("the server holds no temp file within 5 s")
+	}
+	return feed, func() { pw.Close() }, func() (int, error) {
+		select {
+		case r := <-res:
+			return r.code, r.err
+		case <-time.After(10 * time.Second):
+			t.Fatal("no answer within 10 s")
+			return 0, nil
+		}
+	}
+}
+
+// tempFiles lists the .ark-tmp-* files under dir.
+func tempFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var found []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && strings.HasPrefix(d.Name(), ".ark-tmp-") {
+			found = append(found, p)
+		}
+		return nil
+	})
+	return found
+}
+
+// waitRefused waits until the server at url takes no new connection.
+func waitRefused(t *testing.T, url string) {
+	t.Helper()
+	addr := strings.TrimPrefix(url, "http://")
+	for range 500 {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			return
+		}
+		c.Close()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the server still takes connections after 5 s")
+}
+
+// TestServeStopFinishesAPut sends the first signal in the middle of an upload:
+// no new connection, the upload is stored and answered, exit 0.
+func TestServeStopFinishesAPut(t *testing.T) {
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	dir := t.TempDir()
+	p := startServe(t, dir, "--listen", "127.0.0.1:0")
+	feed, finish, wait := openPut(t, p.url, dir)
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitRefused(t, p.url)
+	feed("second half")
+	finish()
+	if code, err := wait(); err != nil || code != http.StatusNoContent && code != http.StatusOK {
+		t.Fatalf("the upload answered %d, %v", code, err)
+	}
+	if code := p.exit(t); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+	const want = "first half, second half"
+	if got, err := os.ReadFile(filepath.Join(dir, "keys", "a")); err != nil || string(got) != want {
+		t.Errorf("stored %q, %v", got, err)
+	}
+	if left := tempFiles(t, dir); len(left) > 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+}
+
+// TestServeStopCutsAfterTheTimeout leaves an upload open past the stop
+// timeout: it is cut, no temp file stays and the exit code is 1.
+func TestServeStopCutsAfterTheTimeout(t *testing.T) {
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	t.Setenv(envServeStop, "300ms")
+	dir := t.TempDir()
+	p := startServe(t, dir, "--listen", "127.0.0.1:0")
+	_, finish, wait := openPut(t, p.url, dir)
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := p.exit(t); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	// The client's transport keeps writing until the body ends.
+	finish()
+	if code, err := wait(); err == nil && code < 400 {
+		t.Errorf("the cut upload answered %d", code)
+	}
+	if left := tempFiles(t, dir); len(left) > 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "keys", "a")); err == nil {
+		t.Error("the cut upload was stored")
+	}
+	if got := strings.Join(p.stderr(), "\n"); !strings.Contains(got, "1 requests cut after 300ms") {
+		t.Errorf("stderr %q does not name the cut", got)
+	}
+}
+
+// TestServeSecondSignalEndsAtOnce kills a server that waits for an open upload.
+func TestServeSecondSignalEndsAtOnce(t *testing.T) {
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	dir := t.TempDir()
+	p := startServe(t, dir, "--listen", "127.0.0.1:0")
+	openPut(t, p.url, dir)
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitRefused(t, p.url)
+	// A signal that arrives before the first one has been taken off the
+	// notification is lost, so repeat it.
+	deadline := time.After(5 * time.Second)
+wait:
+	for {
+		_ = p.cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-p.done:
+			break wait
+		case <-time.After(50 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("still running 5 s after the second signal")
+		}
+	}
+	if code := p.exit(t); code != -1 {
+		t.Errorf("exit %d, want the signal", code)
+	}
+}
+
+// TestServeRestartInABackup stops and restarts ark serve on its address while a
+// backup runs; the backup finishes and the repository checks.
+func TestServeRestartInABackup(t *testing.T) {
+	bin := buildArk(t)
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := l.Addr().String()
+	l.Close()
+	repo := t.TempDir()
+	p := startServe(t, repo, "--listen", listen)
+	loc := "rest:" + p.url
+	ark := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(t.Context(), bin, append([]string{"-q", "-r", loc}, args...)...)
+		cmd.Env = append(os.Environ(), "ARK_PASSWORD=restart-password", "ARK_INSECURE_NO_PASSWORD=")
+		return cmd
+	}
+	if out, err := ark("init").CombinedOutput(); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	src := t.TempDir()
+	for i := range 4 {
+		name := filepath.Join(src, "big"+string(rune('a'+i)))
+		if err := os.WriteFile(name, []byte(randomBytes(t, 16<<20)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := ark("backup", src)
+	var out strings.Builder
+	backup.Stdout, backup.Stderr = &out, &out
+	if err := backup.Start(); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- backup.Wait() }()
+	for range 2 {
+		for range 500 {
+			if e, _ := os.ReadDir(filepath.Join(repo, "datapacks")); len(e) > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if code := p.exit(t); code != 0 {
+			t.Fatalf("serve exit %d, want 0", code)
+		}
+		p = startServe(t, repo, "--listen", listen)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("backup: %v\n%s", err, out.String())
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatalf("backup did not finish\n%s", out.String())
+	}
+	if out, err := ark("check").CombinedOutput(); err != nil {
+		t.Fatalf("check: %v\n%s", err, out)
+	}
+	if left := tempFiles(t, repo); len(left) > 0 {
+		t.Errorf("temp files left: %v", left)
 	}
 }

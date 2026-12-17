@@ -32,6 +32,9 @@ import (
 // exit, for a test that needs a process of its own, as one under another TZ.
 const envCLIChild = "ARK_TEST_CLI_CHILD"
 
+// envServeStop is the stop timeout of a CLI child running ark serve.
+const envServeStop = "ARK_TEST_SERVE_STOP"
+
 // lockSettleDelay is the root package's pause between the two listings of the
 // lock protocol, which every command that takes a lock waits out. A linkname to
 // a name that is gone still builds and reads zero, so TestMain checks it.
@@ -50,6 +53,13 @@ func TestMain(m *testing.M) {
 	lockSettleDelay = time.Millisecond // as in the root package's TestMain
 	registerSchemes()
 	if os.Getenv(envCLIChild) != "" {
+		if v := os.Getenv(envServeStop); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				panic(err)
+			}
+			serveStopTimeout = d
+		}
 		os.Exit(run(os.Args))
 	}
 	os.Setenv("ARK_INSECURE_NO_PASSWORD", "1")

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -33,6 +34,64 @@ const (
 	// still send its body, which net/http reads before it sends the 401.
 	serveRefusedTimeout = time.Second
 )
+
+// serveStopTimeout is how long the open requests have after the first signal.
+// A variable, so that a test shortens it.
+var serveStopTimeout = 30 * time.Second
+
+// inflight counts the requests inside the handler. [http.Server.Shutdown] at its
+// deadline and Close do not wait for them, and the backend must not close
+// under a handler that still writes.
+type inflight struct {
+	mu     sync.Mutex
+	n      int
+	closed bool
+	zero   chan struct{}
+}
+
+// wrap answers 503 once wait has been called; Shutdown already refuses new
+// connections, so only a request on a connection that was busy gets here.
+func (f *inflight) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		if f.closed {
+			f.mu.Unlock()
+			w.Header().Set("Connection", "close")
+			http.Error(w, "shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		f.n++
+		f.mu.Unlock()
+		defer func() {
+			f.mu.Lock()
+			f.n--
+			if f.n == 0 && f.zero != nil {
+				close(f.zero)
+			}
+			f.mu.Unlock()
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (f *inflight) open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.n
+}
+
+// wait returns when every handler has returned and lets no new one start.
+func (f *inflight) wait() {
+	f.mu.Lock()
+	f.closed = true
+	if f.n == 0 {
+		f.mu.Unlock()
+		return
+	}
+	f.zero = make(chan struct{})
+	f.mu.Unlock()
+	<-f.zero
+}
 
 func serveCommand() *cli.Command {
 	return &cli.Command{
@@ -115,8 +174,9 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	if token != "" {
 		h = requireToken(token, h)
 	}
+	var handlers inflight
 	srv := &http.Server{
-		Handler:           h,
+		Handler:           handlers.wrap(h),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: serveHeaderTimeout,
 		IdleTimeout:       serveIdleTimeout,
@@ -128,8 +188,6 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return fmt.Errorf("serve %s: %w", dir, err)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
 
 	p := printer(cmd)
 	if addr, ok := ln.Addr().(*net.TCPAddr); token != "" && tlsConfig == nil && ok && !addr.IP.IsLoopback() {
@@ -137,13 +195,42 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	}
 	p.Notef("serving %s on %s://%s", dir, scheme, ln.Addr())
 
-	if tlsConfig != nil {
-		err = srv.ServeTLS(ln, "", "")
-	} else {
-		err = srv.Serve(ln)
-	}
-	if !errors.Is(err, http.ErrServerClosed) {
+	served := make(chan error, 1)
+	go func() {
+		if tlsConfig != nil {
+			served <- srv.ServeTLS(ln, "", "")
+		} else {
+			served <- srv.Serve(ln)
+		}
+	}()
+	select {
+	case err = <-served:
+		// Serve failed on its own: nothing is stopping.
+		_ = srv.Close()
+		handlers.wait()
 		return fmt.Errorf("serve %s: %w", dir, err)
+	case <-ctx.Done():
+	}
+
+	// The first signal: no new connection, the open requests get
+	// serveStopTimeout. The request contexts do not derive from ctx. A second
+	// signal kills the process (run).
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serveStopTimeout)
+	defer cancel()
+	err = srv.Shutdown(sctx)
+	cut := 0
+	if err != nil {
+		cut = handlers.open()
+		_ = srv.Close()
+	}
+	<-served
+	// Also after a cut: the cancelled handlers remove their temp files first.
+	handlers.wait()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("serve %s: %d requests cut after %s", dir, cut, serveStopTimeout)
+	case err != nil:
+		return fmt.Errorf("serve %s: stop: %w", dir, err)
 	}
 	return nil
 }
