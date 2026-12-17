@@ -22,6 +22,7 @@ import (
 
 	ark "github.com/alexjoedt/ark"
 	"github.com/alexjoedt/ark/arkprofile"
+	"github.com/alexjoedt/ark/arkrest"
 	"github.com/alexjoedt/ark/arks3"
 	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/config"
@@ -38,6 +39,7 @@ func main() {
 // registerSchemes adds the location schemes of the backends outside arkuri.
 // It runs once per process: arkuri panics on a second registration.
 func registerSchemes() {
+	arkuri.Register("rest", arkuri.Scheme{Check: arkrest.CheckLocation, Open: arkrest.Open})
 	arkuri.Register("s3", arkuri.Scheme{Check: arks3.CheckLocation, Open: arks3.Open})
 }
 
@@ -104,14 +106,18 @@ func run(args []string) int {
 		return exitcode.OK
 	}
 
+	msg := err.Error()
+	if errors.Is(err, arkrest.ErrRefused) {
+		msg += " (check ARK_REST_TOKEN)"
+	}
 	switch {
 	case exitcode.IsSilent(err):
 	case jsonRequested(args):
 		outputJSON(map[string]any{
-			"error": map[string]string{"code": kind, "message": err.Error()},
+			"error": map[string]string{"code": kind, "message": msg},
 		})
 	default:
-		fmt.Fprintf(out.Stderr, "ark: %s\n", out.ErrText(err.Error()))
+		fmt.Fprintf(out.Stderr, "ark: %s\n", out.ErrText(msg))
 	}
 	return code
 }
@@ -232,7 +238,7 @@ func newApp() *cli.Command {
 			&cli.StringFlag{
 				Name:    "repo",
 				Aliases: []string{"r"},
-				Usage:   "repository path or `URI`, e.g. /srv/ark or sftp://user@host/srv/ark [$ARK_REPOSITORY]",
+				Usage:   "repository path or `URI`, e.g. /srv/ark, sftp://user@host/srv/ark or rest:https://host/path [$ARK_REPOSITORY]",
 			},
 			&cli.StringFlag{
 				Name:    "profile",

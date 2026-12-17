@@ -104,7 +104,9 @@ func TestHooksSeeTheEnvironmentAndDirectory(t *testing.T) {
 }
 
 func TestHooksDoNotSeeSecrets(t *testing.T) {
-	secrets := []string{"ARK_PASSWORD", "ARK_NEW_PASSWORD", "ARK_SFTP_PASSWORD", "ARK_SFTP_KEY_PASSPHRASE"}
+	secrets := []string{
+		"ARK_PASSWORD", "ARK_NEW_PASSWORD", "ARK_SFTP_PASSWORD", "ARK_SFTP_KEY_PASSPHRASE", "ARK_REST_TOKEN",
+	}
 	for _, name := range secrets {
 		t.Setenv(name, "hunter2")
 	}
@@ -112,7 +114,7 @@ func TestHooksDoNotSeeSecrets(t *testing.T) {
 	t.Setenv("ARK_OTHER", "kept")
 	t.Setenv("BACKUP_PW", "hunter2")
 	var out bytes.Buffer
-	const script = `env | grep -E '^ARK_(COMMAND|OTHER|PASSWORD|NEW_PASSWORD|SFTP_PASSWORD|SFTP_KEY_PASSPHRASE|PASSWORD_FILE|PROFILE)=|hunter2' | sort`
+	const script = `env | grep -E '^ARK_(COMMAND|OTHER|PASSWORD|NEW_PASSWORD|SFTP_PASSWORD|SFTP_KEY_PASSPHRASE|REST_TOKEN|PASSWORD_FILE|PROFILE)=|hunter2' | sort`
 	h := arkprofile.Hooks{RunBefore: script}
 	env := arkprofile.HookEnv{Profile: "docs", Command: "backup", Output: &out, Secrets: []string{"BACKUP_PW"}}
 	if err := h.Run(t.Context(), env, func(context.Context) error { return nil }); err != nil {
