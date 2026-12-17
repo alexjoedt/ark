@@ -201,7 +201,7 @@ func TestProtocolPageErrorsAreTheHandlersErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{headerVersion, headerError, headerKey} {
+	for _, name := range []string{headerVersion, headerError, headerKey, headerFailed} {
 		if !strings.Contains(string(data), "`"+name+"`") {
 			t.Errorf("the page does not name the header %s", name)
 		}

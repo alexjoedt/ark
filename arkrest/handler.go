@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -42,6 +43,9 @@ const (
 	headerError = "Ark-Rest-Error"
 	// headerKey names a Sync, the same for every attempt of it.
 	headerKey = "Idempotency-Key"
+	// headerFailed counts the failed Syncs of the served backend, on the answer
+	// to a PUT, a DELETE and a Sync.
+	headerFailed = "Ark-Rest-Failed-Syncs"
 
 	pathObjects = "/v1/objects/"
 	pathSync    = "/v1/sync"
@@ -131,6 +135,12 @@ type handler struct {
 	// syncs holds the latest Syncs by their key, keys the order they came in.
 	syncs map[string]*syncCall
 	keys  []string
+
+	// syncing is read-locked while a Sync of the backend runs. One that succeeded
+	// locks it once, so that the failure of each that ran beside it is counted in
+	// failed.
+	syncing sync.RWMutex
+	failed  atomic.Int64
 }
 
 // syncCall is one Sync of a client, which may send it several times.
@@ -180,7 +190,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case pathSync:
 		if allow(w, r, http.MethodPost) {
-			h.done(w, r, h.sync(r))
+			h.done(w, r, h.sync(w, r))
 		}
 		return
 	case pathEmpty:
@@ -234,8 +244,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	obj := ark.Handle{Type: t, Name: name}
 	switch r.Method {
 	case http.MethodPut:
+		h.countFailed(w)
 		h.put(w, r, obj)
 	case http.MethodDelete:
+		h.countFailed(w)
 		h.done(w, r, h.backend.Delete(r.Context(), obj))
 	case http.MethodHead:
 		h.head(w, r, obj)
@@ -251,8 +263,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // sync runs Sync of the served backend and lets a failed one stay failed. The
 // system reports the loss of written data only once, so a second syncfs returns
 // success; a client whose connection broke during the first would take that for
-// its answer. A repeat waits until the attempt before it is done.
-func (h *handler) sync(r *http.Request) error {
+// its answer. A repeat waits until the attempt before it is done. The lost data
+// may be that of another client, whose own Sync then succeeds; the count of the
+// failed ones tells it.
+func (h *handler) sync(w http.ResponseWriter, r *http.Request) error {
 	call := &syncCall{}
 	if key := r.Header.Get(headerKey); key != "" {
 		call = h.syncCall(key)
@@ -262,12 +276,39 @@ func (h *handler) sync(r *http.Request) error {
 	if call.failed {
 		return errSyncFailed
 	}
-	err := h.backend.Sync(r.Context())
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err //nolint:wrapcheck // logged with the request
+	err := h.countedSync(r.Context())
+	if err == nil {
+		h.syncing.Lock()
+		defer h.syncing.Unlock()
+		h.countFailed(w)
+		return nil
+	}
+	if canceled(err) {
+		return err
 	}
 	call.failed = true
 	return fmt.Errorf("%w: %w", errSyncFailed, err)
+}
+
+// countedSync runs Sync of the served backend and counts a failure.
+func (h *handler) countedSync(ctx context.Context) error {
+	h.syncing.RLock()
+	defer h.syncing.RUnlock()
+	err := h.backend.Sync(ctx)
+	if err != nil && !canceled(err) {
+		h.failed.Add(1)
+	}
+	return err //nolint:wrapcheck // logged with the request
+}
+
+func canceled(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// countFailed sets the count of the failed Syncs. A change takes it before it
+// reaches the backend: a Sync that fails meanwhile may have lost it.
+func (h *handler) countFailed(w http.ResponseWriter) {
+	w.Header().Set(headerFailed, strconv.FormatInt(h.failed.Load(), 10))
 }
 
 // syncCall returns the Sync with the given key, a new one for a new key.

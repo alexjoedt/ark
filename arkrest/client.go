@@ -70,7 +70,10 @@ type Config struct {
 // therefore looks at those stored since the last one when the client had to
 // connect anew meanwhile, and fails if one is not as it was left. Every later
 // Sync of the same Backend fails as well, since it cannot tell whose objects
-// they were; a new Backend starts over.
+// they were, until the Backend deletes the last lock it stored: every operation
+// that could rely on them is over then. The same holds once a Sync of any client
+// failed on the server after a change of this one, since the storage may report
+// a lost write to one Sync only.
 type Backend struct {
 	client *http.Client
 	// own is the transport New made, nil when the client is the caller's.
@@ -88,15 +91,18 @@ type Backend struct {
 	// restarts counts what a restart of the server shows by: new connections
 	// and temporary failures. It may count too much.
 	restarts atomic.Int64
-	mu       sync.Mutex // guards unsynced
+	mu       sync.Mutex // guards unsynced and locks
 	// unsynced holds the changes the server acknowledged since the last Sync.
 	unsynced map[ark.Handle]change
+	// locks names the locks this Backend stored and did not delete yet.
+	locks map[string]struct{}
 }
 
 // change is what an acknowledged Put or Delete left behind.
 type change struct {
-	size     int64 // of the object, or -1 when it was deleted
-	restarts int64 // counted before the request was sent
+	size     int64  // of the object, or -1 when it was deleted
+	restarts int64  // counted before the request was sent
+	failed   string // the failed Syncs the server had counted before the change
 }
 
 // New returns a Backend for the handler at cfg.BaseURL. It sends no request,
@@ -126,6 +132,7 @@ func New(cfg Config) (*Backend, error) {
 		firstWait: 500 * time.Millisecond,
 		wall:      func() time.Time { return time.Now().Round(0) },
 		unsynced:  map[ark.Handle]change{},
+		locks:     map[string]struct{}{},
 		// URL.String escapes the zone of an IPv6 address again.
 		base:  (&url.URL{Scheme: u.Scheme, Host: u.Host}).String() + strings.TrimSuffix(u.EscapedPath(), "/"),
 		token: cfg.Token,
@@ -210,10 +217,11 @@ type request struct {
 func (r request) changes() bool { return r.method == http.MethodPut || r.method == http.MethodDelete }
 
 // answer is a successful answer, read to its end. size is its Content-Length,
-// or -1.
+// or -1, and failed the count of failed Syncs.
 type answer struct {
-	body []byte
-	size int64
+	body   []byte
+	size   int64
+	failed string
 }
 
 // objectRequest returns the request for the object h, or an error for a done
@@ -380,7 +388,7 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 	if int64(body.Len()) > r.limit {
 		return answer{}, fmt.Errorf("the answer has more than the %d bytes that are read", r.limit)
 	}
-	a := answer{body: body.Bytes(), size: resp.ContentLength}
+	a := answer{body: body.Bytes(), size: resp.ContentLength, failed: resp.Header.Get(headerFailed)}
 	if r.complete != nil {
 		if err := r.complete(a); errors.Is(err, errPermanent) {
 			return answer{}, err
@@ -509,15 +517,29 @@ func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 // change sends the Put or Delete req of h, which leaves an object of the given
 // size, or none for -1, and remembers it for the next Sync. A lock and a
 // deleted pack are left out: no Sync need follow them, and neither harms when
-// it is lost.
+// it is lost. The Delete of the last own lock ends the last operation, whether
+// it succeeds or not, and what that left without a Sync is forgotten: others may
+// change it from then on.
 func (b *Backend) change(ctx context.Context, h ark.Handle, req request, size int64) error {
 	b.mu.Lock()
 	delete(b.unsynced, h)
+	if h.Type == ark.LockFile {
+		if _, own := b.locks[h.Name]; size >= 0 {
+			b.locks[h.Name] = struct{}{}
+		} else if own {
+			delete(b.locks, h.Name)
+			if len(b.locks) == 0 {
+				clear(b.unsynced)
+			}
+		}
+	}
 	b.mu.Unlock()
 	c := change{size: size, restarts: b.restarts.Load()}
-	if _, err := b.do(ctx, req); err != nil {
+	a, err := b.do(ctx, req)
+	if err != nil {
 		return err
 	}
+	c.failed = a.failed
 	if h.Type == ark.LockFile || size < 0 && (h.Type == ark.DataPackFile || h.Type == ark.TreePackFile) {
 		return nil
 	}
@@ -608,8 +630,15 @@ func (b *Backend) Sync(ctx context.Context) error {
 	req := request{
 		op: "sync", method: http.MethodPost, path: pathSync, status: http.StatusNoContent, key: rand.Text(),
 	}
-	if _, err := b.do(ctx, req); err != nil {
+	a, err := b.do(ctx, req)
+	if err != nil {
 		return err
+	}
+	for h, c := range unsynced {
+		if c.failed != a.failed {
+			return b.wrap(req, fmt.Errorf("a Sync failed on the server since %s/%s was changed and may have lost it, "+
+				"start the operation over", h.Type, h.Name))
+		}
 	}
 	restarts := b.restarts.Load()
 	for h, c := range unsynced {
@@ -645,8 +674,8 @@ func (b *Backend) verify(ctx context.Context, sync request, h ark.Handle, c chan
 	if size == c.size || !ok || now != c {
 		return nil
 	}
-	return b.wrap(sync, fmt.Errorf("the server lost an acknowledged change of %s/%s, start the operation over "+
-		"on a newly opened repository", h.Type, h.Name))
+	return b.wrap(sync, fmt.Errorf("the server lost an acknowledged change of %s/%s, start the operation over",
+		h.Type, h.Name))
 }
 
 // List reads the whole listing before it calls fn for the first time, so fn

@@ -422,6 +422,76 @@ func TestFailedSyncStaysFailed(t *testing.T) {
 	}
 }
 
+// TestFailedSyncFailsTheOtherClients has a backend that reports a lost write to
+// the Sync of one client, while another one waits for its own.
+func TestFailedSyncFailsTheOtherClients(t *testing.T) {
+	ctx := t.Context()
+	syncs := 0
+	url := serve(t, arkrest.Handler(syncBackend{Backend: arkmem.New(), sync: func() error {
+		if syncs++; syncs == 1 {
+			return errors.New("input/output error")
+		}
+		return nil
+	}}))
+	one, other := newClient(t, arkrest.Config{BaseURL: url}), newClient(t, arkrest.Config{BaseURL: url})
+	put(t, other, ark.DataPackFile, "ab", "content")
+	if err := one.Sync(ctx); err == nil {
+		t.Error("Sync = nil although the one of the server failed")
+	}
+	for range 2 {
+		if err := other.Sync(ctx); err == nil {
+			t.Error("Sync of the other client = nil although its pack may be lost")
+		}
+	}
+	put(t, one, ark.DataPackFile, "cd", "content")
+	if err := one.Sync(ctx); err != nil {
+		t.Errorf("Sync of a change after the failure = %v", err)
+	}
+}
+
+// TestEndOfAnOperationForgetsItsChanges has an operation that ends without a
+// Sync. Its pack is gone and a Sync failed since, which fails a Sync only as
+// long as the client holds a lock.
+func TestEndOfAnOperationForgetsItsChanges(t *testing.T) {
+	ctx := t.Context()
+	under, fail := arkmem.New(), false
+	url := serve(t, arkrest.Handler(syncBackend{Backend: under, sync: func() error {
+		if fail {
+			return errors.New("input/output error")
+		}
+		return nil
+	}}))
+	b, other := newClient(t, arkrest.Config{BaseURL: url}), newClient(t, arkrest.Config{BaseURL: url})
+	unlock := func(name string) {
+		t.Helper()
+		if err := b.Delete(ctx, ark.Handle{Type: ark.LockFile, Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, other, ark.LockFile, "foreign", "lock")
+	put(t, b, ark.LockFile, "one", "lock")
+	put(t, b, ark.LockFile, "two", "lock")
+	put(t, b, ark.DataPackFile, "ab", "content")
+	fail = true
+	if err := other.Sync(ctx); err == nil {
+		t.Fatal("Sync = nil although the one of the server failed")
+	}
+	fail = false
+	if err := under.Delete(ctx, ark.Handle{Type: ark.DataPackFile, Name: "ab"}); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock("foreign")
+	unlock("one")
+	if err := b.Sync(ctx); err == nil {
+		t.Error("Sync = nil although the client still holds a lock")
+	}
+	unlock("two")
+	if err := b.Sync(ctx); err != nil {
+		t.Errorf("Sync after the last lock is gone = %v", err)
+	}
+}
+
 // TestSyncFindsWhatACrashTookBack has a server that comes back without some of
 // what it acknowledged.
 func TestSyncFindsWhatACrashTookBack(t *testing.T) {

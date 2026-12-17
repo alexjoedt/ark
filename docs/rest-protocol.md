@@ -88,6 +88,12 @@ key:
 - An attempt that ended only because its request was cancelled or timed out is not remembered as
   failed. The next repeat syncs again, as it does after a success.
 
+The lost write may also be one of another client, whose own `Sync` then succeeds. So the answer to a
+`PUT`, a `DELETE` of an object, and a `Sync` carries `Ark-Rest-Failed-Syncs`, the number of `Sync`
+calls of the storage that have failed so far. A server reads it before it makes the change, and lets
+no `Sync` succeed before the failure of an earlier one is counted. When the number on a successful
+`Sync` differs from the one on a change it should cover, the client treats the `Sync` as failed.
+
 A server may forget old keys. The handler remembers the last 1024; a client repeats a call within
 minutes.
 
@@ -102,6 +108,7 @@ minutes.
 | `Ark-Rest` | every answer of the handler | The protocol version, `1`. |
 | `Ark-Rest-Error` | every error answer | The [error code](#errors). A server must send it on a `HEAD` answer too, which has no body: a client takes a 404 without `not_found` for a failure, not for a missing object. |
 | `Idempotency-Key` | request of `POST /v1/sync` | Names a `Sync`, see [Sync](#sync). |
+| `Ark-Rest-Failed-Syncs` | answer to `PUT` and `DELETE` of an object and to `POST /v1/sync` | The number of failed `Sync` calls, see [Sync](#sync). |
 | `Range` | request of `GET` | See [Objects](#objects). |
 | `Content-Range` | 206 answer | `bytes <first>-<last>/*`. |
 
