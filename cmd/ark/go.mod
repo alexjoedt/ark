@@ -3,10 +3,10 @@ module github.com/alexjoedt/ark/cmd/ark
 go 1.27.5
 
 require (
-	github.com/alexjoedt/ark v1.2.0
-	github.com/alexjoedt/ark/arkdocker v1.2.0
-	github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd
-	github.com/alexjoedt/ark/arks3 v0.0.0-20261217062325-9b6db6dd5d80
+	github.com/alexjoedt/ark v1.3.0
+	github.com/alexjoedt/ark/arkdocker v1.3.0
+	github.com/alexjoedt/ark/arkrest v0.1.0
+	github.com/alexjoedt/ark/arks3 v1.3.0
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/moby/moby/api v1.57.1
@@ -30,7 +30,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
 	github.com/klauspost/crc32 v1.3.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
@@ -51,9 +51,10 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	go.yaml.in/yaml/v4 v4.0.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )
 
