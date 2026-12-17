@@ -1,4 +1,9 @@
-// Package arkrest serves an [ark.Backend] over HTTP.
+// Package arkrest serves an [ark.Backend] over HTTP and reaches one that is
+// served so.
+//
+// [New] returns the client, a [Backend] that sends each call to a [Handler].
+// Whatever answers without the mark of the handler, such as a proxy or another
+// server, gives an error and never a missing object.
 //
 // [Handler] translates requests below /v1 into calls on the backend it was
 // given. It stores nothing, never needs the repository password and does no
