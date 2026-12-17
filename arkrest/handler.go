@@ -24,6 +24,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/alexjoedt/ark"
 )
@@ -48,6 +50,11 @@ const (
 	// object that fits is read whole before the answer starts.
 	minPiece = 32 << 10
 	maxPiece = 2 << 20
+
+	// beatEvery is how often a stream sends an empty line. A walk over all
+	// shards of a remote store takes minutes without an entry, and proxies give
+	// up on a silent server, many after 60 seconds.
+	beatEvery = 15 * time.Second
 )
 
 // failure is an error answer. The text goes to the client and never holds
@@ -110,7 +117,10 @@ type handler struct {
 
 // Handler returns an [http.Handler] that serves b. Its routes start at /v1;
 // mount it below a path with [http.StripPrefix], without a trailing slash in
-// the prefix. It does no authentication and does not close b.
+// the prefix. It does no authentication and does not close b. A listing and the
+// removal of temporary files send a line at least every 15 seconds; a proxy in
+// front needs a read timeout above that, and one that outlasts a Sync, which is
+// silent until it is done.
 func Handler(b ark.Backend, opts ...HandlerOption) http.Handler {
 	h := &handler{
 		backend: b,
@@ -367,13 +377,15 @@ func (h *handler) empty(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// removeTemp answers with an empty listing, whose end line says that the files
+// are removed.
 func (h *handler) removeTemp(w http.ResponseWriter, r *http.Request) {
 	l, ok := h.backend.(ark.Leftovers)
 	if !ok {
 		refuse(w, failUnsupported)
 		return
 	}
-	h.done(w, r, l.RemoveTemp(r.Context()))
+	h.stream(w, r, func(func(entry) error) error { return l.RemoveTemp(r.Context()) })
 }
 
 // listAside lists the paths of the aside files, each as the name of a line.
@@ -396,17 +408,33 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, t ark.HandleType)
 	})
 }
 
-// stream writes one JSON object per line and the end line behind the last one.
+// stream writes one JSON object per line and the end line behind the last one,
+// and an empty line every beatEvery while each runs. An error before the first
+// line of either kind has an answer of its own; a later one shows as the
+// missing end line.
 func (h *handler) stream(w http.ResponseWriter, r *http.Request, each func(emit func(entry) error) error) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
+	var mu sync.Mutex // guards w, started and werr while the beat runs
 	started := false
 	var werr error
 	enc := json.NewEncoder(w)
+	stop := every(beatEvery, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		started = true
+		if _, err := io.WriteString(w, "\n"); err == nil {
+			_ = http.NewResponseController(w).Flush() // a writer without Flush sends it later
+		}
+	})
+	defer stop()
 	err := each(func(e entry) error {
+		mu.Lock()
+		defer mu.Unlock()
 		started = true
 		werr = enc.Encode(e)
 		return werr
 	})
+	stop()
 	switch {
 	case err != nil && started:
 		h.log(r, err, werr != nil)
@@ -417,6 +445,29 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, each func(emit 
 			h.log(r, err, true)
 		}
 	}
+}
+
+// every calls f each d until stop is called, which waits for a running f and
+// may be called again.
+func every(d time.Duration, f func()) (stop func()) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		t := time.NewTicker(d)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				f()
+			}
+		}
+	})
+	return sync.OnceFunc(func() {
+		close(done)
+		wg.Wait()
+	})
 }
 
 // done answers a call that returns nothing but err.

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -475,18 +476,32 @@ func (b *Backend) RemoveTemp(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("arkrest: remove temp: %w", err)
 	}
-	_, err := b.do(ctx, request{
-		op: "remove temp", method: http.MethodDelete, path: pathTemp, status: http.StatusNoContent,
-	})
+	req := request{
+		op: "remove temp", method: http.MethodDelete, path: pathTemp, status: http.StatusOK, limit: 1 << 20,
+	}
+	a, err := b.do(ctx, req)
 	if errors.Is(err, errors.ErrUnsupported) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if _, err := parseListing(a.body); err != nil {
+		return b.wrap(req, errors.New("the answer has no end line, the log of the server may say why"))
+	}
+	return nil
 }
+
+// asidePath matches <namespace>/.ark-old-<name>, with a shard dir in between or
+// not, for a name ark.CheckName accepts. Check prints the path inside a shell
+// command, so it takes no character that means something to a shell or a
+// terminal.
+var asidePath = regexp.MustCompile(`^[a-z]+/([A-Za-z0-9_-][A-Za-z0-9._-]/)?\.ark-old-[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 
 // ListAside reads the whole list of the aside files of the served backend
 // before it calls fn for the first time, so fn never sees a part of one that
-// was cut. A server whose backend has none lists none.
+// was cut. A server whose backend has none lists none. A path that is not that
+// of an aside file never reaches fn and gives an error behind the last one.
 func (b *Backend) ListAside(ctx context.Context, fn func(path string) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("arkrest: list aside: %w", err)
@@ -505,10 +520,18 @@ func (b *Backend) ListAside(ctx context.Context, fn func(path string) error) err
 	if err != nil {
 		return b.wrap(req, err)
 	}
+	refused := 0
 	for _, e := range entries {
+		if !asidePath.MatchString(e.Name) {
+			refused++
+			continue
+		}
 		if err := fn(e.Name); err != nil {
 			return err
 		}
+	}
+	if refused > 0 {
+		return b.wrap(req, fmt.Errorf("%d of %d paths are not those of aside files", refused, len(entries)))
 	}
 	return nil
 }

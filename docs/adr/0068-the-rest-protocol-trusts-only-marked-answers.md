@@ -26,7 +26,13 @@ whole. Each can end in deleted packs or a second `ark init`. The user decided on
   never a short 206. The handler compares it with the size before it says so, because a store whose
   answer was cut fails with the same error, and a client reads 416 as a damaged pack.
 - A listing is one JSON object per line with `name` and `size`, and `{"end":true}` as its last
-  line. Without that line it was cut.
+  line. Without that line it was cut. Empty lines between them mean nothing: the handler sends one
+  every 15 seconds, so that a proxy does not give up on a long walk of the served backend.
+- DELETE `/v1/leftovers/temp` answers 200 with a listing that has no entry. The files are removed
+  only when its last line is there.
+- GET `/v1/leftovers/aside` is a listing of paths. A client takes one only in the form
+  `<namespace>/[<shard>/].ark-old-<name>`, of letters, digits, `.`, `_` and `-`, because it ends up
+  in a shell command that `Check` proposes.
 - A GET of an object always has a `Content-Length`. The handler asks the served backend for the
   size first and breaks the connection off when the content has another length. An object of less
   than 2 MiB is read whole before the answer starts and gets the length that was read, because a
@@ -50,13 +56,15 @@ Rejected options:
 
 ## Consequences
 
-- A proxy has to pass the two headers on, as it does by default.
+- A proxy has to pass the two headers on, as it does by default. It needs a read timeout above 15
+  seconds, and one that outlasts a `Sync`, whose answer is silent until it is done.
 - A GET of a whole object costs the served backend two calls. Packs are read by ranges, which
   cost one.
 - `TestHandlerRoutes`, `TestHandlerRefusesBeforeTheBackend`,
   `TestHandlerKeepsTheBackendsErrorToItself`, `TestHandlerListingThatFailsMidwayHasNoEndLine`,
-  `TestHandlerRangeOfACutAnswerIsNoShortObject`, `TestHandlerServesASmallObjectReplacedMeanwhile`
-  and `TestHandlerBreaksOffAnIncompleteObject` pin the server side.
+  `TestHandlerRangeOfACutAnswerIsNoShortObject`, `TestHandlerServesASmallObjectReplacedMeanwhile`,
+  `TestHandlerIsNotSilentDuringAWalk` and `TestHandlerBreaksOffAnIncompleteObject` pin the server side.
 - `TestClientTakesNoForeignAnswer`, `TestClientFollowsNoRedirect`,
-  `TestClientCutAnswerIsNoShortObject`, `TestRepositoryAtAWrongBaseURL` and
+  `TestClientCutAnswerIsNoShortObject`, `TestCutRemovalIsAnError`,
+  `TestListAsidePassesNoOtherPath`, `TestRepositoryAtAWrongBaseURL` and
   `TestPruneWithACutListingDeletesNothing` pin the client side.
