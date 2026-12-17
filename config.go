@@ -301,7 +301,9 @@ func Init(ctx context.Context, b Backend, pw Password, opts ...InitOption) error
 
 	if putErr := b.Put(ctx, h, bytes.NewReader(data)); putErr != nil {
 		// Best effort: an orphaned key file costs every later Open a KDF run.
-		_ = b.Delete(context.WithoutCancel(ctx), Handle{Type: KeyFile, Name: keyName})
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockDropTimeout)
+		defer cancel()
+		_ = b.Delete(cleanup, Handle{Type: KeyFile, Name: keyName})
 		return fmt.Errorf("ark: failed to write the repository config: %w", putErr)
 	}
 	if err := b.Sync(ctx); err != nil {

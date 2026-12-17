@@ -718,7 +718,9 @@ func (r *Repository) Forget(
 			// The removals made so far stay removed before a prune that takes
 			// over the stale lock sweeps their objects. Syncing deletes
 			// nothing, and the lock's context is cancelled by now.
-			if syncErr := r.backend.Sync(context.WithoutCancel(ctx)); syncErr != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockDropTimeout)
+			defer cancel()
+			if syncErr := r.backend.Sync(cleanup); syncErr != nil {
 				errs = append(errs, fmt.Errorf("failed to sync snapshot removals: %w", syncErr))
 			}
 			return nil, fmt.Errorf("forget: %w", errors.Join(append(errs, err)...))
