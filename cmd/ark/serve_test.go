@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -231,6 +232,104 @@ func TestServeOutput(t *testing.T) {
 	}
 	if all := strings.Join(got, "\n"); strings.Contains(all, restToken) || strings.Contains(all, "wrong-token") {
 		t.Errorf("stderr holds a token: %q", all)
+	}
+}
+
+// TestServeVerbose pins what -v adds: one line per request that had the token,
+// and nothing a client without it chose.
+func TestServeVerbose(t *testing.T) {
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	url, stderr := serveChild(t, t.TempDir(), "--listen", "127.0.0.1:0", "-v")
+	requests := []struct {
+		path, token string
+		status      int
+	}{
+		{"/v1/refused", "wrong-token", http.StatusUnauthorized},
+		{"/v1/objects/snapshots", restToken, http.StatusOK},
+		{"/v1/objects/snapshots/" + strings.Repeat("ab", 32), restToken, http.StatusNotFound},
+	}
+	for _, r := range requests {
+		if code := getStatus(t, http.DefaultClient, url+r.path, "Bearer "+r.token); code != r.status {
+			t.Errorf("%s: %d, want %d", r.path, code, r.status)
+		}
+	}
+	var got []string
+	for range 500 {
+		if got = stderr(); len(got) >= 4 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(got) != 4 {
+		t.Fatalf("stderr %q, want the start line and one line per request", got)
+	}
+	for i, want := range [][]string{
+		{"level=WARN", "client=127.0.0.1:"},
+		{"level=DEBUG", "method=GET", "path=/v1/objects/snapshots ", "status=200", "duration=", "client=127.0.0.1:"},
+		{"level=DEBUG", "method=GET", "path=/v1/objects/snapshots/abab", "status=404", "duration=", "client=127.0.0.1:"},
+	} {
+		for _, w := range want {
+			if !strings.Contains(got[i+1], w) {
+				t.Errorf("line %q lacks %q", got[i+1], w)
+			}
+		}
+	}
+	all := strings.Join(got, "\n")
+	for _, secret := range []string{restToken, "wrong-token", "/v1/refused"} {
+		if strings.Contains(all, secret) {
+			t.Errorf("stderr holds %q: %q", secret, all)
+		}
+	}
+}
+
+func TestLogRequests(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    string
+	}{
+		{"body without a status", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "hel")
+			_, _ = io.WriteString(w, "lo")
+		}, "status=200 bytes=5 "},
+		{"no answer of its own", func(http.ResponseWriter, *http.Request) {}, "status=200 bytes=0 "},
+		{"informational status first", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusNoContent)
+		}, "status=204 bytes=0 "},
+		{"aborted", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "cut")
+			panic(http.ErrAbortHandler)
+		}, "status=200 bytes=3 "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var log strings.Builder
+			logger := slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			func() {
+				defer func() { _ = recover() }()
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+				logRequests(logger, tt.handler).ServeHTTP(httptest.NewRecorder(), r)
+			}()
+			if strings.Count(log.String(), "\n") != 1 || !strings.Contains(log.String(), tt.want) {
+				t.Errorf("log %q, want one line with %q", log.String(), tt.want)
+			}
+		})
+	}
+}
+
+// TestLogRequestsKeepsFlush guards the empty lines that keep a long listing
+// alive: the handler flushes them through a ResponseController.
+func TestLogRequestsKeepsFlush(t *testing.T) {
+	rec := httptest.NewRecorder()
+	h := logRequests(slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush: %v", err)
+		}
+	}))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody))
+	if !rec.Flushed {
+		t.Error("the flush did not reach the connection")
 	}
 }
 

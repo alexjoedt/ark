@@ -713,7 +713,8 @@ behind HTTP, mount the same handler in a program of your own, see
   network path can read it; `ark serve` warns about that when it listens beyond loopback.
 - stderr gets one line at the start, with the directory and the address, and one line per failed
   request. A refused token shows as `request without the right token refused` with the client's
-  address. There is no access log.
+  address. `--verbose` adds one line per request that had the token, with the method, path, status,
+  size of the answer, duration, and client address.
 
 ### A certificate of its own
 

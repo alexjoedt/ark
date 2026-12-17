@@ -181,6 +181,11 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	defer b.Close()
 
 	h := arkrest.Handler(b, arkrest.WithLogger(slog.Default()))
+	// Only with --verbose, since the recorder hides the sendfile path of the
+	// connection. Behind requireToken, which keeps what a stranger sends out of the log.
+	if slog.Default().Enabled(ctx, slog.LevelDebug) {
+		h = logRequests(slog.Default(), h)
+	}
 	if token != "" {
 		h = requireToken(token, h)
 	}
@@ -319,3 +324,48 @@ func requireToken(token string, next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// logRequests logs one line at the debug level for every request next has
+// answered or aborted.
+func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &responseRecorder{ResponseWriter: w}
+		// Deferred, since the handler cuts a broken download with a panic.
+		defer func() {
+			logger.DebugContext(r.Context(), "request", "method", r.Method, "path", r.URL.Path,
+				"status", rec.status, "bytes", rec.bytes, "duration", time.Since(start), "client", r.RemoteAddr)
+		}()
+		next.ServeHTTP(rec, r)
+		if rec.status == 0 {
+			rec.status = http.StatusOK // what net/http sends for a handler that wrote nothing
+		}
+	})
+}
+
+// responseRecorder remembers the status and the body size of an answer. The
+// status stays 0 when the handler aborts before it has one.
+type responseRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (w *responseRecorder) WriteHeader(status int) {
+	if w.status == 0 && status >= http.StatusOK {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *responseRecorder) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += int64(n)
+	return n, err
+}
+
+// Unwrap lets an [http.ResponseController] reach the Flush of the connection.
+func (w *responseRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -38,7 +38,9 @@ Rejected options:
 
 - Whoever has the token can delete the repository; there are no users, roles or quotas.
 - A request without the right token leaves one line with the address of the client and nothing else
-  the client chose. There is no access log.
+  the client chose. `--verbose` logs every request behind the token check; the line comes from the
+  command and not from `arkrest`, so a program that embeds the handler decides on its own log
+  (amended 2026-12-17, this ADR first said "there is no access log").
 - A new certificate or token needs a restart.
 - A directory that is unmounted or replaced while it is served fails every write, because `arklocal`
   compares the path with the directory it opened before each Put, Delete and Sync. It does so too
