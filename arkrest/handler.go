@@ -74,9 +74,11 @@ type failure struct {
 }
 
 var (
-	failBadRequest   = failure{http.StatusBadRequest, "bad_request", "the Range header is not bytes=<first>-<last>"}
-	failInvalidName  = failure{http.StatusBadRequest, "invalid_name", "the object name is not valid"}
-	failUnknownType  = failure{http.StatusBadRequest, "unknown_type", "this server does not know the object type"}
+	failBadRequest  = failure{http.StatusBadRequest, "bad_request", "the Range header is not bytes=<first>-<last>"}
+	failInvalidName = failure{http.StatusBadRequest, "invalid_name", "the object name is not valid"}
+	failUnknownType = failure{http.StatusBadRequest, "unknown_type", "this server does not know the object type"}
+	// failRefused is reserved: the handler sends it nowhere yet.
+	failRefused      = failure{http.StatusForbidden, "refused", "the server does not allow this operation"}
 	failNotFound     = failure{http.StatusNotFound, "not_found", "no such object"}
 	failUnknownRoute = failure{http.StatusNotFound, "unknown_route", "this server has no such route"}
 	failBadMethod    = failure{http.StatusMethodNotAllowed, "bad_method", "the route does not take this method"}

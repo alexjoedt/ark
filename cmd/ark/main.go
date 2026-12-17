@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -107,7 +108,8 @@ func run(args []string) int {
 	}
 
 	msg := err.Error()
-	if errors.Is(err, arkrest.ErrRefused) {
+	// With fs.ErrPermission the server took the token and refuses the operation.
+	if errors.Is(err, arkrest.ErrRefused) && !errors.Is(err, fs.ErrPermission) {
 		msg += " (check ARK_REST_TOKEN)"
 	}
 	switch {

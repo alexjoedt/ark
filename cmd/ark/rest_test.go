@@ -124,6 +124,23 @@ func TestRestRefusedToken(t *testing.T) {
 	}
 }
 
+// TestRestRefusedOperation checks that a refusal by the handler itself, which
+// took the token, does not send the user to ARK_REST_TOKEN.
+func TestRestRefusedOperation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Ark-Rest", "1")
+		w.Header().Set("Ark-Rest-Error", "refused")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	code, _, stderr := runBin(t, buildArk(t), "-r", "rest:"+srv.URL, "snapshots")
+	if code != 1 || !strings.Contains(stderr, "does not allow this operation") ||
+		strings.Contains(stderr, "ARK_REST_TOKEN") {
+		t.Errorf("exit %d, stderr %q, want 1 and a refused operation without ARK_REST_TOKEN", code, stderr)
+	}
+}
+
 // syncBuffer is a [bytes.Buffer] for several goroutines.
 type syncBuffer struct {
 	mu  sync.Mutex

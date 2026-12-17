@@ -243,8 +243,10 @@ repo, err := ark.Open(ctx, b, pw)
 
 - `arkrest.New` sends no request, so a wrong URL or token shows up at the first call.
 - `arkrest.Open` takes a `rest:` location instead and the token from `ARK_REST_TOKEN`.
-- An answer 401 or 403 gives an error that wraps `arkrest.ErrRefused`. An answer that isn't from a
-  handler, such as the 404 of a proxy, is an error too and never counts as a missing object.
+- An answer 401 or 403 gives an error that wraps `arkrest.ErrRefused`. It wraps `fs.ErrPermission`
+  too when the handler itself refuses the operation, which no handler does today.
+- An answer that isn't from a handler, such as the 404 of a proxy, is an error too and never counts
+  as a missing object.
 - The client follows no redirect, so a redirect never takes the token to another host.
 - Without a `Client` of yours, the proxy variables of the environment apply. The proxy in
   `HTTP_PROXY` sees the token of every request to an `http://` URL. An `https://` URL goes through

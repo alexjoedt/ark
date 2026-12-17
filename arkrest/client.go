@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"math"
 	mrand "math/rand/v2"
@@ -33,7 +34,8 @@ var (
 // ErrRefused is the error of every method when the server answers 401 or 403:
 // it does not take the token or the client certificate, or does not allow the
 // request. The status is in the text. A proxy in front of the handler counts
-// like the handler itself.
+// like the handler itself. When the handler took the token and refuses the
+// operation, the error wraps [fs.ErrPermission] too.
 var ErrRefused = errors.New("arkrest: access refused")
 
 // Config describes how to reach a [Handler].
@@ -470,6 +472,11 @@ var errPermanent = errors.New(failPermanent.text)
 // without the mark, since a proxy in front of the handler may send them.
 func check(resp *http.Response, want int) error {
 	status := fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	marked := resp.Header.Get(headerVersion) == protocol
+	code := resp.Header.Get(headerError)
+	if marked && resp.StatusCode == failRefused.status && code == failRefused.code {
+		return fmt.Errorf("%w: %s, %s: %w", ErrRefused, status, failRefused.text, fs.ErrPermission)
+	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("%w: %s", ErrRefused, status)
 	}
@@ -477,10 +484,9 @@ func check(resp *http.Response, want int) error {
 		// Scheme and host only: the rest may hold a password or a session.
 		return fmt.Errorf("answer %s is a redirect to %s://%s, which is not followed", status, to.Scheme, to.Host)
 	}
-	if resp.Header.Get(headerVersion) != protocol {
+	if !marked {
 		return fmt.Errorf("answer %s has no %s header and is not from an arkrest handler", status, headerVersion)
 	}
-	code := resp.Header.Get(headerError)
 	if resp.StatusCode == want && code == "" {
 		return nil
 	}

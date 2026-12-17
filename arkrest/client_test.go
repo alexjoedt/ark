@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math/big"
@@ -401,6 +402,7 @@ func TestClientTakesNoForeignAnswer(t *testing.T) {
 	type answer struct {
 		handler http.Handler
 		refused bool
+		denied  bool   // refused by the handler itself
 		names   string // what the error says besides the host of the base URL
 	}
 	answers := map[string]answer{
@@ -412,6 +414,13 @@ func TestClientTakesNoForeignAnswer(t *testing.T) {
 			handler: page(404, "", "Ark-Rest", "1", "Ark-Rest-Error", "not_found_yet"), names: "not_found_yet",
 		},
 		"404 without a code": {handler: page(404, "", "Ark-Rest", "1")},
+		"403 of the handler": {
+			handler: page(403, "", "Ark-Rest", "1", "Ark-Rest-Error", "refused"),
+			refused: true, denied: true, names: "does not allow this operation",
+		},
+		"foreign 403 with the code": {
+			handler: page(403, loginPage, "Ark-Rest-Error", "refused"), refused: true, names: "403",
+		},
 	}
 	for _, status := range []int{200, 201, 204, 206, 404} {
 		body := loginPage
@@ -444,6 +453,9 @@ func TestClientTakesNoForeignAnswer(t *testing.T) {
 				checkForeign(t, method, err, strings.TrimPrefix(url, "http://"), a.names)
 				if errors.Is(err, arkrest.ErrRefused) != a.refused {
 					t.Errorf("%s = %v, refused must be %v", method, err, a.refused)
+				}
+				if errors.Is(err, fs.ErrPermission) != a.denied {
+					t.Errorf("%s = %v, wrapping fs.ErrPermission must be %v", method, err, a.denied)
 				}
 			}
 		})
