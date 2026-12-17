@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 func TestDecodeExpandsAndResolves(t *testing.T) {
 	t.Setenv("BACKUP_ROOT", "/data")
 	t.Setenv("DAYS", "7")
+	t.Setenv("HEX", "0x10")
 	t.Setenv("HOME", "/home/me")
 	t.Setenv("EMPTY", "")
 	t.Setenv("NULL", "null")
@@ -82,6 +83,12 @@ func TestDecodeExpandsAndResolves(t *testing.T) {
 			"forget:\n  keep-daily: $DAYS\n",
 			func(p *arkprofile.Profile) any { return p.Forget.KeepDaily },
 			ark.KeepCount(7),
+		},
+		{
+			"hexadecimal number from variable",
+			"forget:\n  keep-daily: $HEX\n",
+			func(p *arkprofile.Profile) any { return p.Forget.KeepDaily },
+			ark.KeepCount(16),
 		},
 		{
 			"null from variable stays a string",
