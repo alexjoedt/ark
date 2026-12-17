@@ -106,7 +106,8 @@ transport error instead. A cancelled context, a missing object and a refused nam
 
 `(*arksftp.Backend).Lost()` returns a channel that is closed once the backend gave its connection
 up, also while no call runs, and stays open after a plain `Close`. A program that keeps a backend
-open for weeks, or serves it through `arkrest.Handler` and so never sees the error of a call,
+open for weeks, or serves it through `arkrest.Handler` (its wire protocol is the
+[REST protocol](../rest-protocol.md)) and so never sees the error of a call,
 waits on it and opens a new backend:
 
 ```go
