@@ -20,6 +20,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -367,46 +369,297 @@ func TestClientRequestHeader(t *testing.T) {
 	}
 }
 
-// TestClientTrustsOnlyMarkedAnswers runs every method against a server that is
-// not the handler.
-func TestClientTrustsOnlyMarkedAnswers(t *testing.T) {
-	for _, status := range []int{200, 204, 206, 404} {
-		b := newClient(t, arkrest.Config{BaseURL: serve(t, http.HandlerFunc(
-			func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Ark-Rest-Error", "not_found")
-				w.WriteHeader(status)
-			}))})
-		for method, err := range calls(t.Context(), b) {
-			if err == nil || errors.Is(err, ark.ErrObjectNotFound) {
-				t.Errorf("%s answered with a foreign %d = %v", method, status, err)
+// page answers every request with the same status and body. The header comes in
+// pairs of key and value.
+func page(status int, body string, header ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		for i := 0; i < len(header); i += 2 {
+			w.Header().Set(header[i], header[i+1])
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+const loginPage = "<!DOCTYPE html><title>Sign in</title>"
+
+// TestClientTakesNoForeignAnswer runs every method against answers that mean
+// neither success nor a missing object.
+func TestClientTakesNoForeignAnswer(t *testing.T) {
+	type answer struct {
+		handler http.Handler
+		refused bool
+		names   string // what the error says besides the host of the base URL
+	}
+	answers := map[string]answer{
+		"502 of a gateway": {handler: page(502, "<h1>Bad Gateway</h1>")},
+		"404 with another code": {
+			handler: page(404, "", "Ark-Rest", "1", "Ark-Rest-Error", "unknown_route"), names: "unknown_route",
+		},
+		"404 with a code of a later server": {
+			handler: page(404, "", "Ark-Rest", "1", "Ark-Rest-Error", "not_found_yet"), names: "not_found_yet",
+		},
+		"404 without a code": {handler: page(404, "", "Ark-Rest", "1")},
+	}
+	for _, status := range []int{200, 201, 204, 206, 404} {
+		body := loginPage
+		if status == 204 {
+			body = ""
+		}
+		answers[fmt.Sprint("foreign ", status)] = answer{
+			handler: page(status, body, "Content-Type", "text/html", "Ark-Rest-Error", "not_found"),
+		}
+	}
+	for _, status := range []int{401, 403} {
+		answers[fmt.Sprint("foreign ", status)] = answer{
+			handler: page(status, loginPage), refused: true, names: strconv.Itoa(status),
+		}
+		answers[fmt.Sprint("marked ", status)] = answer{
+			handler: page(status, "", "Ark-Rest", "1", "Ark-Rest-Error", "not_found"),
+			refused: true, names: strconv.Itoa(status),
+		}
+	}
+
+	for name, a := range answers {
+		t.Run(name, func(t *testing.T) {
+			url := serve(t, a.handler)
+			b := newClient(t, arkrest.Config{BaseURL: url})
+			errs := calls(t.Context(), b)
+			// The answer arrives while the client still writes.
+			pack := ark.Handle{Type: ark.DataPackFile, Name: "ab"}
+			errs["Put of a pack"] = b.Put(t.Context(), pack, bytes.NewReader(make([]byte, 16<<20)))
+			for method, err := range errs {
+				checkForeign(t, method, err, strings.TrimPrefix(url, "http://"), a.names)
+				if errors.Is(err, arkrest.ErrRefused) != a.refused {
+					t.Errorf("%s = %v, refused must be %v", method, err, a.refused)
+				}
 			}
+		})
+	}
+}
+
+// checkForeign checks the error of a method that met no valid answer.
+func checkForeign(t *testing.T, method string, err error, names ...string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("%s gave no error", method)
+		return
+	}
+	for _, wrong := range []error{ark.ErrObjectNotFound, io.ErrUnexpectedEOF, io.EOF} {
+		if errors.Is(err, wrong) {
+			t.Errorf("%s = %v, which wraps %q", method, err, wrong)
+		}
+	}
+	for _, name := range names {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("%s = %v, which does not name %q", method, err, name)
 		}
 	}
 }
 
-// TestClientCutAnswerIsNoShortObject breaks the connection within the header
-// and within the body. [io.ErrUnexpectedEOF] from GetRange would read as a
-// damaged pack.
-func TestClientCutAnswerIsNoShortObject(t *testing.T) {
-	for name, answer := range map[string]string{
-		"header": "HTTP/1.1 206 Partial Content\r\nArk-Re",
-		"body":   "HTTP/1.1 206 Partial Content\r\nArk-Rest: 1\r\nContent-Length: 10\r\n\r\nhalf",
+func TestClientFollowsNoRedirect(t *testing.T) {
+	var followed atomic.Int64
+	other := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		w.Header().Set("Ark-Rest", "1")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for name, target := range map[string]func(host string) (location, named string){
+		"other host":         func(string) (string, string) { return other + "/login?session=s3cret", other },
+		"login page":         func(host string) (string, string) { return "/login", "http://" + host },
+		"https on same host": func(host string) (string, string) { return "https://" + host + "/", "https://" + host },
 	} {
-		b := newClient(t, arkrest.Config{BaseURL: serve(t, http.HandlerFunc(
-			func(w http.ResponseWriter, _ *http.Request) {
-				conn, _, err := http.NewResponseController(w).Hijack()
-				if err != nil {
-					t.Error(err)
-					return
+		t.Run(name, func(t *testing.T) {
+			for _, status := range []int{301, 302, 303, 307, 308} {
+				for _, mark := range []string{"", "1"} {
+					url := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if !strings.HasPrefix(r.URL.Path, "/v1/") {
+							followed.Add(1)
+						}
+						location, _ := target(r.Host)
+						page(status, loginPage, "Location", location, "Ark-Rest", mark)(w, r)
+					}))
+					host := strings.TrimPrefix(url, "http://")
+					_, named := target(host)
+					for method, err := range calls(t.Context(), newClient(t, arkrest.Config{BaseURL: url})) {
+						checkForeign(t, method, err, host, "redirect to "+named)
+						if err != nil && strings.Contains(err.Error(), "s3cret") {
+							t.Errorf("%s = %v, which holds the query of the target", method, err)
+						}
+					}
 				}
-				defer conn.Close()
-				_, _ = io.WriteString(conn, answer)
-			}))})
-		_, err := b.GetRange(t.Context(), ark.Handle{Type: ark.DataPackFile, Name: "ab"}, 0, 10)
-		if err == nil || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-			t.Errorf("GetRange cut in the %s = %v", name, err)
+			}
+		})
+	}
+	if n := followed.Load(); n != 0 {
+		t.Errorf("%d redirects were followed", n)
+	}
+}
+
+// TestClientCutAnswerIsNoShortObject sends answers that end too early or hold
+// too much. [io.ErrUnexpectedEOF] from GetRange would read as a damaged pack.
+func TestClientCutAnswerIsNoShortObject(t *testing.T) {
+	const marked = "\r\nArk-Rest: 1\r\n"
+	obj := ark.Handle{Type: ark.DataPackFile, Name: "ab"}
+	get := func(ctx context.Context, b ark.Backend) error { _, err := b.Get(ctx, obj); return err }
+	getRange := func(ctx context.Context, b ark.Backend) error { _, err := b.GetRange(ctx, obj, 0, 10); return err }
+	list := func(ctx context.Context, b ark.Backend) error {
+		return b.List(ctx, obj.Type, func(info ark.BlobInfo) error {
+			t.Errorf("List handed out %v of a listing that was cut", info)
+			return nil
+		})
+	}
+	const (
+		line    = `{"name":"ab","size":1}` + "\n"
+		partial = "HTTP/1.1 206 Partial Content"
+	)
+	for name, c := range map[string]struct {
+		call   func(context.Context, ark.Backend) error
+		answer string
+	}{
+		"range, header cut":      {getRange, partial + "\r\nArk-Re"},
+		"range, body cut":        {getRange, partial + marked + "Content-Length: 10\r\n\r\nhalf"},
+		"range, too few bytes":   {getRange, partial + marked + "Content-Length: 4\r\n\r\nhalf"},
+		"range, no length":       {getRange, "HTTP/1.0 206 Partial Content" + marked + "\r\nhalf"},
+		"range, too many bytes":  {getRange, partial + marked + "Content-Length: 11\r\n\r\n0123456789a"},
+		"range, many, no length": {getRange, "HTTP/1.0 206 Partial Content" + marked + "\r\n0123456789a"},
+		"range, whole object":    {getRange, "HTTP/1.1 200 OK" + marked + "Content-Length: 10\r\n\r\n0123456789"},
+		"get, body cut":          {get, "HTTP/1.1 200 OK" + marked + "Content-Length: 10\r\n\r\nhalf"},
+		"get, no length":         {get, "HTTP/1.0 200 OK" + marked + "\r\nhalf"},
+		"get, chunk cut":         {get, "HTTP/1.1 200 OK" + marked + "Transfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n"},
+		"list, empty":            {list, "HTTP/1.0 200 OK" + marked + "\r\n"},
+		"list, no end line":      {list, "HTTP/1.0 200 OK" + marked + "\r\n" + line},
+		"list, line cut":         {list, "HTTP/1.0 200 OK" + marked + "\r\n" + line + line[:9]},
+		"list, end line cut":     {list, "HTTP/1.0 200 OK" + marked + "\r\n" + line + `{"end":true`},
+		"list, body cut": {
+			list, "HTTP/1.1 200 OK" + marked + "Content-Length: 99\r\n\r\n" + line,
+		},
+	} {
+		url := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_, _ = io.WriteString(conn, c.answer)
+		}))
+		err := c.call(t.Context(), newClient(t, arkrest.Config{BaseURL: url}))
+		checkForeign(t, name, err, strings.TrimPrefix(url, "http://"))
+	}
+}
+
+// TestRepositoryAtAWrongBaseURL opens and initializes a repository where no
+// handler answers. Neither may find an empty backend there.
+func TestRepositoryAtAWrongBaseURL(t *testing.T) {
+	ctx := t.Context()
+	const prefix = "/repos/one"
+	under := arkmem.New()
+	var changes atomic.Int64
+	count := func(next http.Handler) string {
+		return serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				changes.Add(1)
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
+	mounted := count(mounts[prefix](arkrest.Handler(under)))
+	for name, url := range map[string]string{
+		"above the mount": mounted,
+		"beside it":       mounted + "/repos/two",
+		"below it":        mounted + prefix + "/sub",
+		"a website":       count(page(200, loginPage, "Content-Type", "text/html")),
+		"a login":         count(http.RedirectHandler("/login", http.StatusFound)),
+		"a refusal":       count(page(403, "")),
+	} {
+		b := newClient(t, arkrest.Config{BaseURL: url})
+		if _, err := ark.Open(ctx, b, ark.NoPassword()); err == nil || errors.Is(err, ark.ErrNotInitialized) {
+			t.Errorf("Open at %s = %v", name, err)
+		}
+		if err := ark.Init(ctx, b, ark.NoPassword()); err == nil || errors.Is(err, ark.ErrAlreadyInitialized) {
+			t.Errorf("Init at %s = %v", name, err)
 		}
 	}
+	if n, stored := changes.Load(), objects(t, under); n != 0 || len(stored) != 0 {
+		t.Errorf("%d changing requests were sent and %d objects stored", n, len(stored))
+	}
+	if err := ark.Init(ctx, newClient(t, arkrest.Config{BaseURL: mounted + prefix}), ark.NoPassword()); err != nil {
+		t.Errorf("Init at the right URL: %v", err)
+	}
+}
+
+// TestPruneWithACutListingDeletesNothing cuts the listing of one namespace
+// behind its first line, for every namespace a prune lists.
+func TestPruneWithACutListingDeletesNothing(t *testing.T) {
+	ctx := t.Context()
+	under := arkmem.New()
+	h := arkrest.Handler(under)
+	var target string   // the namespace whose listing is cut, set between two prunes
+	var listed sync.Map // the namespaces listed since it was set
+	b := newClient(t, arkrest.Config{BaseURL: serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		typ, object, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/objects/"), "/")
+		if r.Method == http.MethodGet && object == "" {
+			listed.Store(typ, true)
+		}
+		if typ != target || object != "" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		first, _, _ := strings.Cut(rec.Body.String(), "\n")
+		maps.Copy(w.Header(), rec.Header())
+		if first+"\n" != endLine {
+			_, _ = io.WriteString(w, first+"\n")
+		}
+	}))})
+
+	if err := ark.Init(ctx, b, ark.NoPassword()); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := ark.Open(ctx, b, ark.NoPassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	random := mrand.NewChaCha8([32]byte{2})
+	for range 4 {
+		content := make([]byte, 1<<20)
+		_, _ = random.Read(content)
+		if err := os.WriteFile(filepath.Join(src, "file"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := arkfs.Backup(ctx, repo, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.Forget(ctx, ark.ForgetPolicy{KeepLast: 2}, ark.SnapshotFilter{}); err != nil {
+		t.Fatal(err)
+	}
+
+	before := objects(t, under)
+	namespaces := []string{"locks", "snapshots", "dataindex", "treeindex", "datapacks", "treepacks"}
+	for _, target = range namespaces {
+		if _, err := repo.Prune(ctx); err == nil {
+			t.Errorf("prune with a cut listing of %s gave no error", target)
+		}
+		if !maps.Equal(objects(t, under), before) {
+			t.Fatalf("prune with a cut listing of %s changed the repository", target)
+		}
+	}
+
+	target = ""
+	listed.Clear()
+	if pruned, err := repo.Prune(ctx); err != nil || pruned.PacksDeleted == 0 {
+		t.Errorf("prune without a cut = %+v, %v, want packs deleted", pruned, err)
+	}
+	listed.Range(func(typ, _ any) bool {
+		if !slices.Contains(namespaces, typ.(string)) {
+			t.Errorf("prune lists %s, which was not cut", typ)
+		}
+		return true
+	})
 }
 
 // TestClientRepeatsOnAClosedPooledConnection has a server that closes each

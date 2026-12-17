@@ -31,7 +31,10 @@ whole. Each can end in deleted packs or a second `ark init`. The user decided on
   size first and breaks the connection off when the content has another length. An object of less
   than 2 MiB is read whole before the answer starts and gets the length that was read, because a
   lock is replaced in place with another size.
-- The handler answers in no case with a redirect, and a client follows none.
+- The handler answers in no case with a redirect, and a client follows none: it fails with the
+  scheme and host of the target.
+- A 401 or 403 is `arkrest.ErrRefused` for a client, with or without the header, because a proxy in
+  front of the handler may be the one that refuses.
 
 Rejected options:
 
@@ -54,3 +57,6 @@ Rejected options:
   `TestHandlerKeepsTheBackendsErrorToItself`, `TestHandlerListingThatFailsMidwayHasNoEndLine`,
   `TestHandlerRangeOfACutAnswerIsNoShortObject`, `TestHandlerServesASmallObjectReplacedMeanwhile`
   and `TestHandlerBreaksOffAnIncompleteObject` pin the server side.
+- `TestClientTakesNoForeignAnswer`, `TestClientFollowsNoRedirect`,
+  `TestClientCutAnswerIsNoShortObject`, `TestRepositoryAtAWrongBaseURL` and
+  `TestPruneWithACutListingDeletesNothing` pin the client side.

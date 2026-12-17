@@ -16,3 +16,4 @@ type Config struct, BaseURL string
 type Config struct, Client *http.Client
 type Config struct, Token string
 type HandlerOption func(*handler)
+var ErrRefused = errors.New("arkrest: access refused")

@@ -20,6 +20,12 @@ import (
 // Compile-time check that *Backend satisfies ark.Backend.
 var _ ark.Backend = (*Backend)(nil)
 
+// ErrRefused is the error of every method when the server answers 401 or 403:
+// it does not take the token or the client certificate, or does not allow the
+// request. The status is in the text. A proxy in front of the handler counts
+// like the handler itself.
+var ErrRefused = errors.New("arkrest: access refused")
+
 // Config describes how to reach a [Handler].
 type Config struct {
 	// BaseURL is the http or https URL the handler is mounted at, without the
@@ -282,9 +288,17 @@ func cut(err error) error {
 
 // check returns an error unless the handler answered with the status want. An
 // answer without the mark of the handler comes from something else and says
-// nothing about an object, whatever its status.
+// nothing about an object, whatever its status. A refusal and a redirect count
+// without the mark, since a proxy in front of the handler may send them.
 func check(resp *http.Response, want int) error {
 	status := fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("%w: %s", ErrRefused, status)
+	}
+	if to, err := resp.Location(); err == nil && resp.StatusCode/100 == 3 {
+		// Scheme and host only: the rest may hold a password or a session.
+		return fmt.Errorf("answer %s is a redirect to %s://%s, which is not followed", status, to.Scheme, to.Host)
+	}
 	if resp.Header.Get(headerVersion) != protocol {
 		return fmt.Errorf("answer %s has no %s header and is not from an arkrest handler", status, headerVersion)
 	}
