@@ -73,8 +73,9 @@ func New(cfg Config) (*Backend, error) {
 	b := &Backend{
 		client: &http.Client{},
 		host:   u.Host,
-		base:   u.Scheme + "://" + u.Host + strings.TrimSuffix(u.EscapedPath(), "/"),
-		token:  cfg.Token,
+		// URL.String escapes the zone of an IPv6 address again.
+		base:  (&url.URL{Scheme: u.Scheme, Host: u.Host}).String() + strings.TrimSuffix(u.EscapedPath(), "/"),
+		token: cfg.Token,
 	}
 	if cfg.Client != nil {
 		*b.client = *cfg.Client
@@ -88,15 +89,18 @@ func New(cfg Config) (*Backend, error) {
 }
 
 // newTransport returns the transport for a caller without one. It has no
-// response timeout, since a Sync may stay silent for minutes; the keep-alive
-// probes find a peer that vanished. A dialer of its own leaves HTTP/2 off:
-// each request then has its connection, and a broken one fails only one.
+// response timeout, since a Sync may stay silent for minutes. The keep-alive
+// probes find a peer that vanished while nothing is in flight; dialControl
+// bounds the wait for one that no longer acknowledges what was sent, where the
+// system can. A dialer of its own leaves HTTP/2 off: each request then has its
+// connection, and a broken one fails only one.
 func newTransport() *http.Transport {
 	dialer := &net.Dialer{
 		Timeout: 30 * time.Second,
 		KeepAliveConfig: net.KeepAliveConfig{
 			Enable: true, Idle: 15 * time.Second, Interval: 15 * time.Second, Count: 3,
 		},
+		Control: dialControl,
 	}
 	return &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
@@ -116,7 +120,8 @@ type request struct {
 	path   string // escaped, below the base URL
 	rng    string
 	body   []byte
-	status int // the one status that means success
+	status int   // the one status that means success
+	limit  int64 // the most bytes the body of the answer may have
 }
 
 // answer is a successful answer, read to its end. size is its Content-Length,
@@ -161,6 +166,11 @@ func (b *Backend) wrap(r request, err error) error {
 }
 
 func (b *Backend) send(ctx context.Context, r request) (answer, error) {
+	if r.method == http.MethodPut || r.method == http.MethodDelete {
+		var cancel context.CancelFunc
+		ctx, cancel = outlive(ctx)
+		defer cancel()
+	}
 	//nolint:gosec // the host is the caller's BaseURL, the path is escaped
 	req, err := http.NewRequestWithContext(ctx, r.method, b.base+r.path, bytes.NewReader(r.body))
 	if err != nil {
@@ -174,6 +184,10 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 	}
 	// A compressed answer would lose the Content-Length that shows a cut.
 	req.Header.Set("Accept-Encoding", "identity")
+	// Every request may be repeated. The empty entry is not sent; it lets
+	// net/http send a PUT, DELETE or POST again when it met a pooled connection
+	// the server had just closed.
+	req.Header["Idempotency-Key"] = []string{}
 
 	resp, err := b.client.Do(req) //nolint:gosec // as above
 	if err != nil {
@@ -189,18 +203,72 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 		_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
 		return answer{}, err
 	}
-	var body bytes.Buffer
-	if r.method != http.MethodHead {
-		body.Grow(int(min(max(resp.ContentLength, 0), maxGrow)) + bytes.MinRead)
+	if r.method == http.MethodHead {
+		return answer{size: resp.ContentLength}, nil
 	}
-	if _, err := body.ReadFrom(resp.Body); err != nil {
+	if resp.ContentLength > r.limit {
+		return answer{}, fmt.Errorf("the answer has %d bytes, at most %d are read", resp.ContentLength, r.limit)
+	}
+	var body bytes.Buffer
+	body.Grow(int(min(max(resp.ContentLength, 0), maxGrow)) + bytes.MinRead)
+	if _, err := body.ReadFrom(io.LimitReader(resp.Body, r.limit+1)); err != nil {
 		return answer{}, cut(fmt.Errorf("the answer broke off after %d bytes: %w", body.Len(), err))
+	}
+	if int64(body.Len()) > r.limit {
+		return answer{}, fmt.Errorf("the answer has more than the %d bytes that are read", r.limit)
 	}
 	return answer{body: body.Bytes(), size: resp.ContentLength}, nil
 }
 
+// cancelGrace is how long a Put or Delete waits for its answer once its
+// context is done.
+const cancelGrace = 10 * time.Second
+
+// outlive returns a context that ends cancelGrace after ctx. The server may
+// finish a request that was cut off, so a Put that returned at once could still
+// store its object after a later Delete of it, a released lock for one.
+func outlive(ctx context.Context) (context.Context, context.CancelFunc) {
+	long, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(cancelGrace):
+			cancel(context.Cause(ctx))
+		case <-long.Done():
+		}
+	})
+	return long, func() {
+		stop()
+		cancel(nil)
+	}
+}
+
 // maxGrow bounds the memory taken on the word of a Content-Length alone.
 const maxGrow = 64 << 20
+
+const (
+	// maxKeyListing bounds the listing of the key files, which the core reads
+	// before it knows the repository. It takes at most 1000 of them.
+	maxKeyListing = 1 << 20
+	// unlimited leaves room for the byte that shows an answer past its limit.
+	unlimited = math.MaxInt64 - 1
+)
+
+// maxObject returns the most bytes Get takes for an object of type t. The
+// values lie well above the maxima of docs/format.md: the core judges an object
+// that is past its own, and this only keeps a server from filling the memory.
+func maxObject(t ark.HandleType) int64 {
+	switch t {
+	case ark.ConfigFile, ark.KeyFile, ark.LockFile:
+		return 1 << 20
+	case ark.SnapshotFile:
+		return 8 << 20
+	case ark.DataIndexFile, ark.TreeIndexFile:
+		return 128 << 20
+	case ark.BlobFile, ark.TreeFile, ark.DataPackFile, ark.TreePackFile, ark.LostPackFile:
+		// The core never reads these whole.
+	}
+	return unlimited
+}
 
 // cut takes [io.EOF] and [io.ErrUnexpectedEOF] out of the chain of a transport
 // error: the first reads as the end of an object, and the second from GetRange
@@ -237,7 +305,9 @@ func check(resp *http.Response, want int) error {
 }
 
 // Put reads r to its end and stores it with one request that carries the
-// length. The object is held in memory until the server has stored it.
+// length. The object is held in memory until the server has stored it. Once ctx
+// is done, Put waits up to 10 seconds for the answer, so that the server does
+// not store the object after Put has returned; Delete does the same.
 func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 	req, err := objectRequest(ctx, "put", http.MethodPut, h, http.StatusNoContent)
 	if err != nil {
@@ -251,12 +321,15 @@ func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 }
 
 // Get reads the whole object into memory before it returns, so a broken
-// connection fails here and not at a read.
+// connection fails here and not at a read. It refuses a config, key or lock
+// object of more than 1 MiB, a snapshot of more than 8 MiB and an index of more
+// than 128 MiB, each more than a valid repository holds.
 func (b *Backend) Get(ctx context.Context, h ark.Handle) (io.ReadCloser, error) {
 	req, err := objectRequest(ctx, "get", http.MethodGet, h, http.StatusOK)
 	if err != nil {
 		return nil, err
 	}
+	req.limit = maxObject(h.Type)
 	a, err := b.do(ctx, req)
 	if err != nil {
 		return nil, err
@@ -288,6 +361,7 @@ func (b *Backend) GetRange(ctx context.Context, h ark.Handle, offset, length int
 		}
 		return []byte{}, nil
 	}
+	req.limit = length
 	req.rng = fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)
 	a, err := b.do(ctx, req)
 	if err != nil {
@@ -330,6 +404,10 @@ func (b *Backend) Sync(ctx context.Context) error {
 func (b *Backend) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobInfo) error) error {
 	req := request{
 		op: "list " + t.String(), method: http.MethodGet, path: pathObjects + t.String(), status: http.StatusOK,
+		limit: unlimited,
+	}
+	if t == ark.KeyFile {
+		req.limit = maxKeyListing
 	}
 	a, err := b.do(ctx, req)
 	if err != nil {

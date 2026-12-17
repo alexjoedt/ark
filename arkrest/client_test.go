@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/alexjoedt/ark"
@@ -408,6 +409,151 @@ func TestClientCutAnswerIsNoShortObject(t *testing.T) {
 	}
 }
 
+// TestClientRepeatsOnAClosedPooledConnection has a server that closes each
+// connection at its second request, as one does whose idle timeout runs out
+// just then.
+func TestClientRepeatsOnAClosedPooledConnection(t *testing.T) {
+	var seen sync.Map
+	var closed atomic.Int64
+	h := arkrest.Handler(arkmem.New())
+	b := newClient(t, arkrest.Config{BaseURL: serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Header["Idempotency-Key"]; ok {
+			t.Error("the Idempotency-Key entry went over the wire")
+		}
+		if _, again := seen.LoadOrStore(r.RemoteAddr, true); again {
+			_, _ = io.Copy(io.Discard, r.Body)
+			closed.Add(1)
+			panic(http.ErrAbortHandler)
+		}
+		h.ServeHTTP(w, r)
+	}))})
+	obj := ark.Handle{Type: ark.DataPackFile, Name: "ab"}
+	for range 2 {
+		if err := b.Put(t.Context(), obj, strings.NewReader("content")); err != nil {
+			t.Error(err)
+		}
+		if err := b.Sync(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if got, err := read(b, obj); err != nil || got != "content" {
+			t.Errorf("Get = %q, %v", got, err)
+		}
+		if err := b.Delete(t.Context(), obj); err != nil {
+			t.Error(err)
+		}
+	}
+	if closed.Load() == 0 {
+		t.Error("no request met a closed connection")
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestClientWaitsForAChangeAfterACancel checks that a Put or Delete cut off by
+// its context returns only with the answer of the server, for a limited time.
+func TestClientWaitsForAChangeAfterACancel(t *testing.T) {
+	obj := ark.Handle{Type: ark.LockFile, Name: "a"}
+	calls := map[string]func(context.Context, ark.Backend) error{
+		"Put":    func(ctx context.Context, b ark.Backend) error { return b.Put(ctx, obj, strings.NewReader("x")) },
+		"Delete": func(ctx context.Context, b ark.Backend) error { return b.Delete(ctx, obj) },
+		"Sync":   func(ctx context.Context, b ark.Backend) error { return b.Sync(ctx) },
+	}
+	for _, c := range []struct {
+		call          string
+		answer, waits time.Duration
+		err           error
+	}{
+		{"Put", 4 * time.Second, 4 * time.Second, nil},
+		{"Delete", 4 * time.Second, 4 * time.Second, nil},
+		{"Put", time.Hour, 11 * time.Second, context.DeadlineExceeded},
+		{"Delete", time.Hour, 11 * time.Second, context.DeadlineExceeded},
+		{"Sync", time.Hour, time.Second, context.DeadlineExceeded},
+	} {
+		t.Run(fmt.Sprint(c.call, " answered after ", c.answer), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := newClient(t, arkrest.Config{BaseURL: "http://host", Client: &http.Client{
+					Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+						select {
+						case <-r.Context().Done():
+							return nil, context.Cause(r.Context())
+						case <-time.After(c.answer):
+						}
+						return &http.Response{
+							StatusCode: http.StatusNoContent,
+							Header:     http.Header{"Ark-Rest": {"1"}},
+							Body:       http.NoBody,
+						}, nil
+					}),
+				}})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				start := time.Now()
+				err := calls[c.call](ctx, b)
+				if !errors.Is(err, c.err) || errors.Is(err, context.Canceled) {
+					t.Errorf("error %v, want %v", err, c.err)
+				}
+				if got := time.Since(start); got != c.waits {
+					t.Errorf("returned after %v, want %v", got, c.waits)
+				}
+			})
+		})
+	}
+}
+
+// endless is the body of an answer that never ends.
+type endless struct{ read int64 }
+
+func (e *endless) Read(p []byte) (int, error) {
+	e.read += int64(len(p))
+	return len(p), nil
+}
+
+func (*endless) Close() error { return nil }
+
+func TestClientBoundsAnAnswer(t *testing.T) {
+	ctx := t.Context()
+	get := func(typ ark.HandleType) func(ark.Backend) error {
+		return func(b ark.Backend) error { _, err := b.Get(ctx, ark.Handle{Type: typ, Name: "a"}); return err }
+	}
+	for name, c := range map[string]struct {
+		status int
+		limit  int64
+		call   func(ark.Backend) error
+	}{
+		"config":   {http.StatusOK, 1 << 20, get(ark.ConfigFile)},
+		"key":      {http.StatusOK, 1 << 20, get(ark.KeyFile)},
+		"lock":     {http.StatusOK, 1 << 20, get(ark.LockFile)},
+		"snapshot": {http.StatusOK, 8 << 20, get(ark.SnapshotFile)},
+		"index":    {http.StatusOK, 128 << 20, get(ark.DataIndexFile)},
+		"key list": {http.StatusOK, 1 << 20, func(b ark.Backend) error {
+			return b.List(ctx, ark.KeyFile, func(ark.BlobInfo) error { return nil })
+		}},
+		"range": {http.StatusPartialContent, 10, func(b ark.Backend) error {
+			_, err := b.GetRange(ctx, ark.Handle{Type: ark.DataPackFile, Name: "a"}, 0, 10)
+			return err
+		}},
+	} {
+		for _, length := range []int64{-1, c.limit + 1} {
+			body := &endless{}
+			b := newClient(t, arkrest.Config{BaseURL: "http://host", Client: &http.Client{
+				Transport: roundTripper(func(*http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: c.status, Header: http.Header{"Ark-Rest": {"1"}}, Body: body, ContentLength: length,
+					}, nil
+				}),
+			}})
+			if err := c.call(b); err == nil {
+				t.Errorf("%s: an endless answer of length %d gave no error", name, length)
+			}
+			if body.read > c.limit+1 || length > 0 && body.read != 0 {
+				t.Errorf("%s: read %d bytes of an answer of length %d", name, body.read, length)
+			}
+		}
+	}
+}
+
 // connections counts the connections of a server by state.
 type connections struct {
 	mu     sync.Mutex
@@ -515,6 +661,17 @@ func TestNew(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("New with token %q = %v", token, err)
 		}
+	}
+
+	var zone string
+	b := newClient(t, arkrest.Config{BaseURL: "http://[fe80::1%25eth0]:8000/a%2Fb/", Client: &http.Client{
+		Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			zone = r.URL.Host + r.URL.EscapedPath()
+			return nil, errors.New("no network")
+		}),
+	}})
+	if err := b.Sync(t.Context()); err == nil || zone != "[fe80::1%eth0]:8000/a%2Fb/v1/sync" {
+		t.Errorf("a base URL with a zone sent a request to %q: %v", zone, err)
 	}
 
 	called := false
