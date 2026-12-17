@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alexjoedt/ark"
@@ -130,4 +131,54 @@ func TestEmptyRefusesAPathThatNoLongerNamesTheRoot(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWritesRefuseAReplacedDirectory puts another directory in the place of
+// the opened one, as an unmount does, and then none at all.
+func TestWritesRefuseAReplacedDirectory(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "repo")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	h := ark.Handle{Type: ark.KeyFile, Name: "a"}
+	writes := func(state string, fail bool) {
+		t.Helper()
+		for name, call := range map[string]func() error{
+			"Put":    func() error { return b.Put(ctx, h, strings.NewReader("x")) },
+			"Delete": func() error { return b.Delete(ctx, h) },
+			"Sync":   func() error { return b.Sync(ctx) },
+		} {
+			if err := call(); (err != nil) != fail {
+				t.Errorf("%s: %s = %v, want an error: %v", state, name, err, fail)
+			}
+		}
+	}
+	writes("opened", false)
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	writes("gone", true)
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a write created the directory anew: %v", err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writes("replaced", true)
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("the replacement holds %v, %v; want nothing", entries, err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".old", dir); err != nil {
+		t.Fatal(err)
+	}
+	writes("back", false)
 }

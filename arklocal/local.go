@@ -33,8 +33,9 @@ var _ ark.Backend = (*Backend)(nil)
 // concurrent use, and the [ark.Repository] it is opened in closes it.
 type Backend struct {
 	basePath string
-	root     *os.File // the root directory, open for Sync
-	written  written  // what Put and Delete touched since the last Sync, with trackWrites
+	root     *os.File    // the root directory, open for Sync
+	rootInfo fs.FileInfo // of root, for checkRoot
+	written  written     // what Put and Delete touched since the last Sync, with trackWrites
 }
 
 // Option configures New. No option exists yet; the parameter is there so one
@@ -52,14 +53,34 @@ func New(dir string, opts ...Option) (*Backend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("arklocal: open backend directory: %w", err)
 	}
-	if fi, err := root.Stat(); err != nil || !fi.IsDir() {
+	fi, err := root.Stat()
+	if err != nil || !fi.IsDir() {
 		_ = root.Close()
 		if err == nil {
 			err = syscall.ENOTDIR
 		}
 		return nil, fmt.Errorf("arklocal: open backend directory %s: %w", dir, err)
 	}
-	return &Backend{basePath: dir, root: root}, nil
+	return &Backend{basePath: dir, root: root, rootInfo: fi}, nil
+}
+
+// checkRoot fails when the path of the backend no longer names the directory
+// New opened, as after an unmount. Put, Delete and Sync ask it first: Put
+// would create the repository anew on the disk below the mountpoint, and Sync
+// would flush the filesystem that is gone.
+func (b *Backend) checkRoot() error {
+	now, err := os.Stat(b.basePath)
+	if err != nil {
+		return fmt.Errorf("arklocal: stat backend directory: %w", err)
+	}
+	return b.sameRoot(now)
+}
+
+func (b *Backend) sameRoot(now fs.FileInfo) error {
+	if !os.SameFile(b.rootInfo, now) {
+		return fmt.Errorf("arklocal: %s is no longer the backend directory opened by New", b.basePath)
+	}
+	return nil
 }
 
 // namespace returns the directory holding objects of type t.
@@ -89,13 +110,17 @@ func (b *Backend) path(h ark.Handle) (string, error) {
 
 // Put writes r to a temporary file in the target directory and renames it into
 // place, so a reader never sees a partial object. Nothing is flushed to disk:
-// the object becomes durable with the next Sync.
+// the object becomes durable with the next Sync. It fails when the backend
+// directory was unmounted or replaced since New.
 func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	p, err := b.path(h)
 	if err != nil {
+		return err
+	}
+	if err := b.checkRoot(); err != nil {
 		return err
 	}
 	dir := filepath.Dir(p)
@@ -135,9 +160,13 @@ func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 // whose error is returned; only a filesystem without syncfs falls back to the
 // global sync. On macOS it fsyncs every file and directory written since the
 // last Sync, then issues one F_FULLFSYNC on the root; after a failure the next
-// Sync flushes them again.
+// Sync flushes them again. It fails when the backend directory was unmounted
+// or replaced since New.
 func (b *Backend) Sync(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := b.checkRoot(); err != nil {
 		return err
 	}
 	files, dirs, err := b.written.flush()
@@ -221,13 +250,17 @@ func (b *Backend) Exists(ctx context.Context, h ark.Handle) (bool, error) {
 }
 
 // Delete removes the object identified by h. A missing object is not an error.
-// The removal becomes durable with the next Sync.
+// The removal becomes durable with the next Sync. It fails when the backend
+// directory was unmounted or replaced since New.
 func (b *Backend) Delete(ctx context.Context, h ark.Handle) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	p, err := b.path(h)
 	if err != nil {
+		return err
+	}
+	if err := b.checkRoot(); err != nil {
 		return err
 	}
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -390,16 +423,12 @@ func (b *Backend) Empty(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("arklocal: read %s: %w", b.basePath, err)
 	}
 	defer d.Close()
-	opened, err := b.root.Stat()
-	if err != nil {
-		return false, fmt.Errorf("arklocal: stat backend directory: %w", err)
-	}
 	now, err := d.Stat()
 	if err != nil {
 		return false, fmt.Errorf("arklocal: stat %s: %w", b.basePath, err)
 	}
-	if !os.SameFile(opened, now) {
-		return false, fmt.Errorf("arklocal: %s is no longer the backend directory opened by New", b.basePath)
+	if err := b.sameRoot(now); err != nil {
+		return false, err
 	}
 	_, err = d.Readdirnames(1)
 	switch {

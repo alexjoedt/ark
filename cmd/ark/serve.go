@@ -20,6 +20,7 @@ import (
 	"github.com/alexjoedt/ark/arkrest"
 	"github.com/alexjoedt/ark/arkuri"
 	"github.com/alexjoedt/ark/cmd/ark/internal/exitcode"
+	"github.com/alexjoedt/ark/cmd/ark/internal/out"
 )
 
 const (
@@ -28,6 +29,9 @@ const (
 	// an idle connection, so the server never closes one the client is about
 	// to use.
 	serveIdleTimeout = 2 * time.Minute
+	// serveRefusedTimeout is how long a request without the right token may
+	// still send its body, which net/http reads before it sends the 401.
+	serveRefusedTimeout = time.Second
 )
 
 func serveCommand() *cli.Command {
@@ -67,6 +71,11 @@ func serveCommand() *cli.Command {
 }
 
 func runServe(ctx context.Context, cmd *cli.Command) error {
+	// The server outlives the reader of its log: a restarted log process must not
+	// cut the clients off, nor turn a clean stop into a failure.
+	out.WatchPipe(nil)
+	defer out.WatchPipe(nil)
+
 	uri, err := repoURI(ctx, cmd)
 	if err != nil {
 		return err
@@ -76,8 +85,9 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 		return exitcode.Usagef("ark serve takes a local directory, not %s", uri)
 	}
 	certFile, keyFile := cmd.String("tls-cert"), cmd.String("tls-key")
-	if (certFile == "") != (keyFile == "") {
-		return exitcode.Usagef("--tls-cert and --tls-key need each other")
+	// IsSet, so an empty value, as from an unset variable, is no plain HTTP.
+	if (cmd.IsSet("tls-cert") || cmd.IsSet("tls-key")) && (certFile == "" || keyFile == "") {
+		return exitcode.Usagef("--tls-cert and --tls-key need each other, each with a file")
 	}
 	token, err := serveToken(cmd)
 	if err != nil {
@@ -87,6 +97,7 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	scheme := "http"
 	var tlsConfig *tls.Config
 	if certFile != "" {
+		warnReadableFile(cmd, "TLS key file", keyFile)
 		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 		if err != nil {
 			return fmt.Errorf("load the TLS certificate: %w", err)
@@ -200,6 +211,8 @@ func requireToken(token string, next http.Handler) http.Handler {
 			// has not shown that it may write there.
 			slog.WarnContext(r.Context(), "request without the right token refused", "client", r.RemoteAddr)
 			w.Header().Set("WWW-Authenticate", "Bearer")
+			// Best effort: a writer without deadlines, as in a test, has no connection.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(serveRefusedTimeout))
 			http.Error(w, "missing or wrong token", http.StatusUnauthorized)
 			return
 		}

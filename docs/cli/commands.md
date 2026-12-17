@@ -699,16 +699,19 @@ ARK_REST_TOKEN=... ark init -r rest:https://backup.example.com:8000
 | Flag | Meaning |
 |---|---|
 | `--listen ADDR` | the address to listen on, `host:port` or `:port`; default `:8000` |
-| `--tls-cert FILE`, `--tls-key FILE` | serve HTTPS, TLS 1.2 or later, with this PEM certificate chain and private key; one without the other exits 2 |
+| `--tls-cert FILE`, `--tls-key FILE` | serve HTTPS, TLS 1.2 or later, with this PEM certificate chain and private key; one without the other, or an empty value, exits 2 |
 | `--token-file FILE` | read the token from FILE; wins over `ARK_REST_TOKEN` |
 | `--insecure-no-auth` | serve without a token; with one, exit 2 |
 
 - The directory must exist, and it may be empty. `ark serve` never creates it. An `sftp://`, `s3:`,
   or `rest:` location exits 2.
+- When the directory is unmounted or replaced while it is served, every write fails until the same
+  directory is back.
 - The server needs no repository password and never asks for one. The client needs it as always.
 - A client sends the token in `ARK_REST_TOKEN`. Without a token, `ark serve` exits 2 unless
   `--insecure-no-auth` is set. The token is visible ASCII without spaces; a token file loses one
-  trailing line break, and one that group or others can read gets a warning.
+  trailing line break, and one that group or others can read gets a warning,
+  as does such a TLS key file.
 - Whoever has the token can read, replace, and delete every object. Over plain HTTP, anyone on the
   network path can read it; `ark serve` warns about that when it listens beyond loopback.
 - stderr gets one line at the start, with the directory and the address, and one line per failed

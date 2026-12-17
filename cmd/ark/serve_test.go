@@ -6,12 +6,14 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -172,11 +174,15 @@ func TestServeTLS(t *testing.T) {
 	cert := write("cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}))
 	keyFile := write("key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
 	token := write("token", []byte(restToken+"\r\n"))
+	if err := os.Chmod(keyFile, 0o644); err != nil { //nolint:gosec // the mode the warning is about
+		t.Fatal(err)
+	}
 
 	url, stderr := serveChild(t, t.TempDir(), "--listen", ":0",
 		"--tls-cert", cert, "--tls-key", keyFile, "--token-file", token)
-	if got := stderr(); len(got) != 1 || !strings.HasPrefix(url, "https://") {
-		t.Errorf("stderr %q, want one start line with https://", got)
+	if got := stderr(); len(got) != 2 || !strings.HasPrefix(got[0], "warning: TLS key file "+keyFile) ||
+		!strings.HasPrefix(url, "https://") {
+		t.Errorf("stderr %q, want a warning about the key file and a start line with https://", got)
 	}
 	_, port, _ := strings.Cut(url, "]:")
 	pool := x509.NewCertPool()
@@ -235,6 +241,8 @@ func TestServeRefusals(t *testing.T) {
 		},
 		{"certificate without key", dir, restToken, []string{"--tls-cert", "c.pem"}, "--tls-key"},
 		{"key without certificate", dir, restToken, []string{"--tls-key", "k.pem"}, "--tls-cert"},
+		{"empty certificate and key", dir, restToken, []string{"--tls-cert", "", "--tls-key", ""}, "--tls-cert"},
+		{"empty certificate", dir, restToken, []string{"--tls-cert", "", "--tls-key", "k.pem"}, "--tls-cert"},
 		{"port alone", dir, restToken, []string{"--listen", "8000"}, "host:port"},
 		{"unknown port", dir, restToken, []string{"--listen", ":99999"}, "host:port"},
 	}
@@ -261,6 +269,66 @@ func TestServeRefusesAMissingDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the directory exists after the refusal: %v", err)
+	}
+}
+
+// TestServeOutlivesItsLogReader closes the stderr pipe of a running server,
+// which then logs a refused request, answers the next one and stops with exit 0.
+func TestServeOutlivesItsLogReader(t *testing.T) {
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	dir := t.TempDir()
+	cmd := cliChild(t, "-r", dir, "serve", "--listen", "127.0.0.1:0")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := bufio.NewReader(stderr).ReadString('\n')
+	stderr.Close()
+	url, ok := strings.CutPrefix(strings.TrimSpace(line), "serving "+dir+" on ")
+	if !ok {
+		t.Fatalf("start line %q", line)
+	}
+	for _, want := range []int{http.StatusUnauthorized, http.StatusUnauthorized, http.StatusOK} {
+		auth := ""
+		if want == http.StatusOK {
+			auth = "Bearer " + restToken
+		}
+		if code := getStatus(t, http.DefaultClient, url+"/v1/empty", auth); code != want {
+			t.Errorf("status %d, want %d", code, want)
+		}
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := exitCode(t, cmd); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+}
+
+// TestRequireTokenCutsABodyThatNeverComes checks that a client without the
+// token cannot hold its connection by announcing a body.
+func TestRequireTokenCutsABodyThatNeverComes(t *testing.T) {
+	srv := httptest.NewServer(requireToken(restToken, http.NotFoundHandler()))
+	defer srv.Close()
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const req = "PUT /v1/objects/keys/a HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		t.Fatal(err)
+	}
+	// ReadAll returns without an error only once the server closed.
+	got, err := io.ReadAll(conn)
+	if err != nil || !strings.HasPrefix(string(got), "HTTP/1.1 401 ") {
+		t.Errorf("%q, %v; want a 401 and a closed connection", got, err)
 	}
 }
 
