@@ -81,3 +81,5 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0064 | [arks3 buffers an object and uploads it with one PUT](0064-arks3-buffers-an-object-and-uploads-it-with-one-put.md) | accepted | 2026-12-14 |
 | 0065 | [arkuri opens other schemes through a registry](0065-arkuri-opens-other-schemes-through-a-registry.md) | accepted | 2026-12-14 |
 | 0066 | [An s3 location is s3: and an HTTP URL](0066-an-s3-location-is-s3-and-an-http-url.md) | accepted | 2026-12-14 |
+| 0067 | [arkrest is a module of its own at v0](0067-arkrest-is-a-module-at-v0.md) | accepted | 2026-12-15 |
+| 0068 | [The REST protocol trusts only marked answers](0068-the-rest-protocol-trusts-only-marked-answers.md) | accepted | 2026-12-16 |

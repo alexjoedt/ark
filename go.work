@@ -3,6 +3,7 @@ go 1.27.5
 use (
 	.
 	./arkdocker
+	./arkrest
 	./arks3
 	./cmd/ark
 	./examples

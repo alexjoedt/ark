@@ -1,0 +1,374 @@
+// Package arkrest serves an [ark.Backend] over HTTP.
+//
+// [Handler] translates requests below /v1 into calls on the backend it was
+// given. It stores nothing, never needs the repository password and does no
+// authentication: whoever reaches the handler can read, replace and delete
+// every object, so the caller puts its own check in front of it.
+package arkrest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/alexjoedt/ark"
+)
+
+const (
+	// headerVersion is on every answer of the handler, so that a client can
+	// tell one from an answer of a proxy or another server.
+	headerVersion = "Ark-Rest"
+	protocol      = "1"
+	// headerError carries the code of a failure. The status alone does not
+	// say it, and a HEAD answer has no body.
+	headerError = "Ark-Rest-Error"
+
+	pathObjects = "/v1/objects/"
+	pathSync    = "/v1/sync"
+)
+
+// failure is an error answer. The text goes to the client and never holds
+// anything the served backend said.
+type failure struct {
+	status int
+	code   string
+	text   string
+}
+
+var (
+	failBadRequest   = failure{http.StatusBadRequest, "bad_request", "the Range header is not bytes=<first>-<last>"}
+	failInvalidName  = failure{http.StatusBadRequest, "invalid_name", "the object name is not valid"}
+	failUnknownType  = failure{http.StatusBadRequest, "unknown_type", "this server does not know the object type"}
+	failNotFound     = failure{http.StatusNotFound, "not_found", "no such object"}
+	failUnknownRoute = failure{http.StatusNotFound, "unknown_route", "this server has no such route"}
+	failBadMethod    = failure{http.StatusMethodNotAllowed, "bad_method", "the route does not take this method"}
+	failShortObject  = failure{
+		http.StatusRequestedRangeNotSatisfiable, "short_object", "the range ends past the object",
+	}
+	failInternal = failure{
+		http.StatusInternalServerError, "internal", "the request failed, the log of the server says why",
+	}
+)
+
+// entry is one line of a listing.
+type entry struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// listingEnd is the last line of a listing. Without it the listing was cut.
+const listingEnd = `{"end":true}` + "\n"
+
+var errResized = errors.New("the object changed its size while it was read")
+
+// HandlerOption configures [Handler].
+type HandlerOption func(*handler)
+
+// WithLogger sets the logger for the failures of the served backend, whose
+// text never reaches a client. Each is logged as an error with the context of
+// the request; a request the client cut off is logged at the debug level. The
+// default discards them.
+func WithLogger(l *slog.Logger) HandlerOption {
+	return func(h *handler) {
+		if l != nil {
+			h.logger = l
+		}
+	}
+}
+
+type handler struct {
+	backend ark.Backend
+	types   map[string]ark.HandleType
+	logger  *slog.Logger
+}
+
+// Handler returns an [http.Handler] that serves b. Its routes start at /v1;
+// mount it below a path with [http.StripPrefix], without a trailing slash in
+// the prefix. It does no authentication and does not close b.
+func Handler(b ark.Backend, opts ...HandlerOption) http.Handler {
+	h := &handler{
+		backend: b,
+		types:   map[string]ark.HandleType{},
+		logger:  slog.New(slog.DiscardHandler),
+	}
+	for t := ark.ConfigFile; t.String() != ark.UnknownNamespace; t++ {
+		h.types[t.String()] = t
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
+}
+
+// ServeHTTP routes by hand: [http.ServeMux] would answer an unknown route, a
+// wrong method and an uncleaned path itself, without the Ark-Rest header.
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(headerVersion, protocol)
+	w.Header().Set("Cache-Control", "no-store")
+
+	path := r.URL.EscapedPath()
+	if path == pathSync {
+		if allow(w, r, http.MethodPost) {
+			h.done(w, r, h.backend.Sync(r.Context()))
+		}
+		return
+	}
+	object, ok := strings.CutPrefix(path, pathObjects)
+	if !ok {
+		refuse(w, failUnknownRoute)
+		return
+	}
+
+	// Everything below the type is the name, so a name with a slash, escaped
+	// or not, is refused as a name.
+	namespace, escaped, isObject := strings.Cut(object, "/")
+	if isObject {
+		ok = allow(w, r, http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete)
+	} else {
+		ok = allow(w, r, http.MethodGet)
+	}
+	if !ok {
+		return
+	}
+	t, ok := h.types[namespace]
+	if !ok {
+		refuse(w, failUnknownType)
+		return
+	}
+	if !isObject {
+		h.list(w, r, t)
+		return
+	}
+	name, err := url.PathUnescape(escaped)
+	if err != nil || ark.CheckName(name) != nil {
+		refuse(w, failInvalidName)
+		return
+	}
+
+	obj := ark.Handle{Type: t, Name: name}
+	switch r.Method {
+	case http.MethodPut:
+		h.put(w, r, obj)
+	case http.MethodDelete:
+		h.done(w, r, h.backend.Delete(r.Context(), obj))
+	case http.MethodHead:
+		h.head(w, r, obj)
+	default:
+		if r.Header.Get("Range") != "" {
+			h.getRange(w, r, obj)
+		} else {
+			h.get(w, r, obj)
+		}
+	}
+}
+
+func (h *handler) put(w http.ResponseWriter, r *http.Request, obj ark.Handle) {
+	body := &source{r: r.Body}
+	err := h.backend.Put(r.Context(), obj, body)
+	if err != nil && body.err != nil {
+		h.log(r, err, true)
+		refuse(w, failInternal)
+		return
+	}
+	h.done(w, r, err)
+}
+
+func (h *handler) head(w http.ResponseWriter, r *http.Request, obj ark.Handle) {
+	info, err := h.backend.Stat(r.Context(), obj)
+	if err != nil {
+		h.failRead(w, r, err)
+		return
+	}
+	objectHeader(w, info.Size)
+}
+
+func (h *handler) get(w http.ResponseWriter, r *http.Request, obj ark.Handle) {
+	// The length tells a client behind an HTTP/1.0 proxy that a body was cut;
+	// the end of a chunked one gets lost there.
+	info, err := h.backend.Stat(r.Context(), obj)
+	if err != nil {
+		h.failRead(w, r, err)
+		return
+	}
+	body, err := h.backend.Get(r.Context(), obj)
+	if err != nil {
+		h.failRead(w, r, err)
+		return
+	}
+	defer body.Close()
+
+	objectHeader(w, info.Size)
+	src := &source{r: body}
+	if err := send(w, src, info.Size); err != nil {
+		h.log(r, err, src.err == nil && !errors.Is(err, errResized))
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// send writes the object of the given size that r holds. The last byte leaves
+// only once r has ended behind it: an object replaced by a longer one after
+// its size was read must not look complete.
+func send(w io.Writer, r io.Reader, size int64) error {
+	last := min(size, 1)
+	if _, err := io.CopyN(w, r, size-last); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errResized
+		}
+		return err
+	}
+	tail, err := io.ReadAll(io.LimitReader(r, 2))
+	if err != nil {
+		return err
+	}
+	if int64(len(tail)) != last {
+		return errResized
+	}
+	_, err = w.Write(tail)
+	return err
+}
+
+func (h *handler) getRange(w http.ResponseWriter, r *http.Request, obj ark.Handle) {
+	offset, length, ok := parseRange(r.Header.Get("Range"))
+	if !ok {
+		refuse(w, failBadRequest)
+		return
+	}
+	buf, err := h.backend.GetRange(r.Context(), obj, offset, length)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		refuse(w, failShortObject)
+		return
+	}
+	if err != nil {
+		h.failRead(w, r, err)
+		return
+	}
+	objectHeader(w, int64(len(buf)))
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/*", offset, offset+length-1))
+	w.WriteHeader(http.StatusPartialContent)
+	if _, err := w.Write(buf); err != nil { //nolint:gosec // stored bytes, sent as application/octet-stream
+		h.log(r, err, true)
+	}
+}
+
+// parseRange reads the one form the protocol has, bytes=<first>-<last>.
+func parseRange(s string) (offset, length int64, ok bool) {
+	s, ok = strings.CutPrefix(s, "bytes=")
+	if !ok {
+		return 0, 0, false
+	}
+	from, to, ok := strings.Cut(s, "-")
+	if !ok {
+		return 0, 0, false
+	}
+	first, err := strconv.ParseUint(from, 10, 63)
+	if err != nil {
+		return 0, 0, false
+	}
+	last, err := strconv.ParseUint(to, 10, 63)
+	if err != nil || last < first || last-first+1 > 1<<63-1 {
+		return 0, 0, false
+	}
+	return int64(first), int64(last - first + 1), true
+}
+
+// list writes one JSON object per line and the end line behind the last one.
+func (h *handler) list(w http.ResponseWriter, r *http.Request, t ark.HandleType) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	started := false
+	var werr error
+	enc := json.NewEncoder(w)
+	err := h.backend.List(r.Context(), t, func(info ark.BlobInfo) error {
+		started = true
+		werr = enc.Encode(entry{Name: info.Name, Size: info.Size})
+		return werr
+	})
+	switch {
+	case err != nil && started:
+		h.log(r, err, werr != nil)
+	case err != nil:
+		h.done(w, r, err)
+	default:
+		if _, err := io.WriteString(w, listingEnd); err != nil {
+			h.log(r, err, true)
+		}
+	}
+}
+
+// done answers a call that returns nothing but err.
+func (h *handler) done(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, ark.ErrInvalidName):
+		refuse(w, failInvalidName)
+	default:
+		h.log(r, err, false)
+		refuse(w, failInternal)
+	}
+}
+
+// failRead answers a failed read of one object, the only calls whose error can
+// mean that the object is missing.
+func (h *handler) failRead(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ark.ErrObjectNotFound) {
+		refuse(w, failNotFound)
+		return
+	}
+	h.done(w, r, err)
+}
+
+// log records a failed request. One the client cut off or cancelled is no
+// failure of the served backend.
+func (h *handler) log(r *http.Request, err error, byClient bool) {
+	level := slog.LevelError
+	if byClient || r.Context().Err() != nil && errors.Is(err, context.Canceled) {
+		level = slog.LevelDebug
+	}
+	h.logger.Log(r.Context(), level, "arkrest: request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+}
+
+// allow reports whether the request has one of the methods and answers it
+// otherwise.
+func allow(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+	if slices.Contains(methods, r.Method) {
+		return true
+	}
+	w.Header().Set("Allow", strings.Join(methods, ", "))
+	refuse(w, failBadMethod)
+	return false
+}
+
+func refuse(w http.ResponseWriter, f failure) {
+	w.Header().Set(headerError, f.code)
+	http.Error(w, f.text, f.status)
+}
+
+func objectHeader(w http.ResponseWriter, size int64) {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+}
+
+// source passes r through untouched and remembers the error it failed with,
+// which tells a broken reader from a failure on the other side of the copy.
+type source struct {
+	r   io.Reader
+	err error
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+	}
+	return n, err
+}

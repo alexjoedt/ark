@@ -64,7 +64,7 @@ jobs:
       - name: Check that go.sum holds every required version
         run: |
           set -eu
-          for dir in . arkdocker arks3 cmd/ark examples; do
+          for dir in . arkdocker arkrest arks3 cmd/ark examples; do
             (cd "$dir" && GOWORK=off go mod download)
           done
           git diff --exit-code -- '*go.sum'
@@ -297,7 +297,7 @@ jobs:
             **/go.sum
             .github/workflows/go.yml
 
-      # The same three runs as task lint, at a pinned version: a linter a newer
+      # The same runs as task lint, at a pinned version: a linter a newer
       # release adds would turn the build red without a change here. Built from
       # source with the Go setup-go installed, since the release binary may be
       # built with an older Go than go.mod targets and then refuses to lint.
@@ -309,7 +309,7 @@ jobs:
       - name: Lint
         run: |
           set -eu
-          for dir in . arkdocker arks3 cmd/ark; do
+          for dir in . arkdocker arkrest arks3 cmd/ark; do
             (cd "$dir" && golangci-lint run)
           done
 
@@ -320,6 +320,6 @@ jobs:
       - name: Vulnerability check
         run: |
           set -eu
-          for dir in . arkdocker arks3 cmd/ark examples; do
+          for dir in . arkdocker arkrest arks3 cmd/ark examples; do
             go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -C "$dir" ./...
           done

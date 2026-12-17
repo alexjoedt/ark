@@ -1,0 +1,3 @@
+func Handler(ark.Backend, ...HandlerOption) http.Handler
+func WithLogger(*slog.Logger) HandlerOption
+type HandlerOption func(*handler)
