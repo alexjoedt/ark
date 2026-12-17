@@ -41,6 +41,7 @@ Rejected options:
   the client chose. There is no access log.
 - A new certificate or token needs a restart.
 - A directory that is unmounted or replaced while it is served fails every write, because `arklocal`
-  compares the path with the directory it opened before each Put, Delete and Sync.
+  compares the path with the directory it opened before each Put, Delete and Sync. It does so too
+  before it calls an object or a namespace missing.
 - A log reader that goes away does not stop the server, unlike every other command.
 - Tests: `serve_test.go`.

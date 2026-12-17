@@ -67,7 +67,9 @@ func New(dir string, opts ...Option) (*Backend, error) {
 // checkRoot fails when the path of the backend no longer names the directory
 // New opened, as after an unmount. Put, Delete and Sync ask it first: Put
 // would create the repository anew on the disk below the mountpoint, and Sync
-// would flush the filesystem that is gone.
+// would flush the filesystem that is gone. The reads ask it before they call
+// an object or a namespace missing: a prune that found no snapshot while the
+// disk was away would delete every pack once it is back.
 func (b *Backend) checkRoot() error {
 	now, err := os.Stat(b.basePath)
 	if err != nil {
@@ -224,6 +226,9 @@ func (b *Backend) open(h ark.Handle) (*os.File, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if err := b.checkRoot(); err != nil {
+				return nil, err
+			}
 			return nil, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return nil, fmt.Errorf("arklocal: open %s: %w", h.Name, err)
@@ -242,7 +247,7 @@ func (b *Backend) Exists(ctx context.Context, h ark.Handle) (bool, error) {
 	}
 	if _, err := os.Stat(p); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
+			return false, b.checkRoot()
 		}
 		return false, fmt.Errorf("arklocal: stat %s: %w", h.Name, err)
 	}
@@ -290,12 +295,16 @@ func (b *Backend) List(ctx context.Context, t ark.HandleType, fn func(ark.BlobIn
 	if errors.Is(err, fs.ErrNotExist) && !dangling(dir) {
 		// The namespace was never written, unless the root is gone with it,
 		// as behind a link to a disk that is not mounted.
-		if _, err = os.Stat(b.basePath); err == nil {
+		if err = b.checkRoot(); err == nil {
 			return nil
 		}
 	}
 	if err == nil {
 		err = listDir(ctx, dir, entries, t == ark.DataPackFile || t == ark.TreePackFile, "", fn)
+		// Another directory at the path may hold a repository of its own.
+		if err == nil {
+			err = b.checkRoot()
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("arklocal: list %s: %w", t, err)
@@ -398,6 +407,9 @@ func (b *Backend) Stat(ctx context.Context, h ark.Handle) (ark.BlobInfo, error) 
 	fi, err := os.Stat(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if err := b.checkRoot(); err != nil {
+				return ark.BlobInfo{}, err
+			}
 			return ark.BlobInfo{}, fmt.Errorf("%w: %s", ark.ErrObjectNotFound, h.Name)
 		}
 		return ark.BlobInfo{}, fmt.Errorf("arklocal: stat %s: %w", h.Name, err)
@@ -490,7 +502,7 @@ func (b *Backend) leftoversIn(ctx context.Context, rel, prefix string, sharded b
 	dir := filepath.Join(b.basePath, filepath.FromSlash(rel))
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) && !dangling(dir) {
-		return nil
+		return b.checkRoot()
 	}
 	if err != nil {
 		return err

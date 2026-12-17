@@ -703,7 +703,7 @@ behind HTTP, mount the same handler in a program of your own, see
 - The directory must exist, and it may be empty. `ark serve` never creates it. An `sftp://`, `s3:`,
   or `rest:` location exits 2.
 - When the directory is unmounted or replaced while it is served, every write fails until the same
-  directory is back.
+  directory is back, and no object is reported as missing meanwhile.
 - The server needs no repository password and never asks for one. The client needs it as always.
 - A client sends the token in `ARK_REST_TOKEN`. Without a token, `ark serve` exits 2 unless
   `--insecure-no-auth` is set. The token is visible ASCII without spaces; a token file loses one
