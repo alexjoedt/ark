@@ -10,8 +10,10 @@ func (*Backend) Put(context.Context, ark.Handle, io.Reader) error
 func (*Backend) RemoveTemp(context.Context) error
 func (*Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error)
 func (*Backend) Sync(context.Context) error
+func CheckLocation(string) error
 func Handler(ark.Backend, ...HandlerOption) http.Handler
 func New(Config) (*Backend, error)
+func Open(context.Context, string) (ark.Backend, error)
 func WithLogger(*slog.Logger) HandlerOption
 type Backend struct
 type Config struct

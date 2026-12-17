@@ -940,3 +940,39 @@ func TestNew(t *testing.T) {
 		t.Error("New changed the caller's client")
 	}
 }
+
+func TestOpenSendsTheTokenOfTheEnvironment(t *testing.T) {
+	for _, token := range []string{"", "s3cret"} {
+		t.Run(token, func(t *testing.T) {
+			t.Setenv("ARK_REST_TOKEN", token)
+			var got []string
+			var mu sync.Mutex
+			url := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				got = append(got, r.Header.Get("Authorization"))
+				mu.Unlock()
+				w.Header().Set("Ark-Rest", "1")
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			b, err := arkrest.Open(t.Context(), "rest:"+url+"/repo/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = b.Close() })
+			if err := b.Sync(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if token != "" {
+				want = "Bearer " + token
+			}
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("Authorization = %q, want %q", got, want)
+			}
+		})
+	}
+	_, err := arkrest.Open(t.Context(), "rest:https://user:secret@host")
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("Open with a password = %v, want an error without it", err)
+	}
+}

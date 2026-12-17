@@ -84,3 +84,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0067 | [arkrest is a module of its own at v0](0067-arkrest-is-a-module-at-v0.md) | accepted | 2026-12-15 |
 | 0068 | [The REST protocol trusts only marked answers](0068-the-rest-protocol-trusts-only-marked-answers.md) | accepted | 2026-12-16 |
 | 0069 | [The arkrest client buffers objects and uses the caller's HTTP client](0069-the-arkrest-client-buffers-and-uses-the-callers-http-client.md) | accepted | 2026-12-16 |
+| 0070 | [A rest location is rest: and an HTTP URL](0070-a-rest-location-is-rest-and-an-http-url.md) | accepted | 2026-12-17 |
