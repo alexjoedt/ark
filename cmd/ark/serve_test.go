@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"net"
@@ -118,10 +119,27 @@ func getStatus(t *testing.T, c *http.Client, url, auth string) int {
 func TestServeLifecycle(t *testing.T) {
 	bin := buildArk(t)
 	t.Setenv("ARK_REST_TOKEN", restToken)
-	url, stderr := serveChild(t, t.TempDir(), "--listen", "127.0.0.1:0")
-	lifecycle(t, bin, "rest:"+url)
-	if got := stderr(); len(got) != 1 {
+	dir := t.TempDir()
+	p := startServe(t, dir, "--listen", "127.0.0.1:0")
+	lifecycle(t, bin, "rest:"+p.url)
+	if got := p.stderr(); len(got) != 1 {
 		t.Errorf("stderr %q, want the start line only", got)
+	}
+	if err := p.cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	if code := p.exit(t); code != 0 {
+		t.Errorf("ark serve after a signal: exit %d, want 0", code)
+	}
+	// the storage read without the server
+	code, stdout, stderr := runBin(t, bin, "--json", "-r", dir, "check")
+	var checked struct {
+		SnapshotsChecked int      `json:"snapshots_checked"`
+		Errors           []string `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &checked); err != nil || code != 0 ||
+		checked.SnapshotsChecked != 1 || len(checked.Errors) != 0 {
+		t.Errorf("check of the directory: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
 
