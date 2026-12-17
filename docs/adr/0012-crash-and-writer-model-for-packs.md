@@ -43,6 +43,9 @@ did not list for the next one. `Close` during a backup can therefore take up to 
 `TestFailedBackupListsItsPacks`, `TestCancelledBackupGivesUpTheLastFlush` and
 `TestFlushKeepsThePacksItDidNotList` pin it.
 
+Amended 2026-12-17: a Sync follows that last flush, within the same 30 s, because the next backup
+relies on the index objects the session stored. `TestFailedBackupListsItsPacks` pins it.
+
 Markers and repair mode are removed, with their namespace. A pack that was cut short is listed by
 no index, because its index object would have come after the Sync; nothing reads it and prune
 deletes it. Check keeps its warning for a lock that does not open.

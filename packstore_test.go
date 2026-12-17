@@ -353,9 +353,28 @@ func randomFiles(n, size int) multiSource {
 	return src
 }
 
+// unsyncedBackend counts the index objects stored since the last Sync.
+type unsyncedBackend struct {
+	ark.Backend
+	indexes atomic.Int32
+}
+
+func (b *unsyncedBackend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
+	if h.Type == ark.DataIndexFile || h.Type == ark.TreeIndexFile {
+		b.indexes.Add(1)
+	}
+	return b.Backend.Put(ctx, h, r)
+}
+
+func (b *unsyncedBackend) Sync(ctx context.Context) error {
+	b.indexes.Store(0)
+	return b.Backend.Sync(ctx)
+}
+
 // TestFailedBackupListsItsPacks ends a backup without a manifest before its
-// first checkpoint: the packs it stored are listed in the index, so the rerun
-// stores less than everything and a prune dry run frees nothing.
+// first checkpoint: the packs it stored are listed in the index and a Sync
+// follows, so the rerun stores less than everything and a prune dry run frees
+// nothing.
 func TestFailedBackupListsItsPacks(t *testing.T) {
 	errSource := errors.New("source broke")
 	errBackend := errors.New("backend broke")
@@ -390,7 +409,8 @@ func TestFailedBackupListsItsPacks(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			b := newOpCountingBackend()
-			repo := openRepo(t, b)
+			unsynced := &unsyncedBackend{Backend: b}
+			repo := openRepo(t, unsynced)
 			ark.SetPackLimits(repo, 32<<10, 0)
 			src := cutSource{multiSource: randomFiles(40, 64<<10), after: 40}
 			tenth := make(chan struct{})
@@ -413,6 +433,9 @@ func TestFailedBackupListsItsPacks(t *testing.T) {
 			}
 			if got := b.take(); got["put dataindex"] == 0 || got["put snapshots"] != 0 {
 				t.Fatalf("failed backup stored %v, want a data index object and no manifest", got)
+			}
+			if n := unsynced.indexes.Load(); n != 0 {
+				t.Errorf("failed backup left %d index objects without a Sync", n)
 			}
 
 			b.mu.Lock()

@@ -206,7 +206,8 @@ func (p *packSession) keep(packs [2][]indexedPack, from int) {
 var salvageTimeout = 30 * time.Second
 
 // salvage lists the packs of a backup that ends without a manifest, so the
-// next run does not store their blobs again. The caller's cancellation does
+// next run does not store their blobs again, and syncs the index objects of the
+// session, since that run relies on them. The caller's cancellation does
 // not stop it, the loss of the lock does: it ends when the lock held through
 // ctx reaches its timeout, also by the wall clock after a suspend, and
 // checkLock refuses every index object after that. After salvageTimeout it
@@ -225,7 +226,13 @@ func (p *packSession) salvage(ctx context.Context) error {
 	if err := checkLock(ctx); err != nil {
 		return err
 	}
-	return p.flushIndex(ctx, true)
+	err := p.flushIndex(ctx, true)
+	if len(p.indexed[0])+len(p.indexed[1]) > 0 {
+		if syncErr := p.backend.Sync(ctx); err == nil && syncErr != nil {
+			err = fmt.Errorf("ark: failed to sync the index: %w", syncErr)
+		}
+	}
+	return err
 }
 
 // finish stores the open packs and lists every pack of the run in the index.
