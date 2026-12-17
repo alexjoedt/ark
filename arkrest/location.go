@@ -17,8 +17,8 @@ const locationForm = "rest:https://host[:port][/path] or rest:http://..."
 // CheckLocation returns the error [Open] gives for a location of the form
 // rest:https://host[:port][/path], or rest:http:// for plain HTTP, without
 // opening anything. One trailing slash is dropped. An empty segment, a "." or
-// ".." segment, a user or password, a query and a fragment are refused. No
-// error holds the location, which may carry a secret.
+// ".." segment, a control character, a user or password, a query and a fragment
+// are refused. No error holds the location, which may carry a secret.
 func CheckLocation(location string) error {
 	_, err := parseLocation(location)
 	return err
@@ -69,7 +69,11 @@ func parseLocation(location string) (Config, error) {
 			}
 		}
 	}
-	return Config{BaseURL: scheme + "://" + host + path}, nil
+	base := scheme + "://" + host + path
+	if _, err := url.Parse(base); err != nil {
+		return Config{}, errors.New("arkrest: path: a line break, a tab or another control character is not allowed")
+	}
+	return Config{BaseURL: base}, nil
 }
 
 func checkSegment(seg string) error {

@@ -15,7 +15,7 @@ bearer token of a server is a secret of the same kind. The user decided on 2026-
 - One form: `rest:https://host[:port][/path]`, and `rest:http://` for plain HTTP to any host; the
   scheme is the explicit choice. The path is the base URL the handler is mounted at.
 - The path may be empty. One trailing slash is tolerated; an empty segment (`//`), `.` and `..`,
-  also escaped as `%2e`, are refused, never cleaned.
+  also escaped as `%2e`, and a raw control character are refused, never cleaned.
 - No query parameter: any `?` or `#` is refused. A user or password is refused, and no error
   holds the location.
 - The token comes from the environment variable `ARK_REST_TOKEN`, read by `arkrest.Open`; without

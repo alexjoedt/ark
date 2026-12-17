@@ -31,6 +31,9 @@ func TestParseLocation(t *testing.T) {
 		if err := CheckLocation(in); err != nil {
 			t.Errorf("%s: CheckLocation: %v", in, err)
 		}
+		if _, err := New(cfg); err != nil {
+			t.Errorf("%s: New: %v", in, err)
+		}
 	}
 
 	refused := []string{
@@ -61,13 +64,19 @@ func TestParseLocation(t *testing.T) {
 		"rest:https://host/%2e%2e",
 		"rest:https://host/a/%2E",
 		"rest:https://host/%zz",
+		"rest:https://host\r",
+		"rest:https://host/repo\r",
+		"rest:https://host/repo\n/",
+		"rest:https://host/a\tb",
+		"rest:https://host/a\x00",
+		"rest:https://host/a\x7f",
 	}
 	for _, in := range refused {
 		_, err := parseLocation(in)
 		if err == nil {
 			t.Errorf("%q: accepted", in)
-		} else if strings.Contains(err.Error(), "secret") {
-			t.Errorf("%q: error echoes the location: %v", in, err)
+		} else if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "BaseURL") {
+			t.Errorf("%q: error echoes the location or names BaseURL: %v", in, err)
 		}
 		if CheckLocation(in) == nil {
 			t.Errorf("%q: CheckLocation accepted", in)
