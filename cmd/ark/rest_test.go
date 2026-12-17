@@ -1,12 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/pem"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/alexjoedt/ark/arklocal"
@@ -113,6 +121,102 @@ func TestRestRefusedToken(t *testing.T) {
 			!strings.Contains(line, "access refused") || !strings.Contains(line, "ARK_REST_TOKEN") {
 			t.Errorf("%v: exit %d, stderr %q, want 1 and one line naming the refusal", args, code, stderr)
 		}
+	}
+}
+
+// syncBuffer is a [bytes.Buffer] for several goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestRestTokenBehindAProxy checks what the proxy of the environment sees: the
+// token of a rest:http:// request, and a tunnel without it for rest:https://.
+func TestRestTokenBehindAProxy(t *testing.T) {
+	var served atomic.Int64 // requests with the token at the server behind the tunnel
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer "+restToken {
+			served.Add(1)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer target.Close()
+
+	var seen syncBuffer // all the proxy reads
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		head, _ := httputil.DumpRequest(r, false)
+		_, _ = seen.Write(head)
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		up, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", target.Listener.Addr().String())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer up.Close()
+		down, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer down.Close()
+		_, _ = io.WriteString(down, "HTTP/1.1 200 OK\r\n\r\n")
+		go func() { _, _ = io.Copy(down, up) }()
+		_, _ = io.Copy(up, io.TeeReader(down, &seen))
+	}))
+	defer proxy.Close()
+
+	// The certificate of httptest is valid for example.com.
+	cert := filepath.Join(t.TempDir(), "cert.pem")
+	block := &pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}
+	if err := os.WriteFile(cert, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", cert)
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
+		t.Setenv(k, proxy.URL)
+	}
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+	bin := buildArk(t)
+
+	snapshots := func(location string) string {
+		t.Helper()
+		before := len(seen.String())
+		code, _, stderr := runBin(t, bin, "-r", location, "snapshots")
+		if code != 1 || !strings.Contains(stderr, "access refused") {
+			t.Fatalf("%s: exit %d, stderr %q, want a refusal", location, code, stderr)
+		}
+		return seen.String()[before:]
+	}
+	if got := snapshots("rest:http://example.com/web1"); !strings.Contains(got, "Authorization: Bearer "+restToken) {
+		t.Errorf("the proxy saw no token over plain HTTP: %q", got)
+	}
+	if runtime.GOOS == "darwin" {
+		return // SSL_CERT_FILE has no effect there
+	}
+	got := snapshots("rest:https://example.com/web1")
+	if !strings.HasPrefix(got, "CONNECT example.com:443 ") ||
+		strings.Contains(got, restToken) || strings.Contains(got, "web1") {
+		t.Errorf("the proxy saw more than the host over HTTPS: %q", got)
+	}
+	if served.Load() == 0 {
+		t.Error("the server behind the proxy got no token")
 	}
 }
 

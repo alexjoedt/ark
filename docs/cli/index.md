@@ -106,6 +106,8 @@ HTTP, while `ark serve` listens on 8000 by default.
   no option for a private CA: add it to the system's trust store.
 - `rest:http://` sends the token in plain text, and whoever has it can delete the repository. Use it
   only on a network you trust. The backups themselves are encrypted before they're sent.
+- ark uses the proxy in `HTTP_PROXY` for `rest:http://` and the one in `HTTPS_PROXY` for
+  `rest:https://`, except for hosts in `NO_PROXY`. The first one sees the token, the second doesn't.
 - ark follows no redirect. Write the location with `https://` if the server redirects to it.
 
 A command repeats a request after a broken connection or a temporary error of the server, up to ten

@@ -146,7 +146,15 @@ func serve(ctx context.Context, host, dir string) error {
 	}
 
 	// No ReadTimeout and no WriteTimeout: a pack on a slow line takes minutes.
-	srv := &http.Server{Addr: "127.0.0.1:8000", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	// Without an IdleTimeout a client could keep a silent connection for good,
+	// also one whose token was refused. The arkrest client drops its idle ones
+	// after 90 seconds, so the server has to wait longer.
+	srv := &http.Server{
+		Addr:              "127.0.0.1:8000",
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
 	served := make(chan error, 1)
 	go func() { served <- srv.ListenAndServe() }()
 	select {

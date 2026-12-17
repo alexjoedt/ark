@@ -224,9 +224,9 @@ takes the place of the token holder.
 - `rest:https://` checks the server's certificate against the system's roots, and one they don't
   vouch for fails the call before the token or a request is sent:
   `TestUntrustedServerCertificateGetsNoToken`.
-- `arkrest` sends the token to no other host than the one of the location, also when the server
-  redirects, and no error of the client names it: `TestClientToken`. The log of `ark serve` holds
-  neither its token nor a wrong one it was sent: `TestServeOutput`.
+- `arkrest` follows no redirect, so none takes the token to another host, and no error of the client
+  names the token: `TestClientToken`. The log of `ark serve` holds neither its token nor a wrong one
+  it was sent: `TestServeOutput`.
 - A `rest:` location takes no credential: a user or password in it is refused with an error that
   doesn't echo the location: `TestParseLocation`.
 - Profile hooks don't see `ARK_REST_TOKEN`, like the passwords: `TestHooksDoNotSeeSecrets`.
@@ -310,6 +310,10 @@ state. A rollback never restores bytes a snapshot did not hold, but it is not de
   the sealed bodies, but neither the password nor any content:
   `TestPlainHTTPShowsTheTokenAndNoPlaintext`. `ark serve` warns at the start when it would take a
   token over plain HTTP beyond loopback: `TestServeWarnsAboutATokenOverPlainHTTP`.
+- With `HTTP_PROXY` set, every request to a `rest:http://` location goes to that proxy, unless
+  `NO_PROXY` names the host. The proxy sees the token and can use it like any other listener. For
+  `rest:https://`, the proxy in `HTTPS_PROXY` learns only the host and the port:
+  `TestRestTokenBehindAProxy`.
 - The token alone is enough to delete the repository. Its holder needs no password to read, replace,
   and delete every object, the config and the key files included, and to put a repository of their own in its
   place: `TestServeTokenAloneDeletesTheRepository`.

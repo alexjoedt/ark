@@ -65,8 +65,17 @@ has used it. `scripts/release.sh` derives it from the tags, with no file and no 
 - Existing tags are skipped, so a rerun after a failure finds the tag it made, keeps it and pushes it.
 
 While the epic branch of `arkrest` is open, `cmd/ark/go.mod` and `examples/go.mod` on it require an
-`arkrest` commit (a pseudo-version). After the squash merge of that branch, re-pin both to a commit on
-`main` (`go get github.com/alexjoedt/ark/arkrest@<commit>`, then `task tidy`) before the next release.
+`arkrest` commit (a pseudo-version), and `examples/go.mod` requires a root commit as well, since
+`examples/restproxy` needs `arksftp.Backend.Lost`, which `v1.2.0` doesn't have. After the squash merge
+of that branch, re-pin all three to a commit on `main` before the next release, then run `task tidy`:
+
+```bash
+(cd cmd/ark && go get github.com/alexjoedt/ark/arkrest@<commit>)
+(cd examples && go get github.com/alexjoedt/ark@<commit> github.com/alexjoedt/ark/arkrest@<commit>)
+(cd examples && GOWORK=off go vet ./...)
+```
+
+The last line shows whether the examples build with their own requires, which the workspace hides.
 The script checks only the pin of `cmd/ark`.
 `scripts/release.sh`, also with `--dry-run`, refuses a pin whose commit is not on `main` or is older
 than the last change under `arkrest/` on `main`, as long as the root tag does not exist. Once it does,
