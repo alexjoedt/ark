@@ -92,17 +92,19 @@ archive that `v0.5.0` or a later release exported.
 
 ## Modules
 
-ark ships four modules under one version number:
+ark ships five modules. All but `arkrest` share one version number:
 
 | Module | Holds |
 |---|---|
 | `github.com/alexjoedt/ark` | the library |
 | `github.com/alexjoedt/ark/arkdocker` | Docker volumes |
 | `github.com/alexjoedt/ark/arks3` | S3 object storage |
+| `github.com/alexjoedt/ark/arkrest` | the HTTP client backend and handler, at v0 |
 | `github.com/alexjoedt/ark/cmd/ark` | the `ark` command |
 
-A release tags all four with the same version. Use the same version of the library and of
-`arkdocker` or `arks3` in one program.
+A release tags those four with the same version. Use the same version of the library and of
+`arkdocker` or `arks3` in one program. `arkrest` has a version of its own, `v0.Y.0`: it is tagged
+by a release that changed it, and until v1 its exported API may still change in a minor version.
 
 How a release is cut is described in
 [releasing.md](https://github.com/alexjoedt/ark/blob/main/docs/releasing.md) in the repository.

@@ -32,6 +32,13 @@ import (
 // exit, for a test that needs a process of its own, as one under another TZ.
 const envCLIChild = "ARK_TEST_CLI_CHILD"
 
+// envServeStop and envServeCut are the stop and the cut timeout of a CLI child
+// running ark serve.
+const (
+	envServeStop = "ARK_TEST_SERVE_STOP"
+	envServeCut  = "ARK_TEST_SERVE_CUT"
+)
+
 // lockSettleDelay is the root package's pause between the two listings of the
 // lock protocol, which every command that takes a lock waits out. A linkname to
 // a name that is gone still builds and reads zero, so TestMain checks it.
@@ -50,6 +57,18 @@ func TestMain(m *testing.M) {
 	lockSettleDelay = time.Millisecond // as in the root package's TestMain
 	registerSchemes()
 	if os.Getenv(envCLIChild) != "" {
+		for name, timeout := range map[string]*time.Duration{
+			envServeStop: &serveStopTimeout,
+			envServeCut:  &serveCutTimeout,
+		} {
+			if v := os.Getenv(name); v != "" {
+				d, err := time.ParseDuration(v)
+				if err != nil {
+					panic(err)
+				}
+				*timeout = d
+			}
+		}
 		os.Exit(run(os.Args))
 	}
 	os.Setenv("ARK_INSECURE_NO_PASSWORD", "1")
@@ -185,7 +204,6 @@ func TestRunExitCodes(t *testing.T) {
 	}{
 		{"no repo", []string{"snapshots"}, 2, "usage", nil},
 		{"unknown flag", []string{"--bogus", "snapshots"}, 2, "usage", nil},
-		{"serve is gone", []string{"serve"}, 2, "usage", nil},
 		{"unknown subcommand flag", []string{"-r", repo, "snapshots", "--bogus"}, 2, "usage", nil},
 		{"backup --name is gone", []string{"-r", repo, "backup", "--name", "x", "."}, 2, "usage", nil},
 		{"snapshots --name is gone", []string{"-r", repo, "snapshots", "--name", "x"}, 2, "usage", nil},

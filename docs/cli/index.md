@@ -34,7 +34,7 @@ A command takes the repository from the first of these that is set. There is no 
 3. `ARK_REPOSITORY`
 
 `ark profile list`, `ark profile show`, and `ark version` need neither a repository nor a
-password. `ark docker volumes` opens a repository only when one is configured.
+password. `ark serve` needs a local directory and no password. `ark docker volumes` opens a repository only when one is configured.
 
 ### Locations
 
@@ -46,6 +46,8 @@ password. `ark docker volumes` opens a repository only when one is configured.
 | `sftp://user@host:2222/srv/ark` | user and port in the URI |
 | `s3:https://host/bucket/prefix` | the keys under `prefix` in an S3 bucket, over HTTPS; see [S3 options](#s3-options) |
 | `s3:http://host:9000/bucket` | the root of an S3 bucket, over plain HTTP |
+| `rest:https://host/path` | a repository that [`ark serve`](commands.md#serve) or a program with the `arkrest` handler serves, over HTTPS; see [REST options](#rest-options) |
+| `rest:http://host:8000` | the same over plain HTTP |
 
 - The path after the host is absolute on the server. `sftp://host/srv/ark` is `/srv/ark`, not a
   path below the login directory.
@@ -89,6 +91,33 @@ ark init -r s3:https://s3.example.com/backups/web1
 ```
 
 [S3](../library/backends.md#s3) lists the tested stores and what the backend leaves out.
+
+### REST options
+
+A `rest:` location is `rest:https://host[:port][/path]`, or `rest:http://` for plain HTTP. It's the
+URL the server is reached at, with `rest:` in front. Without a port, it's 443 for HTTPS and 80 for
+HTTP, while `ark serve` listens on 8000 by default.
+
+- One trailing `/` is dropped. An empty segment, as in `a//b`, and the segments `.` and `..` exit 2.
+- A `rest:` location takes no user, password, query, or fragment.
+- The token comes from `ARK_REST_TOKEN`, never from a flag or the location. Without one, ark sends
+  none. A scheduled job gets it through an [env file](#env-file).
+- The server's certificate must be valid for the host and signed by a CA the system trusts. ark has
+  no option for a private CA: add it to the system's trust store.
+- `rest:http://` sends the token in plain text, and whoever has it can delete the repository. Use it
+  only on a network you trust. The backups themselves are encrypted before they're sent.
+- ark uses the proxy in `HTTP_PROXY` for `rest:http://` and the one in `HTTPS_PROXY` for
+  `rest:https://`, except for hosts in `NO_PROXY`. The first one sees the token, the second doesn't.
+- ark follows no redirect. Write the location with `https://` if the server redirects to it.
+
+A command repeats a request after a broken connection or a temporary error of the server, up to ten
+times with about 75 seconds of waiting, so it outlasts a restart of the server. If the server has
+never answered, the command fails after about 8 seconds.
+
+```bash
+export ARK_REST_TOKEN=...
+ark snapshots -r rest:https://backup.example.com/web1
+```
 
 ### SFTP options
 
@@ -243,6 +272,7 @@ minutes after `--lock-wait`.
 | `ARK_NEW_PASSWORD` | the new password for `ark key passwd` |
 | `ARK_SFTP_PASSWORD` | the SSH password of an `sftp://` repository |
 | `ARK_SFTP_KEY_PASSPHRASE` | the passphrase of an encrypted SSH key file |
+| `ARK_REST_TOKEN` | the bearer token of a `rest:` repository, and the one [`ark serve`](commands.md#serve) asks for |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | the key pair of an `s3:` repository; see [S3 options](#s3-options) |
 | `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE` | the AWS credentials file and the profile in it |
 | `AWS_REGION`, `AWS_DEFAULT_REGION` | the region of an `s3:` repository's bucket |

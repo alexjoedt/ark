@@ -2,9 +2,9 @@
 layout: home
 
 landing:
-  eyebrow: [Go library, CLI, local, SFTP and S3, directories and Docker volumes]
+  eyebrow: [Go library, CLI, local, SFTP, S3 and REST, directories and Docker volumes]
   title: Every chunk, stored once.
-  tagline: ark keeps deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP or S3 repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
+  tagline: ark keeps deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP, S3 or REST repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
   install: go install github.com/alexjoedt/ark/cmd/ark@latest
   actions:
     - text: Get started
@@ -19,7 +19,7 @@ landing:
     - title: Compress and encrypt
       details: Chunks are compressed with zstd and encrypted before they leave the machine.
     - title: Pack
-      details: Blobs are gathered into packs named by their SHA-256, in a local directory, over SFTP, or in an S3 bucket.
+      details: Blobs are gathered into packs named by their SHA-256, in a local directory, over SFTP or HTTP, or in an S3 bucket.
 
 features:
   - title: Getting started
@@ -42,7 +42,7 @@ features:
     link: /format
 ---
 
-ark keeps deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP or S3 repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
+ark keeps deduplicated, compressed and encrypted backups of directories and Docker volumes in a local, SFTP, S3 or REST repository, as a Go library with a CLI on top. A Go program can plug in its own Source or Sink.
 
 - [Getting started](getting-started.md): install ark and make a first backup.
 - [How ark works](concepts.md): snapshots, deduplication, forget and prune.

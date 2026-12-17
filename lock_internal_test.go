@@ -937,6 +937,38 @@ func TestFailedAcquireDoesNotWaitOnAStalledBackend(t *testing.T) {
 	}
 }
 
+// stalledInit fails the write of the config and then stalls.
+type stalledInit struct{ *stubBackend }
+
+func (b stalledInit) Put(ctx context.Context, h Handle, r io.Reader) error {
+	if h.Type == ConfigFile {
+		return errors.New("connection lost")
+	}
+	return b.stubBackend.Put(ctx, h, r)
+}
+
+func (stalledInit) Delete(ctx context.Context, _ Handle) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestFailedInitDoesNotWaitOnAStalledBackend(t *testing.T) {
+	restore := lockDropTimeout
+	lockDropTimeout = 50 * time.Millisecond
+	defer func() { lockDropTimeout = restore }()
+
+	failed := make(chan error, 1)
+	go func() { failed <- Init(context.Background(), stalledInit{newStubBackend()}, NoPassword()) }()
+	select {
+	case err := <-failed:
+		if err == nil {
+			t.Fatal("Init succeeded although its config write failed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Init waits on the removal of its key file")
+	}
+}
+
 // landedThenFailed stores a lock object and reports the write as failed, as
 // a connection does that drops before the reply.
 type landedThenFailed struct{ *stubBackend }

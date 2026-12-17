@@ -54,6 +54,14 @@ export AWS_ACCESS_KEY_ID=backup-ark
 export AWS_SECRET_ACCESS_KEY=...
 ```
 
+For a directory that another machine serves with [`ark serve`](cli/commands.md#serve), name its URL
+with `rest:` and give ark the token of the server:
+
+```bash
+export ARK_REPOSITORY=rest:https://backup.example.com:8000
+export ARK_REST_TOKEN=...
+```
+
 Every repository is encrypted with a password. On a terminal, ark asks for it. That gets tedious
 quickly, so put the password into a file that only you can read and point ark at it:
 

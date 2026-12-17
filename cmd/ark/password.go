@@ -134,10 +134,10 @@ func (s passwordSource) read(
 	case insecure.label != "":
 		return ark.NoPassword(), nil
 	case from.layer == "profile":
-		warnReadablePasswordFile(cmd, pp.PasswordFile)
+		warnReadableFile(cmd, "password file", pp.PasswordFile)
 		return profilePassword(prof)
 	case from.file != "":
-		warnReadablePasswordFile(cmd, from.file)
+		warnReadableFile(cmd, "password file", from.file)
 		pw, err := readPasswordFile(from.file)
 		if err != nil {
 			return ark.Password{}, err
@@ -182,9 +182,10 @@ func (s passwordSource) read(
 	return ark.NewPassword(pw), nil
 }
 
-// warnReadablePasswordFile warns on stderr about a password file that group
-// or others can read. It still gets read, see [arkprofile.CheckPasswordFile].
-func warnReadablePasswordFile(cmd *cli.Command, path string) {
+// warnReadableFile warns on stderr about a password or token file, named by
+// what, that group or others can read. It still gets read, see
+// [arkprofile.CheckPasswordFile].
+func warnReadableFile(cmd *cli.Command, what, path string) {
 	if path == "" {
 		return
 	}
@@ -193,7 +194,7 @@ func warnReadablePasswordFile(cmd *cli.Command, path string) {
 		return
 	}
 	if err := arkprofile.CheckPasswordFile(fi); err != nil {
-		printer(cmd).Warnf("password file %s is %v", path, err)
+		printer(cmd).Warnf("%s %s is %v", what, path, err)
 	}
 }
 

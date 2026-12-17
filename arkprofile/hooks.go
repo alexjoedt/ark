@@ -49,11 +49,12 @@ func (e *HookError) Unwrap() error { return e.Err }
 // ARK_COMMAND set and, for run-after-fail, ARK_ERROR holding the error text.
 // The rest of the environment is passed on, except the variables that hold a
 // secret: ARK_PASSWORD, ARK_NEW_PASSWORD, ARK_SFTP_PASSWORD,
-// ARK_SFTP_KEY_PASSPHRASE and those in env.Secrets. A hook that calls ark
+// ARK_SFTP_KEY_PASSPHRASE, ARK_REST_TOKEN and those in env.Secrets. A hook that calls ark
 // itself names the password through ARK_PASSWORD_FILE, ARK_PASSWORD_COMMAND
 // or -P $ARK_PROFILE of a profile with password-file, which carry no secret,
 // and reaches an sftp repository through ssh-agent or a key without a
-// passphrase; the sftp secrets have no file or command form.
+// passphrase; the sftp secrets have no file or command form. The same holds
+// for the token of a rest repository.
 //
 // The result joins the errors of fn and of the hooks, each hook as a
 // [*HookError]. A failing run-after leaves fn's work done: the error is the
@@ -89,7 +90,9 @@ func (h Hooks) Run(ctx context.Context, env HookEnv, fn func(context.Context) er
 
 // secretVars are the variables that hold a secret itself. A hook does not see
 // them, whether they came from the shell or from --env-file.
-var secretVars = []string{"ARK_PASSWORD", "ARK_NEW_PASSWORD", "ARK_SFTP_PASSWORD", "ARK_SFTP_KEY_PASSPHRASE"}
+var secretVars = []string{
+	"ARK_PASSWORD", "ARK_NEW_PASSWORD", "ARK_SFTP_PASSWORD", "ARK_SFTP_KEY_PASSPHRASE", "ARK_REST_TOKEN",
+}
 
 // hookEnviron is the process environment without the secretVars and the
 // further secrets.

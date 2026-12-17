@@ -24,9 +24,9 @@ const lockStaleAge = 30 * time.Minute
 // lockRefreshInterval is how often a held lock rewrites its object,
 // lockRefreshTimeout how long it may go without, lockCheckInterval how often
 // its age is checked against that and lockDropTimeout how long removing it
-// after an operation or a failed attempt may take. Like lockSettleDelay they
-// are variables so the test binary can shorten them; nothing outside the
-// package can.
+// after an operation or a failed attempt may take, as may the other cleanups
+// that outlive a cancelled operation. Like lockSettleDelay they are variables
+// so the test binary can shorten them; nothing outside the package can.
 var (
 	lockRefreshInterval = 5 * time.Minute
 	lockRefreshTimeout  = 22*time.Minute + 30*time.Second

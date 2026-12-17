@@ -8,8 +8,9 @@ Conventions on this page:
 
 - `<id>` is a snapshot ID or a unique prefix of one.
 - Every command needs a repository and a password, see [CLI overview](index.md). The exceptions
-  are `ark profile list`, `ark profile show`, `ark version`, and `ark docker volumes`, which
-  opens a repository only when one is configured.
+  are `ark profile list`, `ark profile show`, `ark version`, `ark serve`, which needs a
+  repository location but no password, and `ark docker volumes`, which opens a repository only when
+  one is configured.
 
 | Command | Purpose |
 |---|---|
@@ -31,6 +32,7 @@ Conventions on this page:
 | [`export`](#export) | write a snapshot as a tar archive |
 | [`import`](#import) | read a tar archive written by `export` as a new snapshot |
 | [`unlock`](#unlock) | remove stale repository locks |
+| [`serve`](#serve) | serve a local repository directory over HTTP, for `rest:` locations |
 | [`docker`](#docker) | list, back up, and restore Docker volumes |
 | [`key passwd`](#key-passwd) | change the repository password |
 | [`profile`](#profile) | list profiles, show their values, and run their backup |
@@ -677,6 +679,107 @@ ark unlock [--force]
 
 Removes stale locks. `--force` removes every lock, stale or not. Make sure that no ark process is
 running before you use it.
+
+## serve
+
+```
+ark serve [--listen ADDR] [--tls-cert FILE --tls-key FILE] [--token-file FILE | --insecure-no-auth]
+```
+
+Serves the local directory at `--repo` over HTTP until Ctrl-C, so that another ark reaches it as
+`rest:http://host:8000`, or as `rest:https://host:8000` with a certificate.
+
+It serves a local directory only, and one repository. To put SFTP, S3, or several repositories
+behind HTTP, mount the same handler in a program of your own, see
+[REST](../library/backends.md#rest).
+
+| Flag | Meaning |
+|---|---|
+| `--listen ADDR` | the address to listen on, `host:port` or `:port`; default `:8000` |
+| `--tls-cert FILE`, `--tls-key FILE` | serve HTTPS, TLS 1.2 or later, with this PEM certificate chain and private key; one without the other, or an empty value, exits 2 |
+| `--token-file FILE` | read the token from FILE; wins over `ARK_REST_TOKEN` |
+| `--insecure-no-auth` | serve without a token; with one, exit 2 |
+
+- The directory must exist, and it may be empty. `ark serve` never creates it. An `sftp://`, `s3:`,
+  or `rest:` location exits 2.
+- When the directory is unmounted or replaced while it is served, every write fails until the same
+  directory is back, and no object is reported as missing meanwhile.
+- The server needs no repository password and never asks for one. The client needs it as always.
+- A client sends the token in `ARK_REST_TOKEN`. Without a token, `ark serve` exits 2 unless
+  `--insecure-no-auth` is set. The token is visible ASCII without spaces; a token file loses one
+  trailing line break, and one that group or others can read gets a warning,
+  as does such a TLS key file.
+- Whoever has the token can read, replace, and delete every object. Over plain HTTP, anyone on the
+  network path can read it; `ark serve` warns about that when it listens beyond loopback.
+- stderr gets one line at the start, with the directory and the address, and one line per failed
+  request. A refused token shows as `request without the right token refused` with the client's
+  address. `--verbose` adds one line per request that had the token, with the method, path, status,
+  size of the answer, duration, and client address.
+
+### A certificate of its own
+
+Create a token once and give it to both sides. This server ends TLS itself:
+
+```bash
+# on the server
+(umask 077; openssl rand -hex 32 > /etc/ark/token)
+mkdir -p /srv/ark/web1
+ark serve -r /srv/ark/web1 --token-file /etc/ark/token \
+  --tls-cert /etc/ark/cert.pem --tls-key /etc/ark/key.pem
+
+# on the client, with the same token
+export ARK_REST_TOKEN=...
+ark init -r rest:https://backup.example.com:8000
+```
+
+The certificate file holds the whole chain. `ark serve` reads it, the key, and the token once, so
+restart it after you renew one of them.
+
+### Behind a reverse proxy
+
+A proxy can end TLS and put several servers below one host name. Let `ark serve` listen on loopback
+only, so that nobody reaches it past the proxy:
+
+```bash
+ark serve -r /srv/ark/web1 --token-file /etc/ark/token --listen 127.0.0.1:8000
+```
+
+This is the nginx side:
+
+```nginx
+server {
+	listen 443 ssl;
+	server_name backup.example.com;
+	ssl_certificate /etc/ssl/backup.pem;
+	ssl_certificate_key /etc/ssl/backup.key;
+
+	location /web1/ {
+		proxy_pass http://127.0.0.1:8000/;
+		client_max_body_size 0;
+		proxy_read_timeout 10m;
+	}
+}
+```
+
+The client uses the path of the proxy: `rest:https://backup.example.com/web1`.
+
+- The `/` at the end of `proxy_pass` removes `/web1` from the path. `ark serve` has no setting for a
+  path of its own.
+- nginx refuses a body above 1 MB by default. A full pack has 16 MiB or more, so turn that limit off.
+- The proxy must wait longer for an answer than the disk needs to write its data out. During that
+  time, at the end of a backup for example, the server is silent. A long listing is never silent
+  for more than 15 seconds.
+- The log names the address of the proxy as the client of a refused request.
+
+### Stop the server
+
+Ctrl-C, SIGTERM, or SIGHUP lets no new connection in and gives the open requests 30 seconds. If all
+are done by then, `ark serve` exits 0. Otherwise, it cuts them, waits up to 10 seconds more for them
+to clean up, and exits 1. A second Ctrl-C or SIGTERM quits at once. A cut upload leaves the object
+that was there before, or none, and the client sends it again.
+
+`docker stop` kills a container after 10 seconds. Start it with `--stop-timeout 45` to leave the
+server its time. The default of systemd, 90 seconds, is enough.
 
 ## docker
 

@@ -23,8 +23,8 @@ func initCommand() *cli.Command {
 
    Writes the repository config and a key file sealed with the password,
    asked twice at a prompt. Fails if the repository directory, local or
-   over sftp, or the s3 prefix exists and is not empty; creates a missing
-   s3 bucket.
+   over sftp or rest, or the s3 prefix exists and is not empty; creates a
+   missing s3 bucket.
    Chunker sizes are stored in the repository and cannot be changed later.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "chunk-min", Usage: "minimum chunk `SIZE`", Value: "256KiB"},

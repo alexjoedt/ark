@@ -232,6 +232,9 @@ func cancelOnStall(t *testing.T, link *stallConn, call func(context.Context) err
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("on a stalled link = %v, want context.Canceled", err)
 		}
+		if errors.Is(err, ErrConnectionLost) {
+			t.Errorf("a cancelled call = %v, must not match ErrConnectionLost", err)
+		}
 	case <-time.After(cancelWait):
 		t.Fatalf("has not returned %v after its context ended", cancelWait)
 	}
@@ -581,6 +584,11 @@ func TestKeepaliveGivesUpAfterThreeMissedTicks(t *testing.T) {
 	if _, err := b.Stat(t.Context(), stalledObject); err != nil {
 		t.Fatalf("Stat after answered pings = %v", err)
 	}
+	select {
+	case <-b.Lost():
+		t.Fatal("Lost closed on a live connection")
+	default:
+	}
 
 	unanswered := ping()
 	// A ping that waits behind an upload: the server's answers to the writes
@@ -608,11 +616,16 @@ func TestKeepaliveGivesUpAfterThreeMissedTicks(t *testing.T) {
 		t.Error("the transport is still open")
 	}
 	close(unanswered)
+	select {
+	case <-b.Lost():
+	default:
+		t.Error("Lost is open after the connection was given up")
+	}
 
 	for _, c := range calls {
 		err := c.call(t.Context(), b)
-		if !errors.Is(err, errLost) || !strings.Contains(err.Error(), "the server stopped answering") {
-			t.Errorf("%s after the connection was given up = %v, want errLost", c.name, err)
+		if !errors.Is(err, ErrConnectionLost) || !strings.Contains(err.Error(), "the server stopped answering") {
+			t.Errorf("%s after the connection was given up = %v, want ErrConnectionLost", c.name, err)
 		}
 	}
 	if err := b.Close(); err != nil {
@@ -643,8 +656,13 @@ func TestKeepaliveGivesUpAtOnceWhenThePingFails(t *testing.T) {
 		t.Error("the transport is still open")
 	}
 	_, err := b.Stat(t.Context(), stalledObject)
-	if !errors.Is(err, errLost) || !errors.Is(err, io.ErrClosedPipe) || errors.Is(err, errSilent) {
-		t.Errorf("Stat after a failed ping = %v, want errLost with the ping's error", err)
+	if !errors.Is(err, ErrConnectionLost) || !errors.Is(err, io.ErrClosedPipe) || errors.Is(err, errSilent) {
+		t.Errorf("Stat after a failed ping = %v, want ErrConnectionLost with the ping's error", err)
+	}
+	select {
+	case <-b.Lost():
+	default:
+		t.Error("Lost is open after a failed ping")
 	}
 	if err := b.Close(); err != nil {
 		t.Errorf("Close after the connection was given up = %v, want nil", err)
@@ -674,6 +692,8 @@ func TestKeepaliveLeavesAClosedBackendAlone(t *testing.T) {
 	select {
 	case <-b.lost:
 		t.Error("the ping that Close failed marked the backend lost")
+	case <-b.Lost():
+		t.Error("Lost closed by a plain Close")
 	default:
 	}
 }
@@ -794,8 +814,8 @@ func TestBackendPingsTheServerAndGivesUpWhenItFallsSilent(t *testing.T) {
 	case <-time.After(cancelWait):
 		t.Fatal("a server that answers no keepalive kept its connection")
 	}
-	if _, err := b.Empty(t.Context()); !errors.Is(err, errLost) {
-		t.Errorf("Empty after the connection was given up = %v, want errLost", err)
+	if _, err := b.Empty(t.Context()); !errors.Is(err, ErrConnectionLost) {
+		t.Errorf("Empty after the connection was given up = %v, want ErrConnectionLost", err)
 	}
 }
 

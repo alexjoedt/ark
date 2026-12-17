@@ -19,6 +19,8 @@ b, err := arksftp.New(ctx, arksftp.Config{Host: "nas", User: "backup", Path: "/s
 
 b, err := arks3.New(ctx, arks3.Config{Endpoint: "s3.example.com", Bucket: "backups", Prefix: "ark"})
 
+b, err := arkrest.New(arkrest.Config{BaseURL: "https://backup.example.com/web1", Token: token})
+
 b := arkmem.New()
 ```
 
@@ -27,6 +29,7 @@ b := arkmem.New()
 | `arklocal` | an existing local directory | writes through a temporary file and a rename, so no reader sees a partial object |
 | `arksftp` | a directory over SFTP | checks the host key against `known_hosts` by default |
 | `arks3` | a bucket over the S3 protocol | its own module, `github.com/alexjoedt/ark/arks3`; see [S3](#s3) |
+| `arkrest` | any other backend, served over HTTP by `ark serve` or a program of yours | its own module, `github.com/alexjoedt/ark/arkrest`; see [REST](#rest) |
 | `arkmem` | memory | for tests; its objects are gone on `Close` |
 
 ## Open a backend from a string
@@ -43,11 +46,12 @@ b, err := arkuri.Open(ctx, "sftp://backup@nas/srv/ark") // or "/srv/ark", "local
 - Options that aren't secret are query parameters: `known_hosts`, `identity`, and `insecure`.
 - The scp form `sftp:host:/path` is rejected.
 
-`arkuri` sits in the core module and doesn't know `arks3`. Register the `s3` scheme once, before
-the first `arkuri.Open`, and `s3:` locations open as they do in the CLI:
+`arkuri` sits in the core module and doesn't know `arks3` and `arkrest`. Register their schemes
+once, before the first `arkuri.Open`, and `s3:` and `rest:` locations open as they do in the CLI:
 
 ```go
 arkuri.Register("s3", arkuri.Scheme{Check: arks3.CheckLocation, Open: arks3.Open})
+arkuri.Register("rest", arkuri.Scheme{Check: arkrest.CheckLocation, Open: arkrest.Open})
 
 b, err := arkuri.Open(ctx, "s3:https://s3.example.com/backups/ark")
 ```
@@ -99,8 +103,26 @@ cancelled `Delete` may still remove its object and a cancelled `Put` may leave a
 The backend pings the server every 15 seconds. It closes the connection after three intervals in
 a row with a ping unanswered and nothing else arriving from the server. A ping that fails because
 the connection is gone closes it at once. Every call fails from then on with an error that says
-the connection is lost and why. `Close` then returns no error. `arksftp` does not reconnect: call
-`arksftp.New` again.
+the connection is lost and why; `errors.Is(err, arksftp.ErrConnectionLost)` recognises it. A call
+that fails in the moment the connection breaks, before the backend gives it up, can carry the plain
+transport error instead. A cancelled context, a missing object and a refused name never match.
+`Close` then returns no error. `arksftp` does not reconnect: call `arksftp.New` again.
+
+`(*arksftp.Backend).Lost()` returns a channel that is closed once the backend gave its connection
+up, also while no call runs, and stays open after a plain `Close`. A program that keeps a backend
+open for weeks, or serves it through `arkrest.Handler` (its wire protocol is the
+[REST protocol](../rest-protocol.md)) and so never sees the error of a call,
+waits on it and opens a new backend:
+
+```go
+select {
+case <-b.Lost():
+    b, err = arksftp.New(ctx, cfg)
+case <-ctx.Done():
+}
+```
+
+[Replace a lost SFTP backend](#replace-a-lost-sftp-backend) shows the whole loop for a served one.
 
 ## S3
 
@@ -184,6 +206,171 @@ These are out of scope for `arks3`:
   deletes, and they cost space until a lifecycle rule removes them.
 - A local cache of the index and the trees to save requests.
 - Eventually consistent stores, see [S3 consistency](#s3-consistency).
+
+## REST
+
+`arkrest` puts HTTP between a program that backs up and the storage. It holds both ends:
+`arkrest.New` returns a backend that sends every call to a server, and `arkrest.Handler` is that
+server, an `http.Handler` over any backend. Hosts then reach the repository without the SSH key or
+the S3 key pair of the storage. It lives in its own module, at v0, and needs nothing beyond ark and
+the standard library:
+
+```bash
+go get github.com/alexjoedt/ark/arkrest
+```
+
+For a local directory, [`ark serve`](../cli/commands.md#serve) is a ready server. For SFTP, S3, or
+a backend of your own, for several repositories, or for authentication of your own, mount the
+handler in a program as shown below. The complete program, with the server and the client, is
+[`examples/restproxy`](https://github.com/alexjoedt/ark/tree/main/examples/restproxy). What goes
+over the wire is in the [REST protocol](../rest-protocol.md).
+
+### The client
+
+```go
+b, err := arkrest.New(arkrest.Config{BaseURL: "https://backup.example.com/web1", Token: token})
+if err != nil {
+	return err
+}
+repo, err := ark.Open(ctx, b, pw)
+```
+
+| Field | Meaning |
+|---|---|
+| `BaseURL` | the URL the handler is mounted at, without the `/v1` of its routes |
+| `Token` | goes with every request as a bearer token; empty sends none |
+| `Client` | an `*http.Client` of yours, for a client certificate, a private CA, or a proxy; nil takes one of the backend's own |
+
+- `arkrest.New` sends no request, so a wrong URL or token shows up at the first call.
+- `arkrest.Open` takes a `rest:` location instead and the token from `ARK_REST_TOKEN`.
+- An answer 401 or 403 gives an error that wraps `arkrest.ErrRefused`. It wraps `fs.ErrPermission`
+  too when the handler itself refuses the operation, which no handler does today.
+- An answer that isn't from a handler, such as the 404 of a proxy, is an error too and never counts
+  as a missing object.
+- The client follows no redirect, so a redirect never takes the token to another host.
+- Without a `Client` of yours, the proxy variables of the environment apply. The proxy in
+  `HTTP_PROXY` sees the token of every request to an `http://` URL. An `https://` URL goes through
+  the proxy as an encrypted tunnel.
+- A broken connection, a 429, and a 5xx except 501 are repeated, up to ten times with about
+  75 seconds of waiting, so a server can restart during a backup. Until the server has answered
+  once, the client gives up after about 8 seconds.
+- `Put` holds the object in memory until the server has stored it.
+
+### Mount the handler
+
+The handler serves one repository and does no authentication. Whoever reaches it can read, replace,
+and delete every object, so put your own check in front of it. This server mounts one handler per
+repository, each below its own path and behind its own token, so that a host reaches its own
+repository and no other:
+
+```go
+// requireToken passes on only what carries the token. Any check does in its
+// place, such as a client certificate or a session: the handler has none.
+func requireToken(token string, next http.Handler) http.Handler {
+	want := sha256.Sum256([]byte(token))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		got := sha256.Sum256([]byte(sent))
+		if !ok || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			// net/http reads a short body before it answers, so a stranger
+			// could hold the connection with one that never comes.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Second))
+			http.Error(w, "missing or wrong token", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mount serves repo below /name/ to whoever has the token.
+func mount(mux *http.ServeMux, name, token string, repo http.Handler) {
+	mux.Handle("/"+name+"/", requireToken(token, http.StripPrefix("/"+name, repo)))
+}
+```
+
+With a backend that has no connection to lose, `repo` is the handler itself:
+
+```go
+web1 := arkrest.Handler(b, arkrest.WithLogger(slog.Default()))
+mount(mux, "web1", token, web1)
+```
+
+- Refuse to start with an empty token.
+- Strip the prefix without a trailing slash, as above. The handler's routes start at `/v1`.
+- Keep one handler per backend for all requests. It remembers a failed `Sync`, so that a client
+  that lost the answer and asks again doesn't get a success.
+- Pass a logger. The client never sees the error text of the served backend, only the log has it.
+- Set `ReadHeaderTimeout` on the `http.Server`, but no `ReadTimeout` and no `WriteTimeout`: a pack
+  on a slow line takes minutes, and a `Sync` is silent until it's done.
+- Set `IdleTimeout` as well, to more than 90 seconds, such as 2 minutes. Without it, anyone can hold
+  connections open for good, even after a 401. The client drops its own idle ones after 90 seconds.
+- The handler doesn't close the backend. Close it after `Shutdown` of the server has returned.
+
+### Replace a lost SFTP backend
+
+`arksftp` doesn't reconnect, so a server that runs for weeks has to open a new backend when one is
+lost. `Lost` tells when. This type is the `repo` that the server above mounts. It swaps the handler
+together with the backend:
+
+```go
+// connection is a backend that tells when it gave its connection up, such as
+// *arksftp.Backend.
+type connection interface {
+	ark.Backend
+	Lost() <-chan struct{}
+}
+
+// repository serves one repository and opens its backend again after a loss.
+type repository struct {
+	open func(ctx context.Context) (connection, error)
+	// handler serves the current backend, nil while there is none.
+	handler atomic.Pointer[http.Handler]
+}
+
+// ServeHTTP answers 503 while there is no backend. The client takes that for a
+// temporary failure and sends the request again.
+func (r *repository) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	h := r.handler.Load()
+	if h == nil {
+		http.Error(w, "the storage is not reachable", http.StatusServiceUnavailable)
+		return
+	}
+	(*h).ServeHTTP(w, req)
+}
+
+// run keeps a backend open until ctx is done.
+func (r *repository) run(ctx context.Context) {
+	for ctx.Err() == nil {
+		b, err := r.open(ctx)
+		if err != nil {
+			slog.Error("open the storage", "error", err)
+			select {
+			case <-time.After(2 * time.Second):
+			case <-ctx.Done():
+			}
+			continue
+		}
+		// One handler per backend and not one per request: it remembers a
+		// failed Sync for a client that lost the answer and asks again.
+		h := arkrest.Handler(b, arkrest.WithLogger(slog.Default()))
+		r.handler.Store(&h)
+		select {
+		case <-b.Lost():
+			slog.Warn("the connection to the storage is lost, opening a new one")
+		case <-ctx.Done():
+		}
+		r.handler.Store(nil)
+		if err := b.Close(); err != nil {
+			slog.Warn("close the storage", "error", err)
+		}
+	}
+}
+```
+
+After the SFTP server went away, up to 15 seconds can pass until a ping finds out and `Lost`
+closes. Requests fail with 500 until then, and the client repeats them as it does after a 503.
+When the server only stopped answering, `Lost` closes after about a minute, and until then a
+request waits for its answer.
 
 ## Write your own backend
 

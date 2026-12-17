@@ -64,6 +64,7 @@ export default defineConfig({
           { text: 'Repository format', link: '/format' },
           { text: 'Tree node', link: '/format/tree-node' },
           { text: 'Export archive', link: '/format/archive' },
+          { text: 'REST protocol', link: '/rest-protocol' },
           { text: 'Test vectors', link: '/format/vectors' },
           { text: 'Security', link: '/SECURITY' },
           { text: 'Versioning', link: '/versioning' },

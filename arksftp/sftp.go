@@ -100,12 +100,12 @@ const (
 	pieceSize = 2 << 20
 )
 
-// errLost is in the error of every call once the keepalive has closed the
+// ErrConnectionLost is in the error of every call once the keepalive has closed the
 // connection, with the reason behind it.
-var errLost = errors.New("arksftp: connection lost")
+var ErrConnectionLost = errors.New("arksftp: connection lost")
 
 // errSilent is the reason of a connection given up after keepaliveMisses.
-var errSilent = fmt.Errorf("%w: the server stopped answering", errLost)
+var errSilent = fmt.Errorf("%w: the server stopped answering", ErrConnectionLost)
 
 // Backend implements ark.Backend backed by an SFTP server.
 // All methods are safe for concurrent use via the underlying SSH/SFTP
@@ -313,7 +313,7 @@ func (b *Backend) keepalive(ping func() error, received func() int64, tick <-cha
 				case <-b.closed:
 					// Close took the connection away.
 				default:
-					b.giveUp(fmt.Errorf("%w: the connection closed: %w", errLost, err))
+					b.giveUp(fmt.Errorf("%w: the connection closed: %w", ErrConnectionLost, err))
 				}
 			}()
 		case arrived:
@@ -327,7 +327,7 @@ func (b *Backend) keepalive(ping func() error, received func() int64, tick <-cha
 	}
 }
 
-// giveUp marks the backend lost for the reason cause, which wraps errLost, and
+// giveUp marks the backend lost for the reason cause, which wraps ErrConnectionLost, and
 // closes the transport, which ends every request in flight.
 func (b *Backend) giveUp(cause error) {
 	b.lostOnce.Do(func() {
@@ -376,6 +376,11 @@ func (b *Backend) do(ctx context.Context, call func() error) error {
 	_, err := await(ctx, b, func() (struct{}, error) { return struct{}{}, call() })
 	return err
 }
+
+// Lost returns a channel that is closed once the backend gave its connection
+// up, also while no call runs. A plain Close leaves it open. The backend does
+// not reconnect: open a new one with New.
+func (b *Backend) Lost() <-chan struct{} { return b.lost }
 
 // Close closes the SFTP client and the underlying SSH connection. The client
 // waits for the server to end the session; on a link that stopped answering

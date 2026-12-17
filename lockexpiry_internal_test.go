@@ -23,6 +23,8 @@ type agingBackend struct {
 	aged  bool
 	after []string // op and namespace of every Put and Delete once aged
 	syncs int      // Syncs once aged
+	// unbounded counts those of them whose context has no deadline.
+	unbounded int
 }
 
 func (b *agingBackend) Sync(ctx context.Context) error {
@@ -30,6 +32,9 @@ func (b *agingBackend) Sync(ctx context.Context) error {
 	b.mu.Lock()
 	if b.aged {
 		b.syncs++
+		if _, ok := ctx.Deadline(); !ok {
+			b.unbounded++
+		}
 	}
 	b.mu.Unlock()
 	return err
@@ -302,6 +307,9 @@ func TestForgetSyncsTheRemovalsBeforeItsLockExpired(t *testing.T) {
 	wantExpired(t, err, b)
 	if b.syncs == 0 {
 		t.Error("the removal before the lock expired was not synced")
+	}
+	if b.unbounded != 0 {
+		t.Error("the sync after the lock expired may take forever")
 	}
 }
 
