@@ -175,6 +175,8 @@ func TestHandlerIsNotSilentDuringAWalk(t *testing.T) {
 				want := "\n\n\n\n"
 				if failed == nil {
 					want += endLine
+				} else {
+					want += `{"error":"internal"}` + "\n"
 				}
 				if w.Code != http.StatusOK || !w.Flushed || w.Body.String() != want {
 					t.Errorf("%s, error %v: %d, flushed %v, body %q, want 200, flushed, %q",

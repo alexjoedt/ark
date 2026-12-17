@@ -260,9 +260,8 @@ func TestClientSyncWaitsForTheServedBackend(t *testing.T) {
 	for _, want := range []error{nil, errors.New("disk is gone")} {
 		t.Run(fmt.Sprint(want), func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
-			var once sync.Once // a failed Sync is repeated
 			b := newClient(t, arkrest.Config{BaseURL: serve(t, arkrest.Handler(syncBackend{sync: func() error {
-				once.Do(func() { close(entered) })
+				close(entered) // a second time panics: no failed Sync is repeated
 				<-release
 				return want
 			}}))})
@@ -689,8 +688,8 @@ func TestClientRepeatsOnAClosedPooledConnection(t *testing.T) {
 	var closed atomic.Int64
 	h := arkrest.Handler(arkmem.New())
 	b := newClient(t, arkrest.Config{BaseURL: serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := r.Header["Idempotency-Key"]; ok {
-			t.Error("the Idempotency-Key entry went over the wire")
+		if _, ok := r.Header["Idempotency-Key"]; ok && r.URL.Path != "/v1/sync" {
+			t.Errorf("%s %s has an Idempotency-Key, so net/http may repeat it", r.Method, r.URL.Path)
 		}
 		if _, again := seen.LoadOrStore(r.RemoteAddr, true); again {
 			_, _ = io.Copy(io.Discard, r.Body)
@@ -699,8 +698,6 @@ func TestClientRepeatsOnAClosedPooledConnection(t *testing.T) {
 		}
 		h.ServeHTTP(w, r)
 	}))})
-	// net/http repeats these on its own, without the pause of a failed attempt.
-	arkrest.SetFirstWait(b, time.Hour)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	obj := ark.Handle{Type: ark.DataPackFile, Name: "ab"}

@@ -3,17 +3,21 @@ package arkrest
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
-	"math/rand/v2"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -58,7 +62,15 @@ type Config struct {
 // or a 5xx other than 501 is sent again, up to ten times in all with about 75
 // seconds of waiting, so that a server can restart meanwhile. Until the server
 // has answered once it is five times and about 8 seconds, so that a wrong
-// address fails soon. The context of the call ends the waiting.
+// address fails soon. A change is not sent again after the host slept for more
+// than a few minutes, since others may have taken over a lock it was made
+// under. The context of the call ends the waiting.
+//
+// A server that loses its power can lose objects it has acknowledged. Sync
+// therefore looks at those stored since the last one when the client had to
+// connect anew meanwhile, and fails if one is not as it was left. Every later
+// Sync of the same Backend fails as well, since it cannot tell whose objects
+// they were; a new Backend starts over.
 type Backend struct {
 	client *http.Client
 	// own is the transport New made, nil when the client is the caller's.
@@ -70,6 +82,21 @@ type Backend struct {
 	firstWait time.Duration
 	// answered is set by the first answer with the mark of the handler.
 	answered atomic.Bool
+	// wall is the wall clock, which goes on while the host is suspended.
+	wall func() time.Time
+
+	// restarts counts what a restart of the server shows by: new connections
+	// and temporary failures. It may count too much.
+	restarts atomic.Int64
+	mu       sync.Mutex // guards unsynced
+	// unsynced holds the changes the server acknowledged since the last Sync.
+	unsynced map[ark.Handle]change
+}
+
+// change is what an acknowledged Put or Delete left behind.
+type change struct {
+	size     int64 // of the object, or -1 when it was deleted
+	restarts int64 // counted before the request was sent
 }
 
 // New returns a Backend for the handler at cfg.BaseURL. It sends no request,
@@ -97,6 +124,8 @@ func New(cfg Config) (*Backend, error) {
 		client:    &http.Client{},
 		host:      u.Host,
 		firstWait: 500 * time.Millisecond,
+		wall:      func() time.Time { return time.Now().Round(0) },
+		unsynced:  map[ark.Handle]change{},
 		// URL.String escapes the zone of an IPv6 address again.
 		base:  (&url.URL{Scheme: u.Scheme, Host: u.Host}).String() + strings.TrimSuffix(u.EscapedPath(), "/"),
 		token: cfg.Token,
@@ -168,6 +197,7 @@ type request struct {
 	method string
 	path   string // escaped, below the base URL
 	rng    string
+	key    string // the same for every attempt of a Sync
 	body   []byte
 	status int   // the one status that means success
 	limit  int64 // the most bytes the body of the answer may have
@@ -175,6 +205,9 @@ type request struct {
 	// connection did not show it. Nil takes every answer.
 	complete func(answer) error
 }
+
+// changes reports whether r may store or remove an object.
+func (r request) changes() bool { return r.method == http.MethodPut || r.method == http.MethodDelete }
 
 // answer is a successful answer, read to its end. size is its Content-Length,
 // or -1.
@@ -204,7 +237,15 @@ const (
 	maxAttempts = 10
 	// firstAttempts is the most attempts for a server that never answered.
 	firstAttempts = 5
-	maxWait       = 15 * time.Second
+	// firstTime ends the attempts for such a server as well: those that fail
+	// at once need 8 seconds, but an address that drops packets takes the whole
+	// dial timeout each time.
+	firstTime = 10 * time.Second
+	maxWait   = 15 * time.Second
+	// maxSleep is how long the host may have been suspended for a change to be
+	// sent again. The core gives its lock up 7.5 minutes before others take it
+	// for stale, but notices a suspend only at the next tick of its watch.
+	maxSleep = 5 * time.Minute
 )
 
 // temporaryError marks a failure of one attempt that the next one may not meet.
@@ -214,17 +255,22 @@ func (e temporaryError) Unwrap() error { return e.error }
 
 // do sends r and reads the answer to its end, again after a temporary failure.
 func (b *Backend) do(ctx context.Context, r request) (answer, error) {
+	start, wall := time.Now(), b.wall()
 	for attempt := 1; ; attempt++ {
 		a, err := b.send(ctx, r)
 		if err == nil {
 			return a, nil
 		}
-		attempts := maxAttempts
-		if !b.answered.Load() {
-			attempts = firstAttempts
-		}
-		if _, ok := errors.AsType[temporaryError](err); ok && attempt < attempts && b.pause(ctx, attempt) {
-			continue
+		if _, ok := errors.AsType[temporaryError](err); ok {
+			b.restarts.Add(1)
+			if b.mayRepeat(attempt, time.Since(start)) && b.pause(ctx, attempt) {
+				// The monotonic clock and the timer of the pause stop in a suspend.
+				slept := b.wall().Sub(wall) - time.Since(start)
+				if !r.changes() || slept < maxSleep {
+					continue
+				}
+				err = fmt.Errorf("%w, not sent again since the host slept for %v", err, slept.Round(time.Second))
+			}
 		}
 		if attempt > 1 {
 			err = fmt.Errorf("%w (attempt %d)", err, attempt)
@@ -237,12 +283,21 @@ func (b *Backend) do(ctx context.Context, r request) (answer, error) {
 	}
 }
 
+// mayRepeat reports whether another attempt may follow the given failed one,
+// with took since the start of the first.
+func (b *Backend) mayRepeat(attempt int, took time.Duration) bool {
+	if b.answered.Load() {
+		return attempt < maxAttempts
+	}
+	return attempt < firstAttempts && took < firstTime
+}
+
 // pause waits after the given failed attempt and reports false once ctx is
 // done. Up to a tenth is taken off at random, so that clients that lost the
 // same server do not all return at the same moment.
 func (b *Backend) pause(ctx context.Context, attempt int) bool {
 	wait := min(b.firstWait<<(attempt-1), maxWait)
-	wait -= rand.N(wait/10 + 1) //nolint:gosec // no secret
+	wait -= mrand.N(wait/10 + 1) //nolint:gosec // no secret
 	select {
 	case <-ctx.Done():
 	case <-time.After(wait):
@@ -256,11 +311,18 @@ func (b *Backend) wrap(r request, err error) error {
 
 // send is one attempt of r.
 func (b *Backend) send(ctx context.Context, r request) (answer, error) {
-	if r.method == http.MethodPut || r.method == http.MethodDelete {
+	if r.changes() {
 		var cancel context.CancelFunc
 		ctx, cancel = outlive(ctx)
 		defer cancel()
 	}
+	// net/http repeats a read on its own, so a failure alone does not show every
+	// restart.
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
+		if !c.Reused {
+			b.restarts.Add(1)
+		}
+	}})
 	//nolint:gosec // the host is the caller's BaseURL, the path is escaped
 	req, err := http.NewRequestWithContext(ctx, r.method, b.base+r.path, bytes.NewReader(r.body))
 	if err != nil {
@@ -274,10 +336,12 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 	}
 	// A compressed answer would lose the Content-Length that shows a cut.
 	req.Header.Set("Accept-Encoding", "identity")
-	// Every request may be repeated. The empty entry is not sent; it lets
-	// net/http send a PUT, DELETE or POST again when it met a pooled connection
-	// the server had just closed.
-	req.Header["Idempotency-Key"] = []string{}
+	// The key also lets net/http send a Sync again when it met a pooled
+	// connection the server had just closed. A PUT or DELETE has none, so that
+	// only do repeats it, which knows whether the host slept.
+	if r.key != "" {
+		req.Header.Set(headerKey, r.key)
+	}
 
 	resp, err := b.client.Do(req) //nolint:gosec // as above
 	if err != nil {
@@ -318,7 +382,9 @@ func (b *Backend) send(ctx context.Context, r request) (answer, error) {
 	}
 	a := answer{body: body.Bytes(), size: resp.ContentLength}
 	if r.complete != nil {
-		if err := r.complete(a); err != nil {
+		if err := r.complete(a); errors.Is(err, errPermanent) {
+			return answer{}, err
+		} else if err != nil {
 			return answer{}, temporaryError{err}
 		}
 	}
@@ -385,6 +451,10 @@ func cut(err error) error {
 	return err
 }
 
+// errPermanent is a failure of the served backend that a repeat would meet
+// again.
+var errPermanent = errors.New(failPermanent.text)
+
 // check returns an error unless the handler answered with the status want. An
 // answer without the mark of the handler comes from something else and says
 // nothing about an object, whatever its status. A refusal and a redirect count
@@ -404,6 +474,9 @@ func check(resp *http.Response, want int) error {
 	code := resp.Header.Get(headerError)
 	if resp.StatusCode == want && code == "" {
 		return nil
+	}
+	if resp.StatusCode == failPermanent.status && code == failPermanent.code {
+		return errPermanent
 	}
 	for f, err := range map[failure]error{
 		failNotFound:    ark.ErrObjectNotFound,
@@ -430,8 +503,28 @@ func (b *Backend) Put(ctx context.Context, h ark.Handle, r io.Reader) error {
 	if req.body, err = io.ReadAll(r); err != nil {
 		return fmt.Errorf("arkrest: %s: read source: %w", req.op, err)
 	}
-	_, err = b.do(ctx, req)
-	return err
+	return b.change(ctx, h, req, int64(len(req.body)))
+}
+
+// change sends the Put or Delete req of h, which leaves an object of the given
+// size, or none for -1, and remembers it for the next Sync. A lock and a
+// deleted pack are left out: no Sync need follow them, and neither harms when
+// it is lost.
+func (b *Backend) change(ctx context.Context, h ark.Handle, req request, size int64) error {
+	b.mu.Lock()
+	delete(b.unsynced, h)
+	b.mu.Unlock()
+	c := change{size: size, restarts: b.restarts.Load()}
+	if _, err := b.do(ctx, req); err != nil {
+		return err
+	}
+	if h.Type == ark.LockFile || size < 0 && (h.Type == ark.DataPackFile || h.Type == ark.TreePackFile) {
+		return nil
+	}
+	b.mu.Lock()
+	b.unsynced[h] = c
+	b.mu.Unlock()
+	return nil
 }
 
 // Get reads the whole object into memory before it returns, so a broken
@@ -502,14 +595,58 @@ func (b *Backend) Delete(ctx context.Context, h ark.Handle) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.do(ctx, req)
-	return err
+	return b.change(ctx, h, req, -1)
 }
 
-// Sync returns once Sync of the served backend has returned.
+// Sync returns once Sync of the served backend has returned. When the client
+// had to connect anew since the last Sync, it then checks the size of each
+// object stored since and that each one deleted is gone.
 func (b *Backend) Sync(ctx context.Context) error {
-	_, err := b.do(ctx, request{op: "sync", method: http.MethodPost, path: pathSync, status: http.StatusNoContent})
-	return err
+	b.mu.Lock()
+	unsynced := maps.Clone(b.unsynced)
+	b.mu.Unlock()
+	req := request{
+		op: "sync", method: http.MethodPost, path: pathSync, status: http.StatusNoContent, key: rand.Text(),
+	}
+	if _, err := b.do(ctx, req); err != nil {
+		return err
+	}
+	restarts := b.restarts.Load()
+	for h, c := range unsynced {
+		if c.restarts != restarts {
+			if err := b.verify(ctx, req, h, c); err != nil {
+				return err
+			}
+		}
+		b.mu.Lock()
+		if b.unsynced[h] == c {
+			delete(b.unsynced, h)
+		}
+		b.mu.Unlock()
+	}
+	return nil
+}
+
+// verify returns an error when the object under h is not as c left it. A crash
+// of the server may have taken c back although the server acknowledged it, and
+// the Sync of the new process knows nothing of that.
+func (b *Backend) verify(ctx context.Context, sync request, h ark.Handle, c change) error {
+	size := int64(-1)
+	info, err := b.Stat(ctx, h)
+	switch {
+	case err == nil:
+		size = info.Size
+	case !errors.Is(err, ark.ErrObjectNotFound):
+		return err
+	}
+	b.mu.Lock()
+	now, ok := b.unsynced[h] // none or another when a later change is under way
+	b.mu.Unlock()
+	if size == c.size || !ok || now != c {
+		return nil
+	}
+	return b.wrap(sync, fmt.Errorf("the server lost an acknowledged change of %s/%s, start the operation over "+
+		"on a newly opened repository", h.Type, h.Name))
 }
 
 // List reads the whole listing before it calls fn for the first time, so fn
@@ -548,7 +685,9 @@ func (b *Backend) RemoveTemp(ctx context.Context) error {
 		op: "remove temp", method: http.MethodDelete, path: pathTemp, status: http.StatusOK, limit: 1 << 20,
 	}
 	req.complete = func(a answer) error {
-		if _, err := parseListing(a.body); err != nil {
+		if _, err := parseListing(a.body); errors.Is(err, errPermanent) {
+			return err
+		} else if err != nil {
 			return errors.New("the answer has no end line, the log of the server may say why")
 		}
 		return nil
@@ -630,17 +769,25 @@ func (b *Backend) listing(ctx context.Context, r request) ([]entry, error) {
 }
 
 // parseListing returns the lines of a listing, or an error when its end line
-// is missing.
+// is missing or it ends with an error line.
 func parseListing(body []byte) ([]entry, error) {
 	var infos []entry
 	for dec := json.NewDecoder(bytes.NewReader(body)); ; {
 		var line struct {
 			entry
 
-			End bool `json:"end"`
+			End   bool   `json:"end"`
+			Error string `json:"error"`
 		}
 		if err := dec.Decode(&line); err != nil {
 			return nil, cut(fmt.Errorf("the listing broke off after %d objects: %w", len(infos), err))
+		}
+		switch line.Error {
+		case "":
+		case failPermanent.code:
+			return nil, errPermanent
+		default:
+			return nil, fmt.Errorf("the listing failed on the server after %d objects, code %q", len(infos), line.Error)
 		}
 		if line.End {
 			return infos, nil

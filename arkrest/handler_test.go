@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -443,21 +444,22 @@ func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 // only a read of one object may report, and a short read of the store.
 func TestHandlerKeepsTheBackendsErrorToItself(t *testing.T) {
 	plain := errors.New("sftp://backup@10.0.0.7/srv/vault: disk on fire")
+	permanent := []error{fs.ErrPermission, syscall.EACCES, syscall.EROFS, syscall.EIO}
 	requests := []struct {
 		method, path, rng string
 		errs              []error
 	}{
 		{"PUT", "/v1/objects/keys/a", "", []error{plain, ark.ErrObjectNotFound, io.ErrUnexpectedEOF}},
-		{"DELETE", "/v1/objects/keys/a", "", []error{plain, ark.ErrObjectNotFound}},
+		{"DELETE", "/v1/objects/keys/a", "", []error{plain, ark.ErrObjectNotFound, syscall.EACCES, syscall.EROFS}},
 		{"POST", "/v1/sync", "", []error{plain, ark.ErrObjectNotFound}},
-		{"GET", "/v1/objects/keys", "", []error{plain, ark.ErrObjectNotFound, io.ErrUnexpectedEOF}},
+		{"GET", "/v1/objects/keys", "", []error{plain, ark.ErrObjectNotFound, io.ErrUnexpectedEOF, fs.ErrPermission}},
 		{"GET", "/v1/objects/keys/a", "", []error{plain, io.ErrUnexpectedEOF}},
 		{"HEAD", "/v1/objects/keys/a", "", []error{plain, io.ErrUnexpectedEOF}},
 		{
 			"GET",
 			"/v1/objects/keys/a",
 			"bytes=0-1",
-			[]error{plain, fs.ErrNotExist, context.Canceled, io.ErrUnexpectedEOF},
+			[]error{plain, fs.ErrNotExist, context.Canceled, io.ErrUnexpectedEOF, syscall.EIO},
 		},
 	}
 	type key struct{}
@@ -474,7 +476,11 @@ func TestHandlerKeepsTheBackendsErrorToItself(t *testing.T) {
 				got := send(t, req.method, srv.URL+req.path, req.rng, "")
 				srv.Close()
 
-				checkAnswer(t, got, 500, "internal")
+				if req.path == "/v1/sync" || slices.Contains(permanent, sentinel) {
+					checkAnswer(t, got, 409, "permanent")
+				} else {
+					checkAnswer(t, got, 500, "internal")
+				}
 				answered := got.body + fmt.Sprint(slices.Collect(maps.Values(got.header)))
 				for _, secret := range []string{"vault", "secret", "fire", "10.0.0.7", sentinel.Error()} {
 					if strings.Contains(answered, secret) {
@@ -502,16 +508,19 @@ func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func TestHandlerListingThatFailsMidwayHasNoEndLine(t *testing.T) {
-	var log bytes.Buffer
-	b := failing{err: errors.New("disk on fire"), midway: true}
-	srv := httptest.NewServer(arkrest.Handler(b, arkrest.WithLogger(slog.New(slog.NewTextHandler(&log, nil)))))
-	got := send(t, "GET", srv.URL+"/v1/objects/keys", "", "")
-	srv.Close()
-	if want := `{"name":"one","size":1}` + "\n" + `{"name":"two","size":1}` + "\n"; got.body != want {
-		t.Errorf("body %q, want %q", got.body, want)
-	}
-	if !strings.Contains(log.String(), "disk on fire") {
-		t.Errorf("log: %s", log.String())
+	for code, failure := range map[string]error{"internal": errors.New("disk on fire"), "permanent": fs.ErrPermission} {
+		var log bytes.Buffer
+		b := failing{err: failure, midway: true}
+		srv := httptest.NewServer(arkrest.Handler(b, arkrest.WithLogger(slog.New(slog.NewTextHandler(&log, nil)))))
+		got := send(t, "GET", srv.URL+"/v1/objects/keys", "", "")
+		srv.Close()
+		if want := `{"name":"one","size":1}` + "\n" + `{"name":"two","size":1}` + "\n" +
+			`{"error":"` + code + `"}` + "\n"; got.body != want {
+			t.Errorf("body %q, want %q", got.body, want)
+		}
+		if !strings.Contains(log.String(), failure.Error()) {
+			t.Errorf("log: %s", log.String())
+		}
 	}
 }
 

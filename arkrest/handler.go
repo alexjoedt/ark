@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/alexjoedt/ark"
@@ -38,6 +40,8 @@ const (
 	// headerError carries the code of a failure. The status alone does not
 	// say it, and a HEAD answer has no body.
 	headerError = "Ark-Rest-Error"
+	// headerKey names a Sync, the same for every attempt of it.
+	headerKey = "Idempotency-Key"
 
 	pathObjects = "/v1/objects/"
 	pathSync    = "/v1/sync"
@@ -81,6 +85,11 @@ var (
 	failInternal = failure{
 		http.StatusInternalServerError, "internal", "the request failed, the log of the server says why",
 	}
+	// failPermanent is not a 5xx, which a client would repeat.
+	failPermanent = failure{
+		http.StatusConflict, "permanent",
+		"the storage of the server failed and a repeat would not help, the log of the server says why",
+	}
 )
 
 // entry is one line of a listing.
@@ -89,10 +98,14 @@ type entry struct {
 	Size int64  `json:"size"`
 }
 
-// listingEnd is the last line of a listing. Without it the listing was cut.
+// listingEnd is the last line of a listing. Without it the listing was cut or
+// failed; a failed one ends with {"error":"<code>"}.
 const listingEnd = `{"end":true}` + "\n"
 
-var errResized = errors.New("the object changed its size while it was read")
+var (
+	errResized    = errors.New("the object changed its size while it was read")
+	errSyncFailed = errors.New("sync failed and may have lost changes that were acknowledged")
+)
 
 // HandlerOption configures [Handler].
 type HandlerOption func(*handler)
@@ -113,7 +126,22 @@ type handler struct {
 	backend ark.Backend
 	types   map[string]ark.HandleType
 	logger  *slog.Logger
+
+	mu sync.Mutex // guards the fields below
+	// syncs holds the latest Syncs by their key, keys the order they came in.
+	syncs map[string]*syncCall
+	keys  []string
 }
+
+// syncCall is one Sync of a client, which may send it several times.
+type syncCall struct {
+	mu     sync.Mutex // held while an attempt runs
+	failed bool
+}
+
+// maxSyncs is how many Syncs the handler remembers. A client repeats one
+// within minutes.
+const maxSyncs = 1024
 
 // Handler returns an [http.Handler] that serves b. Its routes start at /v1;
 // mount it below a path with [http.StripPrefix], without a trailing slash in
@@ -121,10 +149,14 @@ type handler struct {
 // removal of temporary files send a line at least every 15 seconds; a proxy in
 // front needs a read timeout above that, and one that outlasts a Sync, which is
 // silent until it is done.
+//
+// Use one handler for all requests: it remembers a failed Sync, so that a
+// client that lost the answer and asks again does not get a success.
 func Handler(b ark.Backend, opts ...HandlerOption) http.Handler {
 	h := &handler{
 		backend: b,
 		types:   map[string]ark.HandleType{},
+		syncs:   map[string]*syncCall{},
 		logger:  slog.New(slog.DiscardHandler),
 	}
 	for t := ark.ConfigFile; t.String() != ark.UnknownNamespace; t++ {
@@ -148,7 +180,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case pathSync:
 		if allow(w, r, http.MethodPost) {
-			h.done(w, r, h.backend.Sync(r.Context()))
+			h.done(w, r, h.sync(r))
 		}
 		return
 	case pathEmpty:
@@ -214,6 +246,45 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.get(w, r, obj)
 		}
 	}
+}
+
+// sync runs Sync of the served backend and lets a failed one stay failed. The
+// system reports the loss of written data only once, so a second syncfs returns
+// success; a client whose connection broke during the first would take that for
+// its answer. A repeat waits until the attempt before it is done.
+func (h *handler) sync(r *http.Request) error {
+	call := &syncCall{}
+	if key := r.Header.Get(headerKey); key != "" {
+		call = h.syncCall(key)
+	}
+	call.mu.Lock()
+	defer call.mu.Unlock()
+	if call.failed {
+		return errSyncFailed
+	}
+	err := h.backend.Sync(r.Context())
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err //nolint:wrapcheck // logged with the request
+	}
+	call.failed = true
+	return fmt.Errorf("%w: %w", errSyncFailed, err)
+}
+
+// syncCall returns the Sync with the given key, a new one for a new key.
+func (h *handler) syncCall(key string) *syncCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	call, ok := h.syncs[key]
+	if !ok {
+		if len(h.keys) == maxSyncs {
+			delete(h.syncs, h.keys[0])
+			h.keys = h.keys[1:]
+		}
+		call = &syncCall{}
+		h.syncs[key] = call
+		h.keys = append(h.keys, key)
+	}
+	return call
 }
 
 func (h *handler) put(w http.ResponseWriter, r *http.Request, obj ark.Handle) {
@@ -410,8 +481,8 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, t ark.HandleType)
 
 // stream writes one JSON object per line and the end line behind the last one,
 // and an empty line every beatEvery while each runs. An error before the first
-// line of either kind has an answer of its own; a later one shows as the
-// missing end line.
+// line of either kind has an answer of its own; a later one shows as an error
+// line in place of the end line.
 func (h *handler) stream(w http.ResponseWriter, r *http.Request, each func(emit func(entry) error) error) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	var mu sync.Mutex // guards w, started and werr while the beat runs
@@ -438,6 +509,9 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, each func(emit 
 	switch {
 	case err != nil && started:
 		h.log(r, err, werr != nil)
+		if werr == nil {
+			_, _ = fmt.Fprintf(w, "{\"error\":%q}\n", failureOf(err).code)
+		}
 	case err != nil:
 		h.done(w, r, err)
 	default:
@@ -479,8 +553,20 @@ func (h *handler) done(w http.ResponseWriter, r *http.Request, err error) {
 		refuse(w, failInvalidName)
 	default:
 		h.log(r, err, false)
-		refuse(w, failInternal)
+		refuse(w, failureOf(err))
 	}
+}
+
+// failureOf returns the answer to a call that failed with err: failPermanent
+// for what stays until somebody repairs it, such as a missing permission, a
+// read-only or a broken disk, and for a failed Sync.
+func failureOf(err error) failure {
+	for _, target := range []error{errSyncFailed, errPermanent, fs.ErrPermission, syscall.EROFS, syscall.EIO} {
+		if errors.Is(err, target) {
+			return failPermanent
+		}
+	}
+	return failInternal
 }
 
 // failRead answers a failed read of one object, the only calls whose error can
