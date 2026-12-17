@@ -35,9 +35,14 @@ const (
 	serveRefusedTimeout = time.Second
 )
 
-// serveStopTimeout is how long the open requests have after the first signal.
-// A variable, so that a test shortens it.
-var serveStopTimeout = 30 * time.Second
+// Variables, so that a test shortens them.
+var (
+	// serveStopTimeout is how long the open requests have after the first signal.
+	serveStopTimeout = 30 * time.Second
+	// serveCutTimeout is how long the handlers then have to clean up after the
+	// cut. One inside a disk call that hangs notices no cut and is left behind.
+	serveCutTimeout = 10 * time.Second
+)
 
 // inflight counts the requests inside the handler. [http.Server.Shutdown] at its
 // deadline and Close do not wait for them, and the backend must not close
@@ -80,17 +85,22 @@ func (f *inflight) open() int {
 	return f.n
 }
 
-// wait returns when every handler has returned and lets no new one start.
-func (f *inflight) wait() {
+// wait lets no new handler start and returns when every one has returned, or
+// after d with the number of those still running.
+func (f *inflight) wait(d time.Duration) int {
 	f.mu.Lock()
 	f.closed = true
 	if f.n == 0 {
 		f.mu.Unlock()
-		return
+		return 0
 	}
 	f.zero = make(chan struct{})
 	f.mu.Unlock()
-	<-f.zero
+	select {
+	case <-f.zero:
+	case <-time.After(d):
+	}
+	return f.open()
 }
 
 func serveCommand() *cli.Command {
@@ -207,7 +217,7 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	case err = <-served:
 		// Serve failed on its own: nothing is stopping.
 		_ = srv.Close()
-		handlers.wait()
+		handlers.wait(serveCutTimeout)
 		return fmt.Errorf("serve %s: %w", dir, err)
 	case <-ctx.Done():
 	}
@@ -225,8 +235,11 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	}
 	<-served
 	// Also after a cut: the cancelled handlers remove their temp files first.
-	handlers.wait()
+	left := handlers.wait(serveCutTimeout)
 	switch {
+	case left > 0:
+		return fmt.Errorf("serve %s: %d requests cut after %s, %d still running %s later",
+			dir, cut, serveStopTimeout, left, serveCutTimeout)
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("serve %s: %d requests cut after %s", dir, cut, serveStopTimeout)
 	case err != nil:

@@ -531,6 +531,49 @@ func TestServeStopCutsAfterTheTimeout(t *testing.T) {
 	}
 }
 
+// TestServeStopLeavesAHungHandler has a handler hang in the open of a fifo that
+// nobody writes to, as on a disk that does not answer: the cut does not reach
+// it, and the process ends with a message all the same.
+func TestServeStopLeavesAHungHandler(t *testing.T) {
+	t.Setenv("ARK_REST_TOKEN", restToken)
+	t.Setenv(envServeStop, "300ms")
+	t.Setenv(envServeCut, "200ms")
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "keys", "a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := startServe(t, dir, "--listen", "127.0.0.1:0")
+	conn, err := net.Dial("tcp", strings.TrimPrefix(p.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	const req = "GET /v1/objects/keys/a HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + restToken + "\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing shows from outside that the handler has got to the open.
+	time.Sleep(200 * time.Millisecond)
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("still running 10 s after the signal")
+	}
+	if code := p.exit(t); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	const want = "1 requests cut after 300ms, 1 still running 200ms later"
+	if got := strings.Join(p.stderr(), "\n"); !strings.Contains(got, want) {
+		t.Errorf("stderr %q does not name the handler left behind", got)
+	}
+}
+
 // TestServeSecondSignalEndsAtOnce kills a server that waits for an open upload.
 func TestServeSecondSignalEndsAtOnce(t *testing.T) {
 	t.Setenv("ARK_REST_TOKEN", restToken)
