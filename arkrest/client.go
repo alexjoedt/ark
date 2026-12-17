@@ -91,7 +91,30 @@ func New(cfg Config) (*Backend, error) {
 	}
 	// Go would repeat a redirected PUT as a GET and take its 200 for the answer.
 	b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	next := b.client.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	b.client.Transport = checkLocation{next}
 	return b, nil
+}
+
+// checkLocation fails a redirect whose target is no valid URL. net/http parses
+// the target before it asks CheckRedirect, and its error quotes all of it,
+// which may hold a password or a session.
+type checkLocation struct{ next http.RoundTripper }
+
+func (c checkLocation) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := c.next.RoundTrip(req)
+	if err != nil || resp.StatusCode/100 != 3 {
+		return resp, err
+	}
+	if _, err := req.URL.Parse(resp.Header.Get("Location")); err != nil {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("answer %d %s is a redirect to an invalid address, which is not followed",
+			resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
+	return resp, nil
 }
 
 // newTransport returns the transport for a caller without one. It has no

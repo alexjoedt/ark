@@ -32,7 +32,7 @@ whole. Each can end in deleted packs or a second `ark init`. The user decided on
   than 2 MiB is read whole before the answer starts and gets the length that was read, because a
   lock is replaced in place with another size.
 - The handler answers in no case with a redirect, and a client follows none: it fails with the
-  scheme and host of the target.
+  scheme and host of the target, or with neither when the target is no valid URL.
 - A 401 or 403 is `arkrest.ErrRefused` for a client, with or without the header, because a proxy in
   front of the handler may be the one that refuses.
 

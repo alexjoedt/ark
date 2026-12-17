@@ -468,6 +468,12 @@ func TestClientFollowsNoRedirect(t *testing.T) {
 		"other host":         func(string) (string, string) { return other + "/login?session=s3cret", other },
 		"login page":         func(host string) (string, string) { return "/login", "http://" + host },
 		"https on same host": func(host string) (string, string) { return "https://" + host + "/", "https://" + host },
+		"broken escape": func(string) (string, string) {
+			return other + "/cb%zz?session=s3cret", "an invalid address"
+		},
+		"broken host": func(string) (string, string) {
+			return "https://user:s3cret@[login/", "an invalid address"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, status := range []int{301, 302, 303, 307, 308} {
