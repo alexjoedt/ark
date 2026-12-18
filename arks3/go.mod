@@ -3,7 +3,7 @@ module github.com/alexjoedt/ark/arks3
 go 1.27.5
 
 require (
-	github.com/alexjoedt/ark v1.3.0
+	github.com/alexjoedt/ark v1.4.0
 	github.com/minio/minio-go/v7 v7.4.1
 )
 
