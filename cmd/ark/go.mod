@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/alexjoedt/ark v1.3.0
 	github.com/alexjoedt/ark/arkdocker v1.3.0
-	github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd
+	github.com/alexjoedt/ark/arkrest v0.1.0
 	github.com/alexjoedt/ark/arks3 v1.3.0
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/minio/minio-go/v7 v7.4.1
