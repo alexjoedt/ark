@@ -8,6 +8,8 @@ github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd h1:1/UlPP3K+
 github.com/alexjoedt/ark/arkrest v0.0.0-20261217203021-afbbc12465dd/go.mod h1:INcIqLhev9PpyNa07p6/KFdtoO4mFtllIDnJmOJb1S4=
 github.com/alexjoedt/ark/arks3 v0.0.0-20261217070101-246a32f97f0b h1:Ye7hjeonp7xl3zzPFVt3US9nUoq9WQrvgTWndlWihh8=
 github.com/alexjoedt/ark/arks3 v0.0.0-20261217070101-246a32f97f0b/go.mod h1:u6qjG46LsqbY4HnCe5tH2/DSvDqofMdHjt8+KRZpVXQ=
+github.com/alexjoedt/ark/arks3 v1.3.0 h1:uZxnO/WrI+gHiXxy9RUZ7Qhk7Haou1sFbeLzmazllSQ=
+github.com/alexjoedt/ark/arks3 v1.3.0/go.mod h1:6jNfXxGnfmHBcnIfYrZFBRLHORAX+Oi8mfMqgTiiaak=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=
