@@ -60,9 +60,6 @@ changelog:
 
 release:
   prerelease: auto
-  # The upgrade note for a v0.4.1 user, one file so an edit of an older
-  # release can paste the same text.
-  header: '{{ readFile "release-header.md" }}'
   footer: >-
 
     ---

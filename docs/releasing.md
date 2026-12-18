@@ -118,11 +118,8 @@ root tag of the same version (`GORELEASER_CURRENT_TAG=vX.Y.Z`) with `--skip=vali
 tag does not point at HEAD. The GitHub release lands on `vX.Y.Z`, and `ark version` prints `vX.Y.Z`.
 A version with a prerelease suffix such as `X.Y.Z-rc.1` becomes a GitHub prerelease.
 
-Each archive holds `ark`, `LICENSE` and `README.md`. The release notes start with the upgrade note
-in `cmd/ark/release-header.md` (what `v1.1.0` promises, and that a v0.4.1 repository does not
-open), followed by the commit list
-without `docs`, `test` and `chore` commits. To put the same note on an older release, prepend that
-file to its body with `gh release edit`.
+Each archive holds `ark`, `LICENSE` and `README.md`. The release notes are the commit list without
+`docs`, `test` and `chore` commits.
 
 ### Without CI
 

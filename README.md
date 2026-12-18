@@ -12,12 +12,6 @@ S3 or REST repository, as a Go library with a CLI on top. A Go program can plug 
 
 **Documentation: <https://alexjoedt.github.io/ark/>**
 
-> [!NOTE]
-> The on-disk repository format is stable: version 1 is frozen since `v0.5.0`. A repository that
-> `v0.4.1` or an earlier build, or the retracted `v1.0.0` or `v1.0.1`, created doesn't open with
-> `v0.5.0` or later. The Go API, CLI flags, `--json` output, exit codes and environment variables
-> are stable from `v1.1.0` on. See [Versioning](https://alexjoedt.github.io/ark/versioning).
-
 ark backs up anything you can walk as a tree of files: a directory, a Docker volume, a database dump,
 an API export. Content is split with FastCDC, stored once, compressed with zstd and encrypted.
 
@@ -124,6 +118,11 @@ task tidy    # tidies every module and syncs the workspace
 ```
 
 `go build ./...` stops at the root module. Use `go build github.com/alexjoedt/ark/...`.
+
+## Stability
+
+The repository format is frozen at version 1 since `v0.5.0`, and the Go API and CLI are stable
+since `v1.1.0`. See [Versioning](https://alexjoedt.github.io/ark/versioning).
 
 ## License
 
