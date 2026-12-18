@@ -13,11 +13,16 @@ func (*Backend) Put(context.Context, ark.Handle, io.Reader) error
 func (*Backend) RemoveTemp(context.Context) error
 func (*Backend) Stat(context.Context, ark.Handle) (ark.BlobInfo, error)
 func (*Backend) Sync(context.Context) error
+func Fingerprint(string) (string, error)
+func HostKey(context.Context, Config) (string, error)
 func New(context.Context, Config) (*Backend, error)
 type Backend struct
 type Config struct
 type Config struct, Host string
+type Config struct, HostKeys []string
+type Config struct, Identity []byte
 type Config struct, IdentityFile string
+type Config struct, IgnoreSSHConfig bool
 type Config struct, InsecureIgnoreHostKey bool
 type Config struct, KnownHostsFile string
 type Config struct, Path string

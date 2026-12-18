@@ -10,9 +10,19 @@
 // answering, and a keepalive closes a connection nothing arrives on any more.
 // See [Backend].
 //
-// Secrets never live in Config or in a URI. The password comes from
-// ARK_SFTP_PASSWORD and a key passphrase from ARK_SFTP_KEY_PASSPHRASE; see
-// [EnvPassword] and [EnvKeyPassphrase].
+// By default the credentials come from where OpenSSH keeps them: ssh_config,
+// the ssh-agent, the key files and known_hosts under ~/.ssh. The password
+// comes from ARK_SFTP_PASSWORD and the passphrase of a key file from
+// ARK_SFTP_KEY_PASSPHRASE; see [EnvPassword] and [EnvKeyPassphrase]. Neither
+// ever lives in Config or in a URI.
+//
+// A program that keeps its SSH credentials in a store of its own passes them
+// in Config instead: the private key in Identity, the host keys it trusts in
+// HostKeys, and IgnoreSSHConfig to leave the ssh_config files unread. Each
+// replaces its ambient source and never falls back to it, so such a
+// connection does not depend on the home directory of the account it runs
+// as. [HostKey] fetches the key a server presents and [Fingerprint] renders
+// it for a person to confirm, before it is stored and pinned.
 package arksftp
 
 import (
@@ -51,7 +61,8 @@ var _ ark.Backend = (*Backend)(nil)
 var syncFile = (*sftp.File).Sync
 
 // Config describes how to reach an SFTP server. Zero values fall back to the
-// documented defaults. It holds no secrets.
+// documented defaults. The one secret it can hold is the private key in
+// Identity; a password and a key passphrase come from the environment only.
 type Config struct {
 	// Host is the remote hostname, IP address, or an ssh_config Host alias
 	// whose HostName replaces it.
@@ -67,13 +78,34 @@ type Config struct {
 	// Falls back to ssh_config, then to ~/.ssh/id_rsa, id_ecdsa and
 	// id_ed25519.
 	IdentityFile string
+	// Identity is the private key itself, PEM-encoded in the formats
+	// IdentityFile reads, for a caller that holds the key in memory. When
+	// set it is the only credential offered: the ssh-agent, the default keys
+	// in ~/.ssh, an IdentityFile of ssh_config and ARK_SFTP_PASSWORD are
+	// left out. An encrypted key is an error, since ARK_SFTP_KEY_PASSPHRASE
+	// unlocks a key file only: decrypt it first. Setting it together with
+	// IdentityFile is an error. Empty means not set.
+	Identity []byte
 	// KnownHostsFile is the known_hosts file used to verify the host key.
 	// Defaults to ~/.ssh/known_hosts.
 	KnownHostsFile string
+	// HostKeys pins the host keys the server may present, each a public key
+	// in authorized_keys form, "ssh-ed25519 AAAA..." with an optional
+	// comment, as [HostKey] returns it. When set, the server has to present
+	// one of them and no known_hosts file is read. The host name plays no
+	// role, so the keys stay valid when the server moves to another name or
+	// address, and a host certificate is not accepted. Setting it together
+	// with KnownHostsFile or InsecureIgnoreHostKey is an error. Empty means
+	// not set.
+	HostKeys []string
 	// InsecureIgnoreHostKey skips host key verification. It exposes the
 	// connection to man-in-the-middle attacks and is meant for tests and
 	// throwaway environments only.
 	InsecureIgnoreHostKey bool
+	// IgnoreSSHConfig leaves ~/.ssh/config and /etc/ssh/ssh_config unread:
+	// Host is dialed as written, and Port, User and IdentityFile fall back
+	// to their defaults only.
+	IgnoreSSHConfig bool
 	// Timeout bounds the TCP connect and, from then on, everything up to a
 	// ready SFTP session: key exchange, authentication (an agent that waits
 	// for a touch included) and the subsystem request. Defaults to 30s when
@@ -178,7 +210,7 @@ func connect(ctx context.Context, cfg Config, interval time.Duration) (*Backend,
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("arksftp: dial: %w", err)
 	}
-	cfg = resolve(cfg, loadSSHConfig())
+	cfg = resolveConfig(cfg)
 
 	sshCfg, chain, err := buildSSHConfig(cfg)
 	if err != nil {

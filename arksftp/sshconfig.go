@@ -101,10 +101,20 @@ func readSSHConfig(path string) (string, bool) {
 	return "", false
 }
 
+// resolveConfig is resolve against the ssh_config files of this machine, or
+// against none when cfg leaves them unread.
+func resolveConfig(cfg Config) Config {
+	if cfg.IgnoreSSHConfig {
+		return resolve(cfg, nil)
+	}
+	return resolve(cfg, loadSSHConfig())
+}
+
 // resolve fills the blanks in cfg from ssh_config, then from the defaults.
 // Precedence is explicit Config fields, then ssh_config, then the defaults:
 // port 22 and the current OS user. cfg.Host is treated as the Host alias, so
-// a HostName in the matching stanza replaces it.
+// a HostName in the matching stanza replaces it. An IdentityFile of ssh_config
+// is left out beside cfg.Identity, which is the only key then.
 func resolve(cfg Config, sc sshConfig) Config {
 	alias := cfg.Host
 
@@ -118,7 +128,7 @@ func resolve(cfg Config, sc sshConfig) Config {
 				cfg.Port = port
 			}
 		}
-		if cfg.IdentityFile == "" {
+		if cfg.IdentityFile == "" && len(cfg.Identity) == 0 {
 			cfg.IdentityFile = sc.Get(alias, "IdentityFile")
 		}
 		if hostName := sc.Get(alias, "HostName"); hostName != "" {

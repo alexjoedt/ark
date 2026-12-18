@@ -2,12 +2,14 @@ package arksftp
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/pem"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -15,7 +17,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -402,5 +406,343 @@ func TestHostKeysExpandsHomeInTheFile(t *testing.T) {
 	}
 	if _, err := hostKeys(Config{Host: "example.com", KnownHostsFile: "~/kh"}); err != nil {
 		t.Fatalf("hostKeys with ~/kh: %v", err)
+	}
+}
+
+// authorized renders key the way Config.HostKeys takes it and HostKey returns
+// it.
+func authorized(key ssh.PublicKey) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+}
+
+// dialPinned is dial with the host keys pinned in Config and a private key
+// from memory, so nothing of it comes from a file.
+func dialPinned(t *testing.T, addr string, hostKeys ...string) error {
+	t.Helper()
+	host, port := splitAddr(t, addr)
+	cfg, chain, err := buildSSHConfig(Config{
+		Host:     host,
+		Port:     port,
+		User:     "ark",
+		Identity: readFile(t, writeIdentity(t)),
+		HostKeys: hostKeys,
+	})
+	if err != nil {
+		return err
+	}
+	defer chain.close()
+
+	conn, err := ssh.Dial("tcp", addr, cfg)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// newECDSASigner returns a fresh ECDSA P-256 host key.
+func newECDSASigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+// newRSASigner returns a fresh RSA host key.
+func newRSASigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+// newHostCertSigner returns a host key that presents a certificate for
+// 127.0.0.1, and the plain key under it.
+func newHostCertSigner(t *testing.T) (cert, plain ssh.Signer) {
+	t.Helper()
+	ca, host := newSigner(t), newSigner(t)
+	c := &ssh.Certificate{
+		Key:             host.PublicKey(),
+		CertType:        ssh.HostCert,
+		ValidPrincipals: []string{"127.0.0.1"},
+		ValidBefore:     ssh.CertTimeInfinity,
+	}
+	if err := c.SignCert(rand.Reader, ca); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewCertSigner(c, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer, host
+}
+
+// TestHandshakeVerifiesThePinnedHostKey runs in a home directory without a
+// known_hosts file, which the handshake would otherwise fail to load.
+func TestHandshakeVerifiesThePinnedHostKey(t *testing.T) {
+	isolate(t)
+	host := newSigner(t)
+	addr := serveSSH(t, host, acceptAnyKey())
+
+	t.Run("the pinned key connects", func(t *testing.T) {
+		if err := dialPinned(t, addr, authorized(host.PublicKey())); err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+	})
+
+	t.Run("one of several pinned keys connects", func(t *testing.T) {
+		other := authorized(newSigner(t).PublicKey())
+		if err := dialPinned(t, addr, other, authorized(host.PublicKey())+" a comment"); err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+	})
+
+	t.Run("another key is refused", func(t *testing.T) {
+		pinned := newSigner(t).PublicKey()
+		err := dialPinned(t, addr, authorized(pinned))
+		if err == nil {
+			t.Fatal("connected to a host whose key is not pinned")
+		}
+		for _, want := range []string{
+			"Config.HostKeys",
+			ssh.FingerprintSHA256(host.PublicKey()),
+			ssh.FingerprintSHA256(pinned),
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error is missing %q:\n%v", want, err)
+			}
+		}
+	})
+
+	t.Run("known_hosts does not vouch for a key that is not pinned", func(t *testing.T) {
+		dir := filepath.Join(os.Getenv("HOME"), ".ssh")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		line := knownhosts.Line([]string{knownhosts.Normalize(addr)}, host.PublicKey()) + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "known_hosts"), []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := dialPinned(t, addr, authorized(newSigner(t).PublicKey())); err == nil {
+			t.Fatal("connected to a host that only ~/.ssh/known_hosts knows")
+		}
+	})
+}
+
+func TestPinnedHostKeysIgnoreTheHostName(t *testing.T) {
+	host := newSigner(t)
+	cb, err := hostKeys(Config{Host: "example.com", HostKeys: []string{authorized(host.PublicKey())}})
+	if err != nil {
+		t.Fatalf("hostKeys: %v", err)
+	}
+	if err := cb("moved.example.net:2222", &net.TCPAddr{}, host.PublicKey()); err != nil {
+		t.Fatalf("the pinned key was refused under another host name: %v", err)
+	}
+}
+
+// TestHandshakeAsksForThePinnedKeyOfAServerWithSeveral: without the pinned
+// key's algorithm in the client's list the server signs with the first key
+// both sides know, which need not be the pinned one.
+func TestHandshakeAsksForThePinnedKeyOfAServerWithSeveral(t *testing.T) {
+	isolate(t)
+	ec, ed, rsaKey := newECDSASigner(t), newSigner(t), newRSASigner(t)
+	cfg := acceptAnyKey()
+	cfg.AddHostKey(ec)
+	cfg.AddHostKey(rsaKey)
+	addr := serveSSH(t, ed, cfg)
+
+	for name, key := range map[string]ssh.Signer{"ed25519": ed, "ecdsa": ec, "rsa": rsaKey} {
+		if err := dialPinned(t, addr, authorized(key.PublicKey())); err != nil {
+			t.Errorf("dial with the %s key pinned: %v", name, err)
+		}
+	}
+}
+
+// TestPinnedHostKeysTakeNoHostCertificate: a pinned key vouches for itself,
+// so a server that has only a certificate to show is refused, also when the
+// key under the certificate is the pinned one.
+func TestPinnedHostKeysTakeNoHostCertificate(t *testing.T) {
+	isolate(t)
+	cert, plain := newHostCertSigner(t)
+	addr := serveSSH(t, cert, acceptAnyKey())
+
+	if err := dialPinned(t, addr, authorized(plain.PublicKey())); err == nil {
+		t.Fatal("connected to a host that presented a certificate")
+	}
+	if err := dialPinned(t, addr, authorized(cert.PublicKey())); err == nil {
+		t.Fatal("a certificate was accepted as a pinned key")
+	}
+	if key, err := HostKey(t.Context(), hostConfig(t, addr)); err == nil {
+		t.Fatalf("HostKey returned %q from a host that has only a certificate", key)
+	}
+}
+
+func TestHostKeysRefusesAMalformedPinnedKey(t *testing.T) {
+	good := authorized(newSigner(t).PublicKey())
+	cert, _ := newHostCertSigner(t)
+	for name, line := range map[string]string{
+		"empty":              "",
+		"no key":             "ssh-ed25519 not-base64",
+		"a known_hosts line": "example.com " + good,
+		"an option":          `command="true" ` + good,
+		"two keys":           good + "\n" + good,
+		"a certificate":      authorized(cert.PublicKey()),
+	} {
+		_, err := hostKeys(Config{Host: "example.com", HostKeys: []string{good, line}})
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "Config.HostKeys[1]") {
+			t.Errorf("%s: error does not name the entry:\n%v", name, err)
+		}
+	}
+}
+
+// hostConfig is the Config HostKey needs to reach addr.
+func hostConfig(t *testing.T, addr string) Config {
+	t.Helper()
+	host, port := splitAddr(t, addr)
+	return Config{Host: host, Port: port}
+}
+
+// TestHostKeyReturnsTheKeyTheServerPresents: the key comes back in the form
+// Config.HostKeys takes, for each key type, and pinning it connects.
+func TestHostKeyReturnsTheKeyTheServerPresents(t *testing.T) {
+	isolate(t)
+	for name, host := range map[string]ssh.Signer{
+		"ed25519": newSigner(t), "ecdsa": newECDSASigner(t), "rsa": newRSASigner(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := serveSSH(t, host, acceptAnyKey())
+
+			got, err := HostKey(t.Context(), hostConfig(t, addr))
+			if err != nil {
+				t.Fatalf("HostKey: %v", err)
+			}
+			if want := authorized(host.PublicKey()); got != want {
+				t.Fatalf("HostKey = %q, want %q", got, want)
+			}
+			if err := dialPinned(t, addr, got); err != nil {
+				t.Fatalf("dial with the fetched key pinned: %v", err)
+			}
+		})
+	}
+}
+
+// TestHostKeyNeverAuthenticates: no credential is configured and every
+// ambient one is in place; the server logs no authentication attempt, not
+// even the "none" probe.
+func TestHostKeyNeverAuthenticates(t *testing.T) {
+	isolate(t)
+	t.Setenv(EnvPassword, "hunter2")
+	_, stray, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveAgent(t, stray)
+
+	var attempts atomic.Int32
+	scfg := acceptAnyKey()
+	scfg.AuthLogCallback = func(ssh.ConnMetadata, string, error) { attempts.Add(1) }
+	host := newSigner(t)
+	addr := serveSSH(t, host, scfg)
+
+	if _, err := HostKey(t.Context(), hostConfig(t, addr)); err != nil {
+		t.Fatalf("HostKey: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := attempts.Load(); n != 0 {
+		t.Errorf("the server saw %d authentication attempts, want none", n)
+	}
+}
+
+// TestHostKeyPrefersEd25519: which key a server with several presents is up
+// to the order the client asks in, and that order is fixed.
+func TestHostKeyPrefersEd25519(t *testing.T) {
+	isolate(t)
+	ed := newSigner(t)
+	cfg := acceptAnyKey()
+	cfg.AddHostKey(newRSASigner(t))
+	cfg.AddHostKey(ed)
+	addr := serveSSH(t, newECDSASigner(t), cfg)
+
+	got, err := HostKey(t.Context(), hostConfig(t, addr))
+	if err != nil {
+		t.Fatalf("HostKey: %v", err)
+	}
+	if want := authorized(ed.PublicKey()); got != want {
+		t.Errorf("HostKey = %q, want the ed25519 key %q", got, want)
+	}
+}
+
+func TestHostKeyReturnsWhenTheContextEndsDuringTheHandshake(t *testing.T) {
+	cfg, accepted := silentListener(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	_, err := HostKey(ctx, cfg)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("HostKey = %v, want an error matching context.Canceled", err)
+	}
+	if d := time.Since(start); d > cancelWait {
+		t.Fatalf("HostKey returned after %v, want within %v", d, cancelWait)
+	}
+	if accepted.Load() == 0 {
+		t.Fatal("the listener saw no connection: the test never reached the handshake")
+	}
+}
+
+func TestHostKeyWithACancelledContextDoesNotConnect(t *testing.T) {
+	cfg, accepted := silentListener(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := HostKey(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("HostKey = %v, want an error matching context.Canceled", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := accepted.Load(); n != 0 {
+		t.Fatalf("the listener saw %d connections, want none", n)
+	}
+}
+
+func TestHostKeyTimeoutBoundsAHandshakeWhoseContextNeverEnds(t *testing.T) {
+	cfg, _ := silentListener(t)
+	cfg.Timeout = 200 * time.Millisecond
+
+	start := time.Now()
+	if key, err := HostKey(context.Background(), cfg); err == nil {
+		t.Fatalf("HostKey returned %q from a server that never answers", key)
+	}
+	if d := time.Since(start); d > cancelWait {
+		t.Fatalf("HostKey returned after %v, want within %v", d, cancelWait)
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	key := newSigner(t).PublicKey()
+
+	got, err := Fingerprint(authorized(key) + " a comment")
+	if err != nil {
+		t.Fatalf("Fingerprint: %v", err)
+	}
+	if want := ssh.FingerprintSHA256(key); got != want {
+		t.Errorf("Fingerprint = %q, want %q, what ssh-keygen -l prints", got, want)
+	}
+	if got, err := Fingerprint("example.com " + authorized(key)); err == nil {
+		t.Errorf("Fingerprint of a known_hosts line = %q, want an error", got)
 	}
 }

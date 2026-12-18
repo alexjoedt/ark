@@ -251,3 +251,21 @@ func TestOversizedSSHConfigIsSkipped(t *testing.T) {
 		t.Errorf("User = %q from a file over the size limit, want it skipped", got)
 	}
 }
+
+// TestIgnoreSSHConfigLeavesTheFilesUnread: with the switch set, a stanza that
+// matches the host changes nothing and only the defaults apply.
+func TestIgnoreSSHConfigLeavesTheFilesUnread(t *testing.T) {
+	userSSHConfig(t, map[string]string{"config": aliasConfig})
+
+	got := resolveConfig(Config{Host: "backup", User: "ark"})
+	if got.Host != "storage.example.com" || got.Port != 2222 || got.IdentityFile == "" {
+		t.Fatalf("Host = %q, Port = %d, IdentityFile = %q, want the stanza applied by default",
+			got.Host, got.Port, got.IdentityFile)
+	}
+
+	got = resolveConfig(Config{Host: "backup", User: "ark", IgnoreSSHConfig: true})
+	if got.Host != "backup" || got.Port != defaultPort || got.IdentityFile != "" {
+		t.Errorf("Host = %q, Port = %d, IdentityFile = %q, want the host as given, port 22 and no key file",
+			got.Host, got.Port, got.IdentityFile)
+	}
+}
