@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
 
-// Secrets are read from the environment, never from Config or a URI.
+// The password and the key passphrase are read from the environment, never
+// from Config or a URI.
 const (
 	// EnvPassword holds the SSH password, used when neither the agent nor an
 	// identity file authenticates.
@@ -66,8 +68,27 @@ func (c *authChain) describe() string {
 // ssh-agent when SSH_AUTH_SOCK is set, then IdentityFile or the default keys in
 // ~/.ssh, then a password from EnvPassword. A method that is not configured is skipped; a method that is
 // configured but broken, such as an unreadable key, is an error.
+//
+// A key in cfg.Identity is the whole chain. The caller handed over the one
+// credential to use, so nothing the machine happens to hold is offered beside
+// it: a server would otherwise see keys the caller never chose, and a
+// connection would succeed or fail by what the account's home directory holds.
 func buildAuthChain(cfg Config) (*authChain, error) {
 	c := &authChain{}
+
+	if len(cfg.Identity) > 0 {
+		if cfg.IdentityFile != "" {
+			return nil, errors.New("arksftp: Config.Identity and Config.IdentityFile are both set; " +
+				"pass the key in one of them")
+		}
+		signer, err := parseIdentity(cfg.Identity)
+		if err != nil {
+			return nil, err
+		}
+		c.methods = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+		c.offered = []string{"Config.Identity"}
+		return c, nil
+	}
 
 	c.addAgent()
 
@@ -202,6 +223,22 @@ func loadIdentity(file string) (ssh.Signer, error) {
 	return signer, nil
 }
 
+// parseIdentity parses the private key of Config.Identity. An encrypted key
+// is refused and EnvKeyPassphrase is not consulted: a caller that holds the
+// key in memory holds its passphrase too, and a variable of the process would
+// be a second, ambient place for a secret the caller keeps elsewhere.
+func parseIdentity(pem []byte) (ssh.Signer, error) {
+	signer, err := ssh.ParsePrivateKey(pem)
+	if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); ok {
+		return nil, fmt.Errorf("arksftp: Config.Identity is an encrypted key; decrypt it before passing it, "+
+			"%s unlocks an IdentityFile only", EnvKeyPassphrase)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("arksftp: parse Config.Identity: %w", err)
+	}
+	return signer, nil
+}
+
 // addPassword offers the password from EnvPassword.
 func (c *authChain) addPassword() {
 	password := os.Getenv(EnvPassword)
@@ -229,16 +266,19 @@ func buildSSHConfig(cfg Config) (*ssh.ClientConfig, *authChain, error) {
 		return nil, nil, err
 	}
 
-	timeout := cfg.Timeout
-	if timeout == 0 {
-		timeout = defaultTimeout
-	}
-
 	return &ssh.ClientConfig{
 		User:              cfg.User,
 		Auth:              chain.methods,
 		HostKeyCallback:   hostKeyCallback,
 		HostKeyAlgorithms: hostKeyAlgorithms(hostKeyCallback, cfg),
-		Timeout:           timeout,
+		Timeout:           dialTimeout(cfg),
 	}, chain, nil
+}
+
+// dialTimeout is cfg.Timeout, or its default when zero.
+func dialTimeout(cfg Config) time.Duration {
+	if cfg.Timeout == 0 {
+		return defaultTimeout
+	}
+	return cfg.Timeout
 }

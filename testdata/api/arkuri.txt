@@ -4,6 +4,7 @@ func Check(string) error
 func LocalPath(string) (string, bool)
 func Open(context.Context, string, ...Option) (ark.Backend, error)
 func Register(string, Scheme)
+func SFTPConfig(string) (arksftp.Config, error)
 type Option func(*config)
 type Scheme struct
 type Scheme struct, Check func(location string) error

@@ -87,3 +87,4 @@ or `partly superseded by NNNN` when the new ADR replaces only a part of it and n
 | 0070 | [A rest location is rest: and an HTTP URL](0070-a-rest-location-is-rest-and-an-http-url.md) | accepted | 2026-12-17 |
 | 0071 | [The arkrest client repeats temporary failures with fixed numbers](0071-the-arkrest-client-repeats-temporary-failures.md) | accepted | 2026-12-17 |
 | 0072 | [ark serve serves one local directory behind one token](0072-ark-serve-serves-one-local-directory.md) | accepted | 2026-12-17 |
+| 0073 | [arksftp takes its key and its host keys from Config](0073-arksftp-takes-its-key-and-its-host-keys-from-config.md) | accepted | 2026-12-18 |

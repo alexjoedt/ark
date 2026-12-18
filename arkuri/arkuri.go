@@ -24,7 +24,9 @@
 // Non-secret sftp options ride as query parameters: known_hosts, identity and
 // insecure; any other parameter, and any parameter on local://, is refused.
 // Secrets never appear in a URI; see [arksftp] for the environment variables
-// that carry them.
+// that carry them. A program that keeps the SSH key itself turns the location
+// into a configuration with [SFTPConfig], adds the key and calls
+// [arksftp.New].
 package arkuri
 
 import (
@@ -165,6 +167,23 @@ func LocalPath(s string) (string, bool) {
 func Check(s string) error {
 	_, err := resolve(s)
 	return err
+}
+
+// SFTPConfig returns the [arksftp.Config] an sftp:// location names, the one
+// [Open] connects with, without connecting. The caller can add to it what a
+// location never carries, such as arksftp.Config.Identity and
+// arksftp.Config.HostKeys, and hand it to [arksftp.New]. A location Open
+// refuses and a location of another scheme are an error that matches
+// [ErrInvalidLocation] and does not echo the location.
+func SFTPConfig(location string) (arksftp.Config, error) {
+	scheme, u, err := parse(location)
+	if err != nil {
+		return arksftp.Config{}, err
+	}
+	if scheme != SchemeSFTP {
+		return arksftp.Config{}, invalidf("not an sftp location, write sftp://[user@]host[:port]/path")
+	}
+	return sftpConfig(u)
 }
 
 // location is a parsed repository location: a local directory, an sftp
