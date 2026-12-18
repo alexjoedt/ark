@@ -27,7 +27,7 @@ b := arkmem.New()
 | Package | Stores objects in | Notes |
 |---|---|---|
 | `arklocal` | an existing local directory | writes through a temporary file and a rename, so no reader sees a partial object |
-| `arksftp` | a directory over SFTP | checks the host key against `known_hosts` by default |
+| `arksftp` | a directory over SFTP | checks the host key against `known_hosts` by default, or against keys you pin; see [SFTP credentials from your own store](#sftp-credentials-from-your-own-store) |
 | `arks3` | a bucket over the S3 protocol | its own module, `github.com/alexjoedt/ark/arks3`; see [S3](#s3) |
 | `arkrest` | any other backend, served over HTTP by `ark serve` or a program of yours | its own module, `github.com/alexjoedt/ark/arkrest`; see [REST](#rest) |
 | `arkmem` | memory | for tests; its objects are gone on `Close` |
@@ -66,8 +66,66 @@ b, err := arkuri.Open(ctx, "s3:https://s3.example.com/backups/ark")
 2. the `IdentityFile`, or without one the default keys in `~/.ssh`
 3. the password in `ARK_SFTP_PASSWORD`
 
-`ARK_SFTP_KEY_PASSPHRASE` unlocks an encrypted key file. Secrets never go into `arksftp.Config` or
-a URI.
+`ARK_SFTP_KEY_PASSPHRASE` unlocks an encrypted key file. The password and the passphrase never go
+into `arksftp.Config` or a URI.
+
+## SFTP credentials from your own store
+
+A program that keeps its SSH credentials in a database or a secrets manager passes them in
+`arksftp.Config`, so it writes no key file and no `known_hosts`, and it connects the same way
+under every account and in every container:
+
+```go
+cfg, err := arkuri.SFTPConfig("sftp://backup@nas:2222/srv/ark") // or fill in Host, User and Path
+if err != nil {
+	return err
+}
+cfg.Identity = privateKeyPEM                        // []byte, the content of a key file
+cfg.HostKeys = []string{"ssh-ed25519 AAAAC3Nza..."} // the host keys you trust
+cfg.IgnoreSSHConfig = true
+b, err := arksftp.New(ctx, cfg)
+```
+
+| Field | Takes | Replaces |
+|---|---|---|
+| `arksftp.Config.Identity` | the private key, PEM-encoded like a key file and not encrypted | the ssh-agent, the `IdentityFile`, the default keys in `~/.ssh`, and `ARK_SFTP_PASSWORD` |
+| `arksftp.Config.HostKeys` | the server's host keys, each as `ssh-ed25519 AAAA...` | `known_hosts` |
+| `arksftp.Config.IgnoreSSHConfig` | `true` | `~/.ssh/config` and `/etc/ssh/ssh_config` |
+
+Each field replaces its sources and never falls back to them:
+
+- With `Identity` set, the server is offered that key and nothing else. An encrypted key is an
+  error: decrypt it first, `ARK_SFTP_KEY_PASSPHRASE` unlocks a key file only.
+- With `HostKeys` set, the server must present one of them. The host name plays no role, so the
+  keys stay valid when the server moves to another name or address. A host certificate isn't
+  accepted.
+- `Identity` together with `IdentityFile` is an error, and so is `HostKeys` together with
+  `KnownHostsFile` or `InsecureIgnoreHostKey`.
+- The three fields are independent. `IgnoreSSHConfig` isn't implied by the other two: without it,
+  a `Host` stanza still supplies `HostName`, `Port`, and `User`.
+
+`arkuri.SFTPConfig` turns an `sftp://` location into the `arksftp.Config` that `arkuri.Open`
+connects with, and refuses what `arkuri.Open` refuses. Store the location next to the secrets and
+add them to the result.
+
+### Pin a host key
+
+`arksftp.HostKey` connects, completes the key exchange, and returns the host key the server
+presents in the form `HostKeys` takes. It never authenticates and reads only `Host`, `Port`,
+`Timeout`, and `IgnoreSSHConfig`:
+
+```go
+hostKey, err := arksftp.HostKey(ctx, arksftp.Config{Host: "nas", Port: 2222, IgnoreSSHConfig: true})
+if err != nil {
+	return err
+}
+fingerprint, err := arksftp.Fingerprint(hostKey) // "SHA256:..." as ssh-keygen -l prints it
+```
+
+The key is only as trustworthy as the network it came over. Show the fingerprint to a person and
+store the key once they confirmed it against what the server's operator publishes. When the server
+has several host keys, `arksftp.HostKey` returns the Ed25519 key, without one the ECDSA key, then
+the RSA key.
 
 ## SFTP durability
 

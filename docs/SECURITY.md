@@ -206,6 +206,11 @@ takes the place of the token holder.
   rejected: `TestHostKeysRejectsAnUnknownHost`, `TestHostKeysRejectsAChangedKey`,
   `TestHandshakeVerifiesTheServerHostKey`.
 - `insecure=1` accepts any host key and logs a warning once: `TestHostKeysInsecureWarnsOnce`.
+- A program that pins host keys in `arksftp.Config.HostKeys` connects only to a server that
+  presents one of them, whatever `known_hosts` holds, and a private key it passes in
+  `arksftp.Config.Identity` is the only credential the server is offered:
+  `TestHandshakeVerifiesThePinnedHostKey`, `TestAuthWithAnIdentityFromMemoryOffersNothingElse`.
+- Fetching a host key to pin never authenticates: `TestHostKeyNeverAuthenticates`.
 - A password never travels in a URI: arkuri rejects `user:pass@` with an error naming
   `ARK_SFTP_PASSWORD`, and no parse error echoes the URI: `TestOpenRejects`, `TestOpenNeverEchoesAPassword`.
 - An `s3:` location takes no credential: `arks3.CheckLocation`, which checks `--repo` and a
