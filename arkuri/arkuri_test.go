@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -247,5 +248,52 @@ func TestOpenMissingLocalDirectoryCreatesNothing(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Errorf("working directory = %v, %v; want empty", entries, err)
+	}
+}
+
+// TestSFTPConfigIsTheConfigOpenUses: the exported step gives what the parser
+// behind Open gives, for a caller that adds its own credentials.
+func TestSFTPConfigIsTheConfigOpenUses(t *testing.T) {
+	const location = "sftp://ark@storage.example.com:2222/srv/ark?known_hosts=/etc/ark/known_hosts"
+
+	got, err := SFTPConfig(location)
+	if err != nil {
+		t.Fatalf("SFTPConfig: %v", err)
+	}
+	want := arksftp.Config{
+		Host: "storage.example.com", Port: 2222, User: "ark", Path: "/srv/ark",
+		KnownHostsFile: "/etc/ark/known_hosts",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SFTPConfig = %+v, want %+v", got, want)
+	}
+	if viaOpen := sftpCfg(t, location); !reflect.DeepEqual(got, viaOpen) {
+		t.Errorf("SFTPConfig = %+v, Open uses %+v", got, viaOpen)
+	}
+}
+
+func TestSFTPConfigRejects(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"a local path", "/srv/ark", "not an sftp location"},
+		{"a local uri", "local:///srv/ark", "not an sftp location"},
+		{"another scheme", "s3:https://host/bucket", "not an sftp location"},
+		{"empty", "", "empty repository location"},
+		{"scp form", "box:/srv/ark", "scp form"},
+		{"password in uri", "sftp://ark:hunter2@host/srv/ark", arksftp.EnvPassword},
+		{"sftp without path", "sftp://host", "needs a repository path"},
+		{"unknown parameter", "sftp://host/srv/ark?identty=/keys/id", `unknown query parameter "identty"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := SFTPConfig(tc.in)
+			if !errors.Is(err, ErrInvalidLocation) {
+				t.Fatalf("SFTPConfig(%q) = %v, want an error matching ErrInvalidLocation", tc.in, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error is missing %q:\n%v", tc.want, err)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("error echoes the password:\n%v", err)
+			}
+		})
 	}
 }
