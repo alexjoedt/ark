@@ -34,7 +34,7 @@ backend's `Config` is not new to the library. The exported API is frozen since v
   switch of its own, implied by neither field above.
 - Setting the file form and the memory form of one credential is an error before any connection:
   `Identity` with `IdentityFile`, and `HostKeys` with `KnownHostsFile` or `InsecureIgnoreHostKey`.
-- `HostKey(ctx context.Context, cfg Config) (string, error)` connects, completes the key exchange
+- `FetchHostKey(ctx context.Context, cfg Config) (string, error)` connects, completes the key exchange
   and returns the key the server presents, in the form `HostKeys` takes. It ends the handshake
   before authentication, asks for plain keys only, Ed25519 first, and honours the context,
   `Config.Timeout` and `IgnoreSSHConfig` as `New` does.
@@ -84,8 +84,8 @@ Rejected options:
 - A pinned key vouches for itself, not for a name. A server that is rebuilt with a new host key
   is refused until the caller pins the new key (`TestHandshakeVerifiesThePinnedHostKey`), and a
   server that shows only a certificate is refused (`TestPinnedHostKeysTakeNoHostCertificate`).
-- `HostKey` gives trust on first use and nothing better: the key is as trustworthy as the
-  network it came over. It sends no credential (`TestHostKeyNeverAuthenticates`), so calling it
+- `FetchHostKey` gives trust on first use and nothing better: the key is as trustworthy as the
+  network it came over. It sends no credential (`TestFetchHostKeyNeverAuthenticates`), so calling it
   before a person confirmed anything exposes nothing.
 - An empty `Identity` or `HostKeys` means not set and falls back to the ambient sources, as the
   zero value must. A caller that reads them from a store checks that the store returned

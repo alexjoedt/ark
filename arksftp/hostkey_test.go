@@ -197,6 +197,13 @@ func acceptAnyKey() *ssh.ServerConfig {
 // about the client config, not about serving sftp.
 func serveSSH(t *testing.T, host ssh.Signer, cfg *ssh.ServerConfig) string {
 	t.Helper()
+	return serveSSHNotify(t, host, cfg, func() {})
+}
+
+// serveSSHNotify is serveSSH that calls handshook each time ssh.NewServerConn
+// returned, which is when the server is done authenticating that connection.
+func serveSSHNotify(t *testing.T, host ssh.Signer, cfg *ssh.ServerConfig, handshook func()) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -214,6 +221,7 @@ func serveSSH(t *testing.T, host ssh.Signer, cfg *ssh.ServerConfig) string {
 			go func() {
 				defer conn.Close()
 				sc, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+				handshook()
 				if err != nil {
 					return
 				}
@@ -409,7 +417,7 @@ func TestHostKeysExpandsHomeInTheFile(t *testing.T) {
 	}
 }
 
-// authorized renders key the way Config.HostKeys takes it and HostKey returns
+// authorized renders key the way Config.HostKeys takes it and FetchHostKey returns
 // it.
 func authorized(key ssh.PublicKey) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
@@ -583,8 +591,8 @@ func TestPinnedHostKeysTakeNoHostCertificate(t *testing.T) {
 	if err := dialPinned(t, addr, authorized(cert.PublicKey())); err == nil {
 		t.Fatal("a certificate was accepted as a pinned key")
 	}
-	if key, err := HostKey(t.Context(), hostConfig(t, addr)); err == nil {
-		t.Fatalf("HostKey returned %q from a host that has only a certificate", key)
+	if key, err := FetchHostKey(t.Context(), hostConfig(t, addr)); err == nil {
+		t.Fatalf("FetchHostKey returned %q from a host that has only a certificate", key)
 	}
 }
 
@@ -610,16 +618,16 @@ func TestHostKeysRefusesAMalformedPinnedKey(t *testing.T) {
 	}
 }
 
-// hostConfig is the Config HostKey needs to reach addr.
+// hostConfig is the Config FetchHostKey needs to reach addr.
 func hostConfig(t *testing.T, addr string) Config {
 	t.Helper()
 	host, port := splitAddr(t, addr)
 	return Config{Host: host, Port: port}
 }
 
-// TestHostKeyReturnsTheKeyTheServerPresents: the key comes back in the form
+// TestFetchHostKeyReturnsTheKeyTheServerPresents: the key comes back in the form
 // Config.HostKeys takes, for each key type, and pinning it connects.
-func TestHostKeyReturnsTheKeyTheServerPresents(t *testing.T) {
+func TestFetchHostKeyReturnsTheKeyTheServerPresents(t *testing.T) {
 	isolate(t)
 	for name, host := range map[string]ssh.Signer{
 		"ed25519": newSigner(t), "ecdsa": newECDSASigner(t), "rsa": newRSASigner(t),
@@ -627,12 +635,12 @@ func TestHostKeyReturnsTheKeyTheServerPresents(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			addr := serveSSH(t, host, acceptAnyKey())
 
-			got, err := HostKey(t.Context(), hostConfig(t, addr))
+			got, err := FetchHostKey(t.Context(), hostConfig(t, addr))
 			if err != nil {
-				t.Fatalf("HostKey: %v", err)
+				t.Fatalf("FetchHostKey: %v", err)
 			}
 			if want := authorized(host.PublicKey()); got != want {
-				t.Fatalf("HostKey = %q, want %q", got, want)
+				t.Fatalf("FetchHostKey = %q, want %q", got, want)
 			}
 			if err := dialPinned(t, addr, got); err != nil {
 				t.Fatalf("dial with the fetched key pinned: %v", err)
@@ -641,10 +649,10 @@ func TestHostKeyReturnsTheKeyTheServerPresents(t *testing.T) {
 	}
 }
 
-// TestHostKeyNeverAuthenticates: no credential is configured and every
+// TestFetchHostKeyNeverAuthenticates: no credential is configured and every
 // ambient one is in place; the server logs no authentication attempt, not
 // even the "none" probe.
-func TestHostKeyNeverAuthenticates(t *testing.T) {
+func TestFetchHostKeyNeverAuthenticates(t *testing.T) {
 	isolate(t)
 	t.Setenv(EnvPassword, "hunter2")
 	_, stray, err := ed25519.GenerateKey(rand.Reader)
@@ -657,20 +665,25 @@ func TestHostKeyNeverAuthenticates(t *testing.T) {
 	scfg := acceptAnyKey()
 	scfg.AuthLogCallback = func(ssh.ConnMetadata, string, error) { attempts.Add(1) }
 	host := newSigner(t)
-	addr := serveSSH(t, host, scfg)
+	handshook := make(chan struct{})
+	addr := serveSSHNotify(t, host, scfg, func() { close(handshook) })
 
-	if _, err := HostKey(t.Context(), hostConfig(t, addr)); err != nil {
-		t.Fatalf("HostKey: %v", err)
+	if _, err := FetchHostKey(t.Context(), hostConfig(t, addr)); err != nil {
+		t.Fatalf("FetchHostKey: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-handshook:
+	case <-time.After(cancelWait):
+		t.Fatal("the server did not finish its handshake")
+	}
 	if n := attempts.Load(); n != 0 {
 		t.Errorf("the server saw %d authentication attempts, want none", n)
 	}
 }
 
-// TestHostKeyPrefersEd25519: which key a server with several presents is up
+// TestFetchHostKeyPrefersEd25519: which key a server with several presents is up
 // to the order the client asks in, and that order is fixed.
-func TestHostKeyPrefersEd25519(t *testing.T) {
+func TestFetchHostKeyPrefersEd25519(t *testing.T) {
 	isolate(t)
 	ed := newSigner(t)
 	cfg := acceptAnyKey()
@@ -678,40 +691,40 @@ func TestHostKeyPrefersEd25519(t *testing.T) {
 	cfg.AddHostKey(ed)
 	addr := serveSSH(t, newECDSASigner(t), cfg)
 
-	got, err := HostKey(t.Context(), hostConfig(t, addr))
+	got, err := FetchHostKey(t.Context(), hostConfig(t, addr))
 	if err != nil {
-		t.Fatalf("HostKey: %v", err)
+		t.Fatalf("FetchHostKey: %v", err)
 	}
 	if want := authorized(ed.PublicKey()); got != want {
-		t.Errorf("HostKey = %q, want the ed25519 key %q", got, want)
+		t.Errorf("FetchHostKey = %q, want the ed25519 key %q", got, want)
 	}
 }
 
-func TestHostKeyReturnsWhenTheContextEndsDuringTheHandshake(t *testing.T) {
+func TestFetchHostKeyReturnsWhenTheContextEndsDuringTheHandshake(t *testing.T) {
 	cfg, accepted := silentListener(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)
 
 	start := time.Now()
-	_, err := HostKey(ctx, cfg)
+	_, err := FetchHostKey(ctx, cfg)
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("HostKey = %v, want an error matching context.Canceled", err)
+		t.Fatalf("FetchHostKey = %v, want an error matching context.Canceled", err)
 	}
 	if d := time.Since(start); d > cancelWait {
-		t.Fatalf("HostKey returned after %v, want within %v", d, cancelWait)
+		t.Fatalf("FetchHostKey returned after %v, want within %v", d, cancelWait)
 	}
 	if accepted.Load() == 0 {
 		t.Fatal("the listener saw no connection: the test never reached the handshake")
 	}
 }
 
-func TestHostKeyWithACancelledContextDoesNotConnect(t *testing.T) {
+func TestFetchHostKeyWithACancelledContextDoesNotConnect(t *testing.T) {
 	cfg, accepted := silentListener(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := HostKey(ctx, cfg); !errors.Is(err, context.Canceled) {
-		t.Fatalf("HostKey = %v, want an error matching context.Canceled", err)
+	if _, err := FetchHostKey(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("FetchHostKey = %v, want an error matching context.Canceled", err)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if n := accepted.Load(); n != 0 {
@@ -719,16 +732,16 @@ func TestHostKeyWithACancelledContextDoesNotConnect(t *testing.T) {
 	}
 }
 
-func TestHostKeyTimeoutBoundsAHandshakeWhoseContextNeverEnds(t *testing.T) {
+func TestFetchHostKeyTimeoutBoundsAHandshakeWhoseContextNeverEnds(t *testing.T) {
 	cfg, _ := silentListener(t)
 	cfg.Timeout = 200 * time.Millisecond
 
 	start := time.Now()
-	if key, err := HostKey(context.Background(), cfg); err == nil {
-		t.Fatalf("HostKey returned %q from a server that never answers", key)
+	if key, err := FetchHostKey(context.Background(), cfg); err == nil {
+		t.Fatalf("FetchHostKey returned %q from a server that never answers", key)
 	}
 	if d := time.Since(start); d > cancelWait {
-		t.Fatalf("HostKey returned after %v, want within %v", d, cancelWait)
+		t.Fatalf("FetchHostKey returned after %v, want within %v", d, cancelWait)
 	}
 }
 

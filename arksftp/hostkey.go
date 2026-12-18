@@ -121,7 +121,7 @@ func parseHostKey(line string) (ssh.PublicKey, error) {
 	return key, nil
 }
 
-// fetchAlgorithms are the host key algorithms HostKey asks for, in the order
+// fetchAlgorithms are the host key algorithms FetchHostKey asks for, in the order
 // OpenSSH prefers the plain ones. The certificate algorithms are left out: a
 // certificate cannot be pinned.
 var fetchAlgorithms = []string{
@@ -130,10 +130,10 @@ var fetchAlgorithms = []string{
 	ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA,
 }
 
-// errHostKeyFetched ends the handshake of HostKey once the key is in hand.
+// errHostKeyFetched ends the handshake of FetchHostKey once the key is in hand.
 var errHostKeyFetched = errors.New("arksftp: host key fetched")
 
-// HostKey connects to the server of cfg, completes the key exchange and
+// FetchHostKey connects to the server of cfg, completes the key exchange and
 // returns the host key the server presents, in the form Config.HostKeys takes.
 // It never authenticates: the connection is closed before a user name or a
 // credential is sent, and of cfg only Host, Port, Timeout and IgnoreSSHConfig
@@ -148,7 +148,7 @@ var errHostKeyFetched = errors.New("arksftp: host key fetched")
 //
 // Ending ctx abandons the dial or the key exchange with an error that matches
 // ctx.Err(); Config.Timeout bounds both when ctx never ends, as in [New].
-func HostKey(ctx context.Context, cfg Config) (string, error) {
+func FetchHostKey(ctx context.Context, cfg Config) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("arksftp: dial: %w", err)
 	}
@@ -174,7 +174,6 @@ func HostKey(ctx context.Context, cfg Config) (string, error) {
 			return errHostKeyFetched
 		},
 		HostKeyAlgorithms: fetchAlgorithms,
-		Timeout:           timeout,
 	})
 	stop()
 	_ = tcp.Close()
@@ -190,7 +189,7 @@ func HostKey(ctx context.Context, cfg Config) (string, error) {
 // Fingerprint returns the SHA256 fingerprint of a host key in the form of
 // Config.HostKeys, as ssh-keygen -l and the errors of this package print it:
 // "SHA256:" and the unpadded base64 hash. It is what a person compares
-// before a key from [HostKey] is pinned.
+// before a key from [FetchHostKey] is pinned.
 func Fingerprint(hostKey string) (string, error) {
 	key, err := parseHostKey(hostKey)
 	if err != nil {

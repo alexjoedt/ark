@@ -110,12 +110,12 @@ add them to the result.
 
 ### Pin a host key
 
-`arksftp.HostKey` connects, completes the key exchange, and returns the host key the server
+`arksftp.FetchHostKey` connects, completes the key exchange, and returns the host key the server
 presents in the form `HostKeys` takes. It never authenticates and reads only `Host`, `Port`,
 `Timeout`, and `IgnoreSSHConfig`:
 
 ```go
-hostKey, err := arksftp.HostKey(ctx, arksftp.Config{Host: "nas", Port: 2222, IgnoreSSHConfig: true})
+hostKey, err := arksftp.FetchHostKey(ctx, arksftp.Config{Host: "nas", Port: 2222, IgnoreSSHConfig: true})
 if err != nil {
 	return err
 }
@@ -124,7 +124,7 @@ fingerprint, err := arksftp.Fingerprint(hostKey) // "SHA256:..." as ssh-keygen -
 
 The key is only as trustworthy as the network it came over. Show the fingerprint to a person and
 store the key once they confirmed it against what the server's operator publishes. When the server
-has several host keys, `arksftp.HostKey` returns the Ed25519 key, without one the ECDSA key, then
+has several host keys, `arksftp.FetchHostKey` returns the Ed25519 key, without one the ECDSA key, then
 the RSA key.
 
 ## SFTP durability

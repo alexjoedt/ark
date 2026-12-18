@@ -21,7 +21,7 @@
 // HostKeys, and IgnoreSSHConfig to leave the ssh_config files unread. Each
 // replaces its ambient source and never falls back to it, so such a
 // connection does not depend on the home directory of the account it runs
-// as. [HostKey] fetches the key a server presents and [Fingerprint] renders
+// as. [FetchHostKey] fetches the key a server presents and [Fingerprint] renders
 // it for a person to confirm, before it is stored and pinned.
 package arksftp
 
@@ -91,7 +91,7 @@ type Config struct {
 	KnownHostsFile string
 	// HostKeys pins the host keys the server may present, each a public key
 	// in authorized_keys form, "ssh-ed25519 AAAA..." with an optional
-	// comment, as [HostKey] returns it. When set, the server has to present
+	// comment, as [FetchHostKey] returns it. When set, the server has to present
 	// one of them and no known_hosts file is read. The host name plays no
 	// role, so the keys stay valid when the server moves to another name or
 	// address, and a host certificate is not accepted. Setting it together

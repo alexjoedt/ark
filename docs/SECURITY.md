@@ -210,7 +210,7 @@ takes the place of the token holder.
   presents one of them, whatever `known_hosts` holds, and a private key it passes in
   `arksftp.Config.Identity` is the only credential the server is offered:
   `TestHandshakeVerifiesThePinnedHostKey`, `TestAuthWithAnIdentityFromMemoryOffersNothingElse`.
-- Fetching a host key to pin never authenticates: `TestHostKeyNeverAuthenticates`.
+- Fetching a host key to pin never authenticates: `TestFetchHostKeyNeverAuthenticates`.
 - A password never travels in a URI: arkuri rejects `user:pass@` with an error naming
   `ARK_SFTP_PASSWORD`, and no parse error echoes the URI: `TestOpenRejects`, `TestOpenNeverEchoesAPassword`.
 - An `s3:` location takes no credential: `arks3.CheckLocation`, which checks `--repo` and a
