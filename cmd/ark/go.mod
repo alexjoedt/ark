@@ -3,10 +3,10 @@ module github.com/alexjoedt/ark/cmd/ark
 go 1.27.5
 
 require (
-	github.com/alexjoedt/ark v1.3.0
-	github.com/alexjoedt/ark/arkdocker v1.3.0
+	github.com/alexjoedt/ark v1.4.0
+	github.com/alexjoedt/ark/arkdocker v1.4.0
 	github.com/alexjoedt/ark/arkrest v0.1.0
-	github.com/alexjoedt/ark/arks3 v1.3.0
+	github.com/alexjoedt/ark/arks3 v1.4.0
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/moby/moby/api v1.57.1
