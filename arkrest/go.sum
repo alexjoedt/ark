@@ -1,5 +1,5 @@
-github.com/alexjoedt/ark v1.3.0 h1:jaDS0O+nXupR7nAQRR8Ur8NJEFr2v9ncP210bY5q7/0=
-github.com/alexjoedt/ark v1.3.0/go.mod h1:mHvY3T52+y8tI25hBmyOcPy048RT2oTjDKjdhT7D+GI=
+github.com/alexjoedt/ark v1.4.0 h1:7Ijw0ragw7L9KNpaCRPqBzX83MBy5gRUYbQ3DTrBf+c=
+github.com/alexjoedt/ark v1.4.0/go.mod h1:mHvY3T52+y8tI25hBmyOcPy048RT2oTjDKjdhT7D+GI=
 github.com/kevinburke/ssh_config v1.6.0 h1:J1FBfmuVosPHf5GRdltRLhPJtJpTlMdKTBjRgTaQBFY=
 github.com/kevinburke/ssh_config v1.6.0/go.mod h1:q2RIzfka+BXARoNexmF9gkxEX7DmvbW9P4hIVx2Kg4M=
 github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
